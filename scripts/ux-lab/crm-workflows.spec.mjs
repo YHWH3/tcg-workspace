@@ -331,7 +331,7 @@ test('P1 S3–S4 Activities, My Work, Conversations, Verified Facts & Grounded A
   });
   await request('/api/crm/commands/person.record_consent', {
     requestId: 'ux_' + randomUUID().replace(/-/g, ''),
-    input: { personId: 'ux-p1-person-withdrawn', channel: 'whatsapp', scope: 'updates', status: 'withdrawn', source: 'ux_lab' },
+    input: { personId: 'ux-p1-person-withdrawn', channel: 'whatsapp', scope: 'transactional', status: 'withdrawn', source: 'ux_lab' },
   });
 
   // Facts (1 fresh verified + 1 stale verified)

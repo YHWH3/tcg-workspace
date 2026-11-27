@@ -93,7 +93,10 @@ test('P3 Channels Settings & Templates — Responsive, Accessible & Visual Refer
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p3-channels', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-p3-channels.png', {
-    mask: [page.locator('[data-app="crm"] time')],
+    mask: [
+      page.locator('[data-app="crm"] time'),
+      page.locator('[data-app="crm"] [data-ux-random-id="true"]'),
+    ],
   });
 
   await page.getByRole('tab', { name: /Templates/ }).click();
@@ -260,7 +263,10 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p4-bookings', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-p4-bookings.png', {
-    mask: [page.locator('[data-app="crm"] time')],
+    mask: [
+      page.locator('[data-app="crm"] time'),
+      page.locator('[data-app="crm"] [data-ux-random-id="true"]'),
+    ],
   });
 
   // 2. Money & Append-Only Ledger surface
@@ -270,7 +276,10 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p4-money', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-p4-money.png', {
-    mask: [page.locator('[data-app="crm"] time')],
+    mask: [
+      page.locator('[data-app="crm"] time'),
+      page.locator('[data-app="crm"] [data-ux-random-id="true"]'),
+    ],
   });
 
   await page.getByRole('tab', { name: /Refunds/ }).click();
@@ -284,7 +293,10 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p4-memberships', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-p4-memberships.png', {
-    mask: [page.locator('[data-app="crm"] time')],
+    mask: [
+      page.locator('[data-app="crm"] time'),
+      page.locator('[data-app="crm"] [data-ux-random-id="true"]'),
+    ],
   });
 
   // 4. 320px Reflow + 200% text scaling on P4 Bookings & Money

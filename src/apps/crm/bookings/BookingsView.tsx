@@ -943,7 +943,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                       <tr key={bk.id}>
                         <td className="crm-sticky-col">
                           <div className="font-semibold">{bk.bookerName ?? bk.bookerPersonId}</div>
-                          <div className="text-[11px] text-[var(--crm-text-muted)]">{bk.id}</div>
+                          <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{bk.id}</div>
                         </td>
                         <td className="crm-tabular">{bk.seats}</td>
                         <td>

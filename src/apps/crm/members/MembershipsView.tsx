@@ -437,7 +437,13 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                     </div>
                     <p className="text-[11px] text-[var(--crm-text-muted)]">
                       Payment: {m.paymentStatus.replace(/_/g, ' ')} · Valid until:{' '}
-                      {m.validUntil ? new Date(m.validUntil).toLocaleDateString() : '—'}
+                      {m.validUntil ? (
+                        <time dateTime={new Date(m.validUntil).toISOString()}>
+                          {new Date(m.validUntil).toLocaleDateString()}
+                        </time>
+                      ) : (
+                        '—'
+                      )}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {m.effectiveState === 'applied' && (
@@ -536,7 +542,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                       <tr key={m.id}>
                         <td className="crm-sticky-col">
                           <div className="font-semibold">{m.personName ?? m.personId}</div>
-                          <div className="text-[11px] text-[var(--crm-text-muted)]">{m.id}</div>
+                          <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{m.id}</div>
                         </td>
                         <td>{m.schemeName}</td>
                         <td className="crm-tabular">{m.memberIdentifier ?? '—'}</td>
@@ -550,7 +556,13 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                         </td>
                         <td className="capitalize">{m.paymentStatus.replace(/_/g, ' ')}</td>
                         <td className="crm-tabular">
-                          {m.validUntil ? new Date(m.validUntil).toLocaleDateString() : '—'}
+                          {m.validUntil ? (
+                            <time dateTime={new Date(m.validUntil).toISOString()}>
+                              {new Date(m.validUntil).toLocaleDateString()}
+                            </time>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td>
                           <div className="flex flex-wrap gap-1.5">

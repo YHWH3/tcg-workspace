@@ -526,7 +526,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                   </div>
                   <p className="crm-tabular font-semibold">{formatMinorMoney(pr.amountMinor, pr.currency)}</p>
                   <p className="text-[11px] text-[var(--crm-text-muted)]">
-                    {pr.objectType} · {pr.objectId}
+                    {pr.objectType} · <span className="font-mono" data-ux-random-id="true">{pr.objectId}</span>
                   </p>
                 </li>
               ))}
@@ -546,11 +546,13 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                   {data.paymentRequests.map((pr) => (
                     <tr key={pr.id}>
                       <td className="crm-sticky-col">
-                        <div className="font-semibold">{pr.label ?? pr.id}</div>
-                        <div className="text-[11px] text-[var(--crm-text-muted)]">{pr.id}</div>
+                        <div className="font-semibold">
+                          {pr.label ?? <span className="font-mono" data-ux-random-id="true">{pr.id}</span>}
+                        </div>
+                        <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{pr.id}</div>
                       </td>
                       <td>
-                        {pr.objectType} · {pr.objectId}
+                        {pr.objectType} · <span className="font-mono" data-ux-random-id="true">{pr.objectId}</span>
                       </td>
                       <td className="crm-tabular font-semibold">{formatMinorMoney(pr.amountMinor, pr.currency)}</td>
                       <td className="uppercase text-xs">{pr.state.replace(/_/g, ' ')}</td>
@@ -584,7 +586,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                     {entry.evidenceKind.replace(/_/g, ' ')}: {entry.evidenceRef}
                   </p>
                   <p className="text-[11px] text-[var(--crm-text-muted)]">
-                    {entry.objectType} {entry.objectId} · {new Date(entry.recordedAt).toLocaleString()}
+                    {entry.objectType} <span className="font-mono" data-ux-random-id="true">{entry.objectId}</span> ·{' '}
+                    <time dateTime={new Date(entry.recordedAt).toISOString()}>
+                      {new Date(entry.recordedAt).toLocaleString()}
+                    </time>
                   </p>
                   {data.canRecordFinance && entry.kind === 'receipt' && (
                     <button
@@ -618,9 +623,9 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                     <tr key={entry.id}>
                       <td className="crm-sticky-col">
                         <div className="font-semibold">
-                          {entry.objectType} · {entry.objectId}
+                          {entry.objectType} · <span className="font-mono" data-ux-random-id="true">{entry.objectId}</span>
                         </div>
-                        <div className="text-[11px] text-[var(--crm-text-muted)]">{entry.id}</div>
+                        <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{entry.id}</div>
                       </td>
                       <td className="uppercase text-xs">{entry.kind}</td>
                       <td className="crm-tabular font-semibold">
@@ -632,7 +637,11 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                           {entry.evidenceKind.replace(/_/g, ' ')}
                         </div>
                       </td>
-                      <td className="crm-tabular text-xs">{new Date(entry.recordedAt).toLocaleString()}</td>
+                      <td className="crm-tabular text-xs">
+                        <time dateTime={new Date(entry.recordedAt).toISOString()}>
+                          {new Date(entry.recordedAt).toLocaleString()}
+                        </time>
+                      </td>
                       <td>
                         {data.canRecordFinance && entry.kind === 'receipt' ? (
                           <button
