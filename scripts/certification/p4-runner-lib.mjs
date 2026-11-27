@@ -44,6 +44,83 @@ export const PRESERVED_BASELINE_DIRS = Object.freeze([
 
 export const CRM_P4_BASELINE_DIR = '.artifacts/ux-lab/crm-p4-baselines';
 
+/**
+ * Discover all applicable certification and access selftest files dynamically
+ * rather than relying on a static subset list.
+ */
+export function discoverCertificationSelftests(root) {
+  const certDir = join(root, 'scripts/certification');
+  const files = existsSync(certDir)
+    ? readdirSync(certDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.test\.[cm]?js$/.test(entry.name))
+        .map((entry) => `scripts/certification/${entry.name}`)
+        .sort()
+    : [];
+  const accessSelftest = 'scripts/access/selftest.mjs';
+  if (existsSync(join(root, accessSelftest))) {
+    files.push(accessSelftest);
+  }
+  return files;
+}
+
+/**
+ * Strictly validate Node `--test` TAP summary output for certification & access selftests.
+ */
+export function evaluateNodeTestTap(tapOutput, minFiles = 1) {
+  const reasons = [];
+  if (!tapOutput || typeof tapOutput !== 'string') {
+    return { ok: false, reasons: ['selftest_tap_missing'], counts: null };
+  }
+  const readCount = (key) => {
+    const match = tapOutput.match(new RegExp(`^# ${key} (\\d+)\\r?$`, 'm'));
+    return match ? Number(match[1]) : NaN;
+  };
+  const total = readCount('tests');
+  const suites = readCount('suites');
+  const pass = readCount('pass');
+  const fail = readCount('fail');
+  const cancelled = readCount('cancelled');
+  const skipped = readCount('skipped');
+  const todo = readCount('todo');
+
+  if (
+    !Number.isFinite(total) ||
+    !Number.isFinite(pass) ||
+    !Number.isFinite(fail) ||
+    !Number.isFinite(cancelled) ||
+    !Number.isFinite(skipped) ||
+    !Number.isFinite(todo)
+  ) {
+    reasons.push('selftest_tap_incomplete_summary');
+  } else {
+    if (total <= 0) reasons.push('selftest_zero_tests');
+    if (total < minFiles) reasons.push(`selftest_fewer_tests_than_files:${total}<${minFiles}`);
+    if (fail > 0) reasons.push(`selftest_failed:${fail}`);
+    if (cancelled > 0) reasons.push(`selftest_cancelled:${cancelled}`);
+    if (skipped > 0) reasons.push(`selftest_skipped:${skipped}`);
+    if (todo > 0) reasons.push(`selftest_todo:${todo}`);
+    if (pass !== total || total !== pass + fail + cancelled + skipped + todo) {
+      reasons.push(`selftest_count_mismatch:pass=${pass},total=${total}`);
+    }
+  }
+
+  return {
+    ok: reasons.length === 0,
+    reasons,
+    counts: Number.isFinite(total)
+      ? {
+          total,
+          suites: Number.isFinite(suites) ? suites : 0,
+          pass,
+          fail,
+          cancelled,
+          skipped,
+          todo,
+        }
+      : null,
+  };
+}
+
 export function discoverVitestFiles(root) {
   const testsDir = join(root, 'tests');
   if (!existsSync(testsDir)) return [];

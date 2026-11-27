@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { requiredProjects } from '../ux-lab/catalog.mjs';
 import {
   SI01_ALLOWLIST,
+  discoverCertificationSelftests,
   evaluateIsolatedSi01Retry,
+  evaluateNodeTestTap,
   evaluateVitestA24,
   snapshotBaselineProvenance,
   validateMatrixSummary,
@@ -268,4 +271,57 @@ test('snapshotBaselineProvenance and verifyPreservedBaselinesUnchanged detect ba
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('discoverCertificationSelftests includes all certification test suites and access selftest', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const discovered = discoverCertificationSelftests(repoRoot);
+  assert.ok(discovered.length >= 18);
+  assert.ok(discovered.includes('scripts/access/selftest.mjs'));
+  for (const required of [
+    'scripts/certification/canvas-hit-point.test.mjs',
+    'scripts/certification/core.test.mjs',
+    'scripts/certification/mcp-client.test.mjs',
+    'scripts/certification/network-gate.test.mjs',
+    'scripts/certification/p4-runner.test.mjs',
+    'scripts/certification/prod-copy-rehearsal.test.mjs',
+    'scripts/certification/public-fixture.test.mjs',
+    'scripts/certification/read-recovery.test.mjs',
+    'scripts/certification/release-preflight.test.mjs',
+    'scripts/certification/release-rehearsal.test.mjs',
+    'scripts/certification/reporter.test.mjs',
+    'scripts/certification/resume.test.mjs',
+    'scripts/certification/security.test.mjs',
+    'scripts/certification/sleep.test.mjs',
+    'scripts/certification/test-files.test.mjs',
+    'scripts/certification/ux-project-isolation.test.mjs',
+    'scripts/certification/ux-tls.test.mjs',
+  ]) {
+    assert.ok(discovered.includes(required), `Missing selftest: ${required}`);
+  }
+});
+
+test('evaluateNodeTestTap validates complete selftest runs and rejects skipped/failed/partial TAP', () => {
+  const goodTap = [
+    'TAP version 13',
+    '# tests 162',
+    '# suites 0',
+    '# pass 162',
+    '# fail 0',
+    '# cancelled 0',
+    '# skipped 0',
+    '# todo 0',
+  ].join('\n');
+  assert.equal(evaluateNodeTestTap(goodTap, 18).ok, true);
+
+  const skippedTap = goodTap.replace('# pass 162', '# pass 161').replace('# skipped 0', '# skipped 1');
+  assert.equal(evaluateNodeTestTap(skippedTap, 18).ok, false);
+
+  const failedTap = goodTap.replace('# pass 162', '# pass 161').replace('# fail 0', '# fail 1');
+  assert.equal(evaluateNodeTestTap(failedTap, 18).ok, false);
+
+  const subsetTap = goodTap.replace('# tests 162', '# tests 12').replace('# pass 162', '# pass 12');
+  assert.equal(evaluateNodeTestTap(subsetTap, 18).ok, false);
+
+  assert.equal(evaluateNodeTestTap('', 18).ok, false);
 });

@@ -546,4 +546,205 @@ describe('P4 Targeted Integrity & Authorization Hardening (D1)', () => {
     });
     expect(secConfirmReplay.json).toMatchObject({ ok: false, error: 'forbidden' });
   });
+
+  it('Finding 5 (Edition authority): prevents unauthorized programme reassignment, cross-record updates, and stale edition replay', async () => {
+    await setupHardeningFixture();
+
+    const now = Date.now();
+    await fx!.db.batch([
+      fx!.db.prepare(`UPDATE access_state SET enabled = 1 WHERE id = 1`),
+      fx!.db
+        .prepare(
+          `INSERT INTO space_members (space_id, user_id, role, access, updated_at) VALUES
+           ('space-restricted', 'owner1', 'admin', 'allow', ?)`,
+        )
+        .bind(now),
+      fx!.db
+        .prepare(
+          `INSERT INTO records (id, collection, data, field_ts, seq, updated_at, space_id) VALUES
+           ('ev_other_pub', 'tasks', ?, '{}', 1, ?, 'space-core')`,
+        )
+        .bind(JSON.stringify({ boardId: 'db_events', title: 'Other Public Event' }), now),
+    ]);
+
+    // Owner creates an edition in common-lab on readable ev_public, and an edition in tribal-habitat-workshop on unreadable ev_secret
+    const commonEd = await callCrm('/commands/edition.upsert', 'owner1', {
+      requestId: 'h5_ed_common',
+      input: {
+        eventRecordId: 'ev_public',
+        programmeSlug: 'common-lab',
+        title: 'Common Lab Edition',
+        capacity: 10,
+        holdMinutes: 60,
+        maxGroupSize: 2,
+        confirmBeforePayment: true,
+        state: 'open',
+      },
+    });
+    expect(commonEd.json).toMatchObject({ ok: true });
+    const commonEdId = (commonEd.json.result as { edition: { id: string } }).edition.id;
+
+    const secretEd = await callCrm('/commands/edition.upsert', 'owner1', {
+      requestId: 'h5_ed_secret',
+      input: {
+        eventRecordId: 'ev_secret',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Restricted Workshop Edition',
+        capacity: 4,
+        holdMinutes: 30,
+        maxGroupSize: 2,
+        confirmBeforePayment: true,
+        state: 'open',
+      },
+    });
+    expect(secretEd.json).toMatchObject({ ok: true });
+    const secretEdId = (secretEd.json.result as { edition: { id: string } }).edition.id;
+
+    // 1. Unauthorized programme reassignment WITH editionId (lead1 only has crm.configure for tribal-habitat-workshop) -> forbidden!
+    const hijackWithId = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_hijack_with_id',
+      input: {
+        editionId: commonEdId,
+        eventRecordId: 'ev_public',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Hijacked Into THW',
+      },
+    });
+    expect(hijackWithId.json).toMatchObject({ ok: false, error: 'forbidden' });
+
+    // 2. Unauthorized programme reassignment WITHOUT editionId (matched by event_record_id) -> forbidden!
+    const hijackByEvent = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_hijack_by_event',
+      input: {
+        eventRecordId: 'ev_public',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Hijacked Without EditionId',
+      },
+    });
+    expect(hijackByEvent.json).toMatchObject({ ok: false, error: 'forbidden' });
+
+    const commonRowAfterHijack = await fx!.db
+      .prepare(`SELECT programme_slug, title, event_record_id FROM crm_editions WHERE id = ?`)
+      .bind(commonEdId)
+      .first<{ programme_slug: string; title: string; event_record_id: string }>();
+    expect(commonRowAfterHijack).toEqual({
+      programme_slug: 'common-lab',
+      title: 'Common Lab Edition',
+      event_record_id: 'ev_public',
+    });
+
+    // 3. Cross-record update targeting unreadable restricted edition while supplying readable ev_other_pub -> not_found!
+    const crossSecret = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_cross_secret',
+      input: {
+        editionId: secretEdId,
+        eventRecordId: 'ev_other_pub',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Tampered Secret Edition',
+      },
+    });
+    expect(crossSecret.json).toMatchObject({ ok: false, error: 'not_found' });
+    const secretRowAfter = await fx!.db
+      .prepare(`SELECT title, event_record_id FROM crm_editions WHERE id = ?`)
+      .bind(secretEdId)
+      .first<{ title: string; event_record_id: string }>();
+    expect(secretRowAfter).toEqual({
+      title: 'Restricted Workshop Edition',
+      event_record_id: 'ev_secret',
+    });
+    const otherPubAfterSecretAttempt = await fx!.db
+      .prepare(`SELECT data FROM records WHERE id = 'ev_other_pub'`)
+      .first<{ data: string }>();
+    expect(JSON.parse(otherPubAfterSecretAttempt!.data)._crm_edition_booked_seats).toBeUndefined();
+
+    // 4. Cross-record update when actor CAN configure the edition's programme & read both Events, but mismatches eventRecordId -> refused!
+    const thwEd = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_ed_thw',
+      input: {
+        eventRecordId: 'ev_other_pub',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'THW Public Edition',
+        capacity: 5,
+        holdMinutes: 60,
+        maxGroupSize: 2,
+        confirmBeforePayment: true,
+        state: 'open',
+      },
+    });
+    expect(thwEd.json).toMatchObject({ ok: true });
+    const thwEdId = (thwEd.json.result as { edition: { id: string } }).edition.id;
+
+    const crossReadable = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_cross_readable',
+      input: {
+        editionId: thwEdId,
+        eventRecordId: 'ev_public',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Cross Event Tamper',
+      },
+    });
+    expect(crossReadable.json).toMatchObject({
+      ok: false,
+      error: 'invalid_input',
+      detail: { reason: 'edition_event_mismatch' },
+    });
+
+    // 5. Authorized owner reassignment BEFORE bookings succeeds; AFTER a booking exists it locks cleanly;
+    //    and replay by lead1 after canonical Event access removal or programme change is refused!
+    const ownerReassign = await callCrm('/commands/edition.upsert', 'owner1', {
+      requestId: 'h5_owner_reassign',
+      input: {
+        editionId: commonEdId,
+        eventRecordId: 'ev_public',
+        programmeSlug: 'common-lab',
+        title: 'Common Lab Edition',
+      },
+    });
+    expect(ownerReassign.json).toMatchObject({ ok: true });
+
+    await callCrm('/commands/booking.request', 'owner1', {
+      requestId: 'h5_common_bk',
+      input: { editionId: commonEdId, bookerPersonId: 'p_pub', seats: 1 },
+    });
+    const lockedReassign = await callCrm('/commands/edition.upsert', 'owner1', {
+      requestId: 'h5_locked_reassign',
+      input: {
+        editionId: commonEdId,
+        eventRecordId: 'ev_public',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'Should Not Move With Bookings',
+      },
+    });
+    expect(lockedReassign.json).toMatchObject({
+      ok: false,
+      error: 'invalid_input',
+      detail: { reason: 'edition_programme_locked_with_bookings' },
+    });
+
+    // Replay check: owner moves thwEdId (which has no bookings) to common-lab -> lead1's replay of h5_ed_thw MUST be forbidden!
+    const movedThw = await callCrm('/commands/edition.upsert', 'owner1', {
+      requestId: 'h5_move_thw_to_common',
+      input: {
+        editionId: thwEdId,
+        eventRecordId: 'ev_other_pub',
+        programmeSlug: 'common-lab',
+        title: 'Moved To Common Lab',
+      },
+    });
+    expect(movedThw.json).toMatchObject({ ok: true });
+    const leadReplayAfterMove = await callCrm('/commands/edition.upsert', 'lead1', {
+      requestId: 'h5_ed_thw',
+      input: {
+        eventRecordId: 'ev_other_pub',
+        programmeSlug: 'tribal-habitat-workshop',
+        title: 'THW Public Edition',
+        capacity: 5,
+        holdMinutes: 60,
+        maxGroupSize: 2,
+        confirmBeforePayment: true,
+        state: 'open',
+      },
+    });
+    expect(leadReplayAfterMove.json).toMatchObject({ ok: false, error: 'forbidden' });
+  });
 });

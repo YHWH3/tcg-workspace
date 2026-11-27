@@ -58,7 +58,7 @@ import { CRM_PROJECTION } from '../../shared/crm/projection';
 import type { Env } from '../auth';
 import { createReadGate } from '../readAccess';
 import { pokeLive } from '../sync';
-import type { AnyCommandDefinition, CommandDefinition } from './commands';
+import { makeCommandError, type AnyCommandDefinition, type CommandDefinition } from './commands';
 import { assertNotArchivedAlias, notArchivedAliasFence } from './merge';
 import {
   actorGrantsStmt,
@@ -70,6 +70,7 @@ import {
   sessionAuthStmt,
   type CrmGrantRow,
   type CrmSessionRow,
+  type LoadedTaskRecord,
 } from './read';
 import { canAccessCrmApi, evaluateCapability, isCrmEnabled } from './rules';
 
@@ -517,14 +518,30 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
     },
     authorizeFine: (actor, input) =>
       evaluateCapability(actor, 'crm.configure', `programme:${input.programmeSlug}`),
-    authorizeReplay: async (actor, input, _stored, { env }) => {
+    authorizeReplay: async (actor, input, stored, { env }) => {
       if (!evaluateCapability(actor, 'crm.configure', `programme:${input.programmeSlug}`)) return false;
+      const storedEditionId =
+        stored.ok && stored.result && typeof stored.result === 'object' && 'edition' in stored.result
+          ? (stored.result as { edition?: { id?: string } }).edition?.id
+          : undefined;
+      const targetEditionId = input.editionId ?? storedEditionId;
+      const existing = targetEditionId
+        ? await env.DB
+            .prepare(`SELECT event_record_id, programme_slug FROM crm_editions WHERE id = ?`)
+            .bind(targetEditionId)
+            .first<{ event_record_id: string; programme_slug: string }>()
+        : await env.DB
+            .prepare(`SELECT event_record_id, programme_slug FROM crm_editions WHERE event_record_id = ?`)
+            .bind(input.eventRecordId)
+            .first<{ event_record_id: string; programme_slug: string }>();
+      if (existing) {
+        if ((await loadReadableTaskRecord(env, actor.id, existing.event_record_id)) === null) return false;
+        if (!evaluateCapability(actor, 'crm.configure', `programme:${existing.programme_slug}`)) return false;
+        if (existing.event_record_id !== input.eventRecordId) return false;
+      }
       return (await loadReadableTaskRecord(env, actor.id, input.eventRecordId)) !== null;
     },
     plan: async ({ env, actor, tokenHash, input, now }) => {
-      const eventRec = await loadReadableTaskRecord(env, actor.id, input.eventRecordId);
-      if (!eventRec) return { kind: 'refuse', error: 'not_found' };
-
       const existing = input.editionId
         ? await env.DB.prepare(`SELECT * FROM crm_editions WHERE id = ?`).bind(input.editionId).first<EditionRow>()
         : await env.DB
@@ -533,8 +550,46 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
             .first<EditionRow>();
 
       if (input.editionId && !existing) return { kind: 'refuse', error: 'not_found' };
-      if (existing && input.expectedRev !== undefined && existing.rev !== input.expectedRev) {
-        return { kind: 'refuse', error: 'stale' };
+
+      let canonicalEventRec: LoadedTaskRecord;
+      let programmeChanged = false;
+      if (existing) {
+        // Validate canonical Event readability first so restricted editions never leak existence across spaces,
+        // then enforce authority against the existing edition's programme and immutable Event identity.
+        const existingEventRec = await loadReadableTaskRecord(env, actor.id, existing.event_record_id);
+        if (!existingEventRec) return { kind: 'refuse', error: 'not_found' };
+        if (!evaluateCapability(actor, 'crm.configure', `programme:${existing.programme_slug}`)) {
+          return { kind: 'refuse', error: 'forbidden' };
+        }
+        if (input.eventRecordId !== existing.event_record_id) {
+          return {
+            kind: 'refuse',
+            error: 'invalid_input',
+            detail: { reason: 'edition_event_mismatch' },
+          };
+        }
+        if (input.expectedRev !== undefined && existing.rev !== input.expectedRev) {
+          return { kind: 'refuse', error: 'stale' };
+        }
+        if (input.programmeSlug !== existing.programme_slug) {
+          programmeChanged = true;
+          const hasBooking = await env.DB
+            .prepare(`SELECT 1 AS has_row FROM crm_bookings WHERE edition_id = ? LIMIT 1`)
+            .bind(existing.id)
+            .first<{ has_row: number }>();
+          if (hasBooking) {
+            return {
+              kind: 'refuse',
+              error: 'invalid_input',
+              detail: { reason: 'edition_programme_locked_with_bookings' },
+            };
+          }
+        }
+        canonicalEventRec = existingEventRec;
+      } else {
+        const inputEventRec = await loadReadableTaskRecord(env, actor.id, input.eventRecordId);
+        if (!inputEventRec) return { kind: 'refuse', error: 'not_found' };
+        canonicalEventRec = inputEventRec;
       }
 
       const capacity = input.capacity !== undefined ? input.capacity : (existing?.capacity ?? null);
@@ -604,7 +659,7 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
 
       const nextRow: EditionRow = {
         id,
-        event_record_id: input.eventRecordId,
+        event_record_id: canonicalEventRec.id,
         programme_slug: input.programmeSlug,
         title: input.title,
         capacity,
@@ -631,7 +686,7 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
                    confirm_before_payment = ?, requires_screening = ?, screening_questions_json = ?,
                    cancellation_policy_text = ?, price_options_json = ?, session_dates_json = ?,
                    state = ?, rev = rev + 1, updated_at = ?
-               WHERE id = ? AND rev = ?`,
+               WHERE id = ? AND rev = ? AND event_record_id = ? AND programme_slug = ?`,
             )
             .bind(
               nextRow.programme_slug,
@@ -649,6 +704,8 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
               now,
               existing.id,
               existing.rev,
+              existing.event_record_id,
+              existing.programme_slug,
             )
         : env.DB
             .prepare(
@@ -690,17 +747,33 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
               .bind(existing.id, now, capacity)
           : null;
 
+      const fences: (() => D1PreparedStatement)[] = [
+        () => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', `programme:${input.programmeSlug}`),
+      ];
+      if (existing && programmeChanged) {
+        fences.push(() =>
+          crmActorFence(env.DB, actor, tokenHash, 'crm.configure', `programme:${existing.programme_slug}`),
+        );
+        fences.push(() =>
+          env.DB
+            .prepare(
+              `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM crm_bookings WHERE edition_id = ?) THEN 1 ELSE json_extract('{', '$') END`,
+            )
+            .bind(existing.id),
+        );
+      }
+      if (capFence) {
+        fences.push(() => capFence);
+      }
+
       return {
         kind: 'commit',
         result: { edition: mapEditionRow(nextRow, stats) },
-        fences: [
-          () => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', `programme:${input.programmeSlug}`),
-          ...(capFence ? [capFence] : []),
-        ],
+        fences,
         rows: existing ? [stmt, changesOneFence(env.DB)] : [stmt],
         records: [
           {
-            id: eventRec.id,
+            id: canonicalEventRec.id,
             collection: 'tasks',
             patch: {
               [CRM_PROJECTION.editionBookedSeats]: stats.confirmed,
@@ -709,8 +782,15 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
             ts: now,
           },
         ],
-        recordExpect: new Map([[eventRec.id, eventRec.seq]]),
+        recordExpect: new Map([[canonicalEventRec.id, canonicalEventRec.seq]]),
       };
+    },
+    mapConstraintError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/crm_editions\.event_record_id/i.test(msg)) {
+        return makeCommandError('stale');
+      }
+      return null;
     },
     afterCommit: ({ env, executionCtx }) => pokeLive(env, executionCtx),
   };

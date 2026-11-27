@@ -22,8 +22,10 @@ import { join, resolve } from 'node:path';
 import { fingerprint, freePort } from './certification/core.mjs';
 import {
   CRM_P4_BASELINE_DIR,
+  discoverCertificationSelftests,
   discoverVitestFiles,
   evaluateIsolatedSi01Retry,
+  evaluateNodeTestTap,
   evaluateVitestA24,
   snapshotBaselineProvenance,
   validateMatrixSummary,
@@ -259,6 +261,67 @@ function runValidatedMatrixStep({ id, label, kind, uxArgs, outputSubdir }) {
   return ok;
 }
 
+function runCertSelftestsStep() {
+  const id = 'cert_selftests';
+  const label = 'All applicable certification & access selftests';
+  const t0 = Date.now();
+  console.log(`\n=== [${id}] ${label} ===`);
+  const selftestFiles = discoverCertificationSelftests(ROOT);
+  const tapPath = join(OUT_DIR, 'cert-selftests.tap');
+  rmSync(tapPath, { force: true });
+
+  if (selftestFiles.length === 0 || !selftestFiles.includes('scripts/access/selftest.mjs')) {
+    const durationMs = Date.now() - t0;
+    steps.push({
+      id,
+      label,
+      ok: false,
+      exitCode: 1,
+      durationMs,
+      details: { files: selftestFiles, reasons: ['selftests_discovery_incomplete'] },
+    });
+    console.log(`--- [${id}] FAIL (selftests_discovery_incomplete) ---`);
+    return false;
+  }
+
+  const res = spawnSync(
+    process.execPath,
+    [
+      '--test',
+      '--test-reporter=spec',
+      '--test-reporter-destination=stdout',
+      '--test-reporter=tap',
+      `--test-reporter-destination=${tapPath}`,
+      ...selftestFiles,
+    ],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
+
+  const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : '';
+  const tapEval = evaluateNodeTestTap(tapText, selftestFiles.length);
+  const ok = (res.status ?? 1) === 0 && tapEval.ok;
+  const durationMs = Date.now() - t0;
+  steps.push({
+    id,
+    label,
+    ok,
+    exitCode: ok ? 0 : (res.status ?? 1) || 1,
+    durationMs,
+    details: {
+      fileCount: selftestFiles.length,
+      files: selftestFiles,
+      counts: tapEval.counts,
+      reasons: tapEval.reasons,
+    },
+  });
+  console.log(
+    `--- [${id}] ${ok ? 'PASS' : 'FAIL'} (${(durationMs / 1000).toFixed(1)}s)${
+      tapEval.counts ? ` | ${tapEval.counts.pass}/${tapEval.counts.total} tests across ${selftestFiles.length} files` : ''
+    }${tapEval.reasons.length ? ` | ${tapEval.reasons.join('; ')}` : ''} ---`,
+  );
+  return ok;
+}
+
 async function main() {
   console.log(`TCG CRM P4 Certification Runner (${quick ? 'QUICK' : 'FULL'} mode, UX_CONCURRENCY=${concurrency})`);
   console.log(`Branch: ${branch} | Commit: ${sha} | Fingerprint: ${startFingerprint}`);
@@ -267,17 +330,7 @@ async function main() {
   allOk = runStep('typecheck', 'TypeScript typecheck', npmCmd, ['run', 'typecheck']) && allOk;
   allOk = runStep('build', 'Production build (client + worker + SW)', npmCmd, ['run', 'build']) && allOk;
   allOk = (await runDisposableMigrationCheck()) && allOk;
-  allOk =
-    runStep('cert_selftests', 'Certification & access selftests', process.execPath, [
-      '--test',
-      'scripts/certification/core.test.mjs',
-      'scripts/certification/ux-project-isolation.test.mjs',
-      'scripts/certification/release-preflight.test.mjs',
-      'scripts/certification/release-rehearsal.test.mjs',
-      'scripts/certification/test-files.test.mjs',
-      'scripts/certification/p4-runner.test.mjs',
-      'scripts/access/selftest.mjs',
-    ]) && allOk;
+  allOk = runCertSelftestsStep() && allOk;
   allOk = runStep('release_preflight', 'Release preflight & migration hashes', npmCmd, ['run', 'release:preflight']) && allOk;
   allOk = runStep('tcg_pack', 'Validate TCG bundled operating pack', process.execPath, ['scripts/_validate-tcg-pack.mjs']) && allOk;
 

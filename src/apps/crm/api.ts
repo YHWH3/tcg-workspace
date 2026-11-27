@@ -1697,6 +1697,10 @@ export function describeCommandError(err: CommandError | CrmTransportError | unk
           return 'Select a configured price option before requesting or confirming a payment-gated booking (pending O-05).';
         case 'edition_not_open':
           return 'This edition is not open for new bookings.';
+        case 'edition_event_mismatch':
+          return 'An existing edition cannot be reassigned to a different Event record.';
+        case 'edition_programme_locked_with_bookings':
+          return 'Cannot reassign an edition programme after bookings have been recorded.';
         case 'max_group_size_exceeded':
           return 'Requested seats exceed this edition’s configured maximum group size.';
         case 'payment_required_before_confirm':
