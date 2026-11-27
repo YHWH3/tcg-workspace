@@ -19,8 +19,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fingerprint, freePort } from './certification/core.mjs';
+import { fingerprint, freePort, preventIdleSleep } from './certification/core.mjs';
 import {
+  CRM_CORE_P4_BASELINE_DIR,
   CRM_P4_BASELINE_DIR,
   discoverCertificationSelftests,
   discoverVitestFiles,
@@ -323,6 +324,8 @@ function runCertSelftestsStep() {
 }
 
 async function main() {
+  const sleepGuard = preventIdleSleep();
+  process.once('exit', sleepGuard.stop);
   console.log(`TCG CRM P4 Certification Runner (${quick ? 'QUICK' : 'FULL'} mode, UX_CONCURRENCY=${concurrency})`);
   console.log(`Branch: ${branch} | Commit: ${sha} | Fingerprint: ${startFingerprint}`);
 
@@ -360,9 +363,14 @@ async function main() {
     allOk = runStep('demo_crm', 'Expanded Commons CRM demo check (P1–P4)', npmCmd, ['run', 'demo:crm', '--', '--check']) && allOk;
 
     // Snapshot preserved baseline directories BEFORE running any UX matrix.
-    // If crm-p4-baselines already exists, preserve it too (never silently overwrite existing baselines).
+    // Historical .artifacts/ux-lab/crm-baselines/ and Workspace baselines remain untouched;
+    // existing crm-p4-baselines / crm-core-p4-baselines are also preserved if already recorded.
     const p4BaselinesExistedBefore = existsSync(join(ROOT, CRM_P4_BASELINE_DIR, 'provenance.json'));
-    const extraPreserved = p4BaselinesExistedBefore ? [CRM_P4_BASELINE_DIR] : [];
+    const crmCoreP4BaselinesExistedBefore = existsSync(join(ROOT, CRM_CORE_P4_BASELINE_DIR, 'provenance.json'));
+    const extraPreserved = [
+      ...(p4BaselinesExistedBefore ? [CRM_P4_BASELINE_DIR] : []),
+      ...(crmCoreP4BaselinesExistedBefore ? [CRM_CORE_P4_BASELINE_DIR] : []),
+    ];
     const baselinesBefore = snapshotBaselineProvenance(ROOT, extraPreserved);
 
     // 1. Complete Workspace CRM-off 18-project matrix against preserved accepted baselines
@@ -398,11 +406,47 @@ async function main() {
         outputSubdir: 'ux-crm-p4-verify-18',
       }) && allOk;
 
-    // 3. Complete CRM S0/P1/P2 18-project UX matrix against preserved crm-baselines
+    // 3. Complete CRM Core S0/P1/P2 18-project UX matrix against separate P4-nav references
+    //    (historical .artifacts/ux-lab/crm-baselines/ from P2 494fdb8 remains preserved untouched).
+    if (!crmCoreP4BaselinesExistedBefore) {
+      const recordedCore = runValidatedMatrixStep({
+        id: 'ux_crm_core_record_18',
+        label: `CRM Core S0/P1/P2 18-project UX matrix — record separate P3/P4-nav references (UX_CONCURRENCY=${concurrency})`,
+        kind: 'crm_core_record',
+        uxArgs: ['--crm', '--skip-build', `--concurrency=${concurrency}`, '--record'],
+        outputSubdir: 'ux-crm-core-record-18',
+      });
+      allOk = recordedCore && allOk;
+      if (recordedCore) {
+        const coreProvPath = join(ROOT, CRM_CORE_P4_BASELINE_DIR, 'provenance.json');
+        if (existsSync(coreProvPath)) {
+          const prov = JSON.parse(readFileSync(coreProvPath, 'utf8'));
+          writeFileSync(
+            coreProvPath,
+            JSON.stringify(
+              {
+                ...prov,
+                preservedHistoricalBaselines: '.artifacts/ux-lab/crm-baselines',
+                preservedHistoricalSha: '494fdb81faf6b16ad1d70821d8ec1ad37238d90d',
+                review: 'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',
+                intentionalUiChanges: [
+                  'src/apps/crm/CrmShell.tsx: added Bookings, Money, and Memberships navigation items to tablet/desktop side rail and compact More sheet',
+                  'src/apps/crm/settings/AccessSettings.tsx: added Channels settings navigation link',
+                  'src/apps/crm/conversations/ConversationsView.tsx: added Channels link (wrapped cleanly for 310px/320px panes) and channelAccountMode indicator',
+                ],
+              },
+              null,
+              2,
+            ),
+          );
+        }
+      }
+    }
+
     allOk =
       runValidatedMatrixStep({
         id: 'ux_crm_core_18',
-        label: `CRM Core S0/P1/P2 18-project UX matrix (UX_CONCURRENCY=${concurrency})`,
+        label: `CRM Core S0/P1/P2 18-project UX matrix — independent non-record verification (UX_CONCURRENCY=${concurrency})`,
         kind: 'crm_core',
         uxArgs: ['--crm', '--skip-build', `--concurrency=${concurrency}`],
         outputSubdir: 'ux-crm-core-18',
@@ -420,6 +464,7 @@ async function main() {
       details: {
         preservedDirs: Object.keys(baselinesBefore),
         p4ReferencesCreatedThisRun: !p4BaselinesExistedBefore,
+        crmCoreP4ReferencesCreatedThisRun: !crmCoreP4BaselinesExistedBefore,
         diffs: baselineCheck.diffs,
       },
     });

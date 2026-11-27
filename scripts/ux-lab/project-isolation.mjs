@@ -138,7 +138,7 @@ export async function runIsolatedProjects({root,output,source,plan,record,skipBu
  }finally{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);}
 
  const combined=aggregateProjects(source,children,fingerprint(root)===source.fingerprint,interrupted,plan.projects);
- const baselineDirName=crmP4Mode?'crm-p4-baselines':crmMode?'crm-baselines':'baselines';
+ const baselineDirName=crmP4Mode?'crm-p4-baselines':crmMode?'crm-core-p4-baselines':'baselines';
  const summary={...combined,recordMode:record,crmMode,crmP4Mode,selection:originalArgs,explorations:children.flatMap(c=>c.summary?.explorations??[]),surfaces:surfaces.map(s=>s.id),baselineReview:'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',notCovered,scope:'Fresh disposable loopback HTTPS/D1 per engine/layout/theme project; only executed named states count. No physical-device or genuine human-approval claim.',report:join(output,'html/index.html'),projectIsolation:{strategy:'fresh_disposable_fixture_per_project',concurrency,requested:plan.projects,children:children.map(c=>({project:c.project,exitCode:c.exitCode,signal:c.signal,summary:c.summaryPath,...(c.summary?{sha256:hash(c.summaryPath)}:{})}))}};
  coverage(summary,output);
  if(!record&&!crmMode&&!crmP4Mode&&!originalArgs.some(a=>/^--(?:project|grep)/.test(a))&&!summary.coverage.complete)summary.exitCode=1;
@@ -147,7 +147,7 @@ export async function runIsolatedProjects({root,output,source,plan,record,skipBu
  writeFileSync(join(output,'playwright.json'),JSON.stringify({projectIsolation:true,concurrency,source,stats:summary.stats,errors:raw.flatMap(r=>r.errors??[]),suites:raw.flatMap(r=>r.suites??[])},null,2));
  mkdirSync(join(output,'html'),{recursive:true});
  writeFileSync(join(output,'html/index.html'),`<!doctype html><meta charset="utf-8"><title>Isolated UX project reports</title><h1>Isolated UX project reports</h1><p>Exit ${summary.exitCode} (concurrency ${concurrency}). Each project used fresh disposable data. Generated references are not human acceptance.</p><p><a href="../coverage.html">Coverage matrix</a></p><ul>${children.map(c=>`<li><a href="../projects/${c.project}/html/index.html">${c.project}</a>: exit ${c.exitCode}</li>`).join('')}</ul>`);
- if(record){const directory=join(root,'.artifacts/ux-lab',baselineDirName);mkdirSync(directory,{recursive:true});writeFileSync(join(directory,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output,projectIsolation:summary.projectIsolation},null,2));}
+ if(record&&summary.exitCode===0&&summary.projectsComplete){const directory=join(root,'.artifacts/ux-lab',baselineDirName);mkdirSync(directory,{recursive:true});writeFileSync(join(directory,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output,projectIsolation:summary.projectIsolation},null,2));}
  console.log('Isolated UX matrix exit '+summary.exitCode+' (concurrency '+concurrency+'); local report '+summary.report);
  return summary.exitCode;
 }

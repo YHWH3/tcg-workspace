@@ -43,6 +43,7 @@ export const PRESERVED_BASELINE_DIRS = Object.freeze([
 ]);
 
 export const CRM_P4_BASELINE_DIR = '.artifacts/ux-lab/crm-p4-baselines';
+export const CRM_CORE_P4_BASELINE_DIR = '.artifacts/ux-lab/crm-core-p4-baselines';
 
 /**
  * Discover all applicable certification and access selftest files dynamically
@@ -305,6 +306,7 @@ export function evaluateIsolatedSi01Retry(file, report, root) {
  *
  * kind:
  * - 'workspace': CRM-off 18-project matrix (requires summary.coverage.complete === true & recordMode === false)
+ * - 'crm_core_record': CRM S0/P1/P2 P4-nav reference capture (requires recordMode === true & >= 6 expected rows/project)
  * - 'crm_core':  CRM S0/P1/P2 18-project matrix (requires recordMode === false & >= 6 expected rows/project)
  * - 'crm_p4_record': CRM P3/P4 baseline capture (requires recordMode === true & >= 2 expected rows/project)
  * - 'crm_p4_verify': Independent CRM P3/P4 verification (requires recordMode === false & >= 2 expected rows/project)
@@ -334,7 +336,7 @@ export function validateMatrixSummary(kind, summary, opts) {
     reasons.push(`unexpected_baseline_review_claim:${String(summary.baselineReview ?? 'missing')}`);
   }
 
-  const expectRecord = kind === 'crm_p4_record';
+  const expectRecord = kind === 'crm_p4_record' || kind === 'crm_core_record';
   if (Boolean(summary.recordMode) !== expectRecord) {
     reasons.push(`matrix_record_mode_mismatch:expected_${expectRecord}_got_${Boolean(summary.recordMode)}`);
   }
@@ -342,7 +344,7 @@ export function validateMatrixSummary(kind, summary, opts) {
   if (kind === 'workspace' && (summary.crmMode === true || summary.crmP4Mode === true)) {
     reasons.push('workspace_matrix_ran_in_crm_mode');
   }
-  if (kind === 'crm_core' && (summary.crmMode !== true || summary.crmP4Mode === true)) {
+  if ((kind === 'crm_core' || kind === 'crm_core_record') && (summary.crmMode !== true || summary.crmP4Mode === true)) {
     reasons.push('crm_core_matrix_mode_mismatch');
   }
   if ((kind === 'crm_p4_record' || kind === 'crm_p4_verify') && (summary.crmMode !== true || summary.crmP4Mode !== true)) {
@@ -370,7 +372,7 @@ export function validateMatrixSummary(kind, summary, opts) {
   const minPerProject =
     kind === 'workspace'
       ? Math.max(1, Math.floor(Number(summary.coverage?.required ?? 0) / Math.max(1, projects.length)))
-      : kind === 'crm_core'
+      : kind === 'crm_core' || kind === 'crm_core_record'
         ? 6
         : 2;
 

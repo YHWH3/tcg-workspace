@@ -413,9 +413,9 @@ export function ConversationsView(_props: { status: CrmStatus }) {
       {showListPane && (
         <aside className="flex w-full shrink-0 flex-col border-r border-[var(--crm-border)] bg-[var(--crm-surface)] md:w-[310px]">
           <div className="space-y-2.5 border-b border-[var(--crm-border)] p-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h1 className="text-base font-semibold">Conversations</h1>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {listData?.simulatedMode && (
                   <button
                     type="button"

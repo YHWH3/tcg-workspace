@@ -11,7 +11,7 @@ const projects=['chromium','firefox','webkit'].flatMap(browserName=>[
   const baselineRoot=crmP4Mode
     ? '.artifacts/ux-lab/crm-p4-baselines'
     : crmMode
-      ? '.artifacts/ux-lab/crm-baselines'
+      ? '.artifacts/ux-lab/crm-core-p4-baselines'
       : size.label==='compact'
         ? '.artifacts/ux-lab/baselines-compact-a11y-fix'
         : size.label==='tablet'
@@ -29,7 +29,7 @@ export default defineConfig({
   ...(crmP4Mode?{}:crmMode?{testIgnore:'crm-p4-*.spec.mjs'}:{testIgnore:'crm-*.spec.mjs'}),
   fullyParallel:true,workers:1,retries:0,timeout:90_000,
   outputDir:resolve(output,'test-results'),
-  snapshotPathTemplate:resolve(crmP4Mode?'.artifacts/ux-lab/crm-p4-baselines/{projectName}/{arg}{ext}':crmMode?'.artifacts/ux-lab/crm-baselines/{projectName}/{arg}{ext}':'.artifacts/ux-lab/baselines/{projectName}/{arg}{ext}'),
+  snapshotPathTemplate:resolve(crmP4Mode?'.artifacts/ux-lab/crm-p4-baselines/{projectName}/{arg}{ext}':crmMode?'.artifacts/ux-lab/crm-core-p4-baselines/{projectName}/{arg}{ext}':'.artifacts/ux-lab/baselines/{projectName}/{arg}{ext}'),
   reporter:[['line'],['html',{outputFolder:resolve(output,'html'),open:'never'}],['json',{outputFile:resolve(output,'playwright.json')}]],
   expect:{timeout:15_000,toHaveScreenshot:{animations:'disabled',caret:'hide',maxDiffPixels:0}},
   use:{ignoreHTTPSErrors:true,serviceWorkers:'block',reducedMotion:'reduce',locale:'en-GB',timezoneId:'UTC',trace:'retain-on-failure',screenshot:'only-on-failure',video:'off'},

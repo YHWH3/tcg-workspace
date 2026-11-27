@@ -96,7 +96,7 @@ try{
   coverage(summary,output);
   if(!record&&!crmMode&&!args.some(a=>/^--(?:project|grep)/.test(a))&&!summary.coverage.complete)summary.exitCode=exitCode=1;
   writeFileSync(join(output,'summary.json'),JSON.stringify(summary,null,2));
-  if(record){const dir=join(root,'.artifacts/ux-lab',crmP4Mode?'crm-p4-baselines':crmMode?'crm-baselines':'baselines');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output},null,2));}
+  if(record&&summary.exitCode===0){const dir=join(root,'.artifacts/ux-lab',crmP4Mode?'crm-p4-baselines':crmMode?'crm-core-p4-baselines':'baselines');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output},null,2));}
   writeFileSync(join(output,'README.md'),`# UX lab results\n\nSource ${source.sha}; fingerprint ${source.fingerprint}.\n\nExit: ${exitCode}. Baselines: generated references, no human acceptance implied.\n\nOpen html/index.html for screenshots, accessibility failures and replay traces. Reports are local only: synthetic sessions may appear in traces.\n\nUncovered:\n${notCovered.map(s=>'- '+s).join('\n')}\n`);
   console.log(`UX lab exit ${exitCode}; local report ${summary.report}`);
 }finally{await owned?.stop();process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);}

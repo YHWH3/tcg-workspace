@@ -206,7 +206,7 @@ function makeMatrixSummary(kind, perProjectRows) {
     exitCode: 0,
     sourceUnchanged: true,
     projectsComplete: true,
-    recordMode: kind === 'crm_p4_record',
+    recordMode: kind === 'crm_p4_record' || kind === 'crm_core_record',
     crmMode: kind !== 'workspace',
     crmP4Mode: kind === 'crm_p4_record' || kind === 'crm_p4_verify',
     baselineReview: 'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',
@@ -222,15 +222,20 @@ test('validateMatrixSummary enforces record-then-verify separation and exact 18-
   const opts = { expectedSha: 'abc123', expectedFingerprint: 'fp123' };
 
   assert.equal(validateMatrixSummary('workspace', makeMatrixSummary('workspace', 10), opts).ok, true);
+  assert.equal(validateMatrixSummary('crm_core_record', makeMatrixSummary('crm_core_record', 6), opts).ok, true);
   assert.equal(validateMatrixSummary('crm_core', makeMatrixSummary('crm_core', 6), opts).ok, true);
   assert.equal(validateMatrixSummary('crm_p4_record', makeMatrixSummary('crm_p4_record', 2), opts).ok, true);
   assert.equal(validateMatrixSummary('crm_p4_verify', makeMatrixSummary('crm_p4_verify', 2), opts).ok, true);
 
-  // Reject recordMode=true when verifying P4 baselines!
+  // Reject recordMode=true when verifying P4 or CRM Core baselines!
   const recordPassedAsVerify = makeMatrixSummary('crm_p4_record', 2);
   const badVerify = validateMatrixSummary('crm_p4_verify', recordPassedAsVerify, opts);
   assert.equal(badVerify.ok, false);
   assert.ok(badVerify.reasons.some((r) => r.includes('matrix_record_mode_mismatch')));
+  const coreRecordAsVerify = makeMatrixSummary('crm_core_record', 6);
+  const badCoreVerify = validateMatrixSummary('crm_core', coreRecordAsVerify, opts);
+  assert.equal(badCoreVerify.ok, false);
+  assert.ok(badCoreVerify.reasons.some((r) => r.includes('matrix_record_mode_mismatch')));
 
   // Reject missing coverage in CRM core (<6 per project)
   const shortCore = makeMatrixSummary('crm_core', 5);
