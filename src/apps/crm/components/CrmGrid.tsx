@@ -424,15 +424,15 @@ export function CrmGrid({
           </div>
 
           {groupableKeys.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <SlidersHorizontal size={14} aria-hidden="true" className="text-[var(--crm-text-muted)]" />
+            <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:flex-initial">
+              <SlidersHorizontal size={14} aria-hidden="true" className="shrink-0 text-[var(--crm-text-muted)]" />
               <label htmlFor={`${searchId}-group`} className="sr-only">
                 Group by
               </label>
               <select
                 id={`${searchId}-group`}
                 aria-label="Group by"
-                className="crm-select !min-h-11 !w-auto !py-1.5 !text-xs"
+                className="crm-select !min-h-11 !w-full !py-1.5 !text-xs sm:!w-auto"
                 value={cfg.groupBy ?? ''}
                 onChange={(e) => persistPatch({ groupBy: (e.target.value || null) as FieldKey | null })}
               >
@@ -446,15 +446,15 @@ export function CrmGrid({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5">
-            <Filter size={14} aria-hidden="true" className="text-[var(--crm-text-muted)]" />
+          <div className="flex min-w-0 flex-1 basis-[9.5rem] items-center gap-1.5 sm:basis-auto sm:flex-initial">
+            <Filter size={14} aria-hidden="true" className="shrink-0 text-[var(--crm-text-muted)]" />
             <label htmlFor={`${searchId}-sort`} className="sr-only">
               Sort by
             </label>
             <select
               id={`${searchId}-sort`}
               aria-label="Sort by"
-              className="crm-select !min-h-11 !w-auto !py-1.5 !text-xs"
+              className="crm-select !min-h-11 !w-full !py-1.5 !text-xs sm:!w-auto"
               value={cfg.sorts?.[0] ? `${cfg.sorts[0].key}:${cfg.sorts[0].dir}` : ''}
               onChange={(e) => {
                 if (!e.target.value) {

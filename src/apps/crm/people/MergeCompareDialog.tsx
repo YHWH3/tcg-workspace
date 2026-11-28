@@ -341,7 +341,7 @@ export function MergeCompareDialog({
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div className="rounded-lg border border-[var(--crm-ok-border)] bg-[var(--crm-ok-bg)] p-3.5 text-[var(--crm-ok-text)]">
                   <p className="text-[11px] font-semibold uppercase tracking-wide">
-                    Keep — canonical person (rev {preview.survivor.rev})
+                    Keep — canonical person (<span className="crm-tabular" data-ux-random-id="true">rev {preview.survivor.rev}</span>)
                   </p>
                   <p className="mt-1 text-sm font-semibold text-[var(--crm-text)] break-words">
                     {preview.survivor.title}
@@ -353,7 +353,7 @@ export function MergeCompareDialog({
 
                 <div className="rounded-lg border border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] p-3.5 text-[var(--crm-warn-text)]">
                   <p className="text-[11px] font-semibold uppercase tracking-wide">
-                    Archive — merge into survivor (rev {preview.loser.rev})
+                    Archive — merge into survivor (<span className="crm-tabular" data-ux-random-id="true">rev {preview.loser.rev}</span>)
                   </p>
                   <p className="mt-1 text-sm font-semibold text-[var(--crm-text)] break-words">
                     {preview.loser.title}

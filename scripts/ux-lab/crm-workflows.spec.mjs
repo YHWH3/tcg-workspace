@@ -671,7 +671,10 @@ test('P2 S10 Contact Merge, Conflict Refusal, Reversible Unmerge & 320px Reflow'
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-merge-preview', info);
   await expect(dialog).toHaveScreenshot('crm-merge-preview.png', {
-    mask: [dialog.locator('time')],
+    mask: [
+      dialog.locator('time'),
+      dialog.locator('[data-ux-random-id="true"]'),
+    ],
   });
 
   // Verify 320px reflow inside merge comparison dialog

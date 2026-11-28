@@ -324,7 +324,7 @@ function runCertSelftestsStep() {
 }
 
 async function main() {
-  const sleepGuard = preventIdleSleep();
+  const sleepGuard = preventIdleSleep({ keepAwake: true });
   process.once('exit', sleepGuard.stop);
   console.log(`TCG CRM P4 Certification Runner (${quick ? 'QUICK' : 'FULL'} mode, UX_CONCURRENCY=${concurrency})`);
   console.log(`Branch: ${branch} | Commit: ${sha} | Fingerprint: ${startFingerprint}`);
