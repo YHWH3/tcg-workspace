@@ -448,6 +448,8 @@ test('P1 S9 Pipelines, Project Handoff, Read-Only Patrons, 320px Reflow & 200% S
         order: 'a0',
         p_f_pipeline: 'partnership',
         p_f_amount: 350000,
+        p_f_deadline: '2026-11-15',
+        p_f_decision_date: '2026-11-10',
         p_f_next_action: 'Hand off to Workspace Project',
       },
     },
@@ -462,6 +464,8 @@ test('P1 S9 Pipelines, Project Handoff, Read-Only Patrons, 320px Reflow & 200% S
         order: 'a1',
         p_f_pipeline: 'consulting',
         p_f_amount: 420000,
+        p_f_deadline: '2026-11-22',
+        p_f_decision_date: '2026-11-18',
         p_f_next_action: 'Confirm timber details',
       },
     },
@@ -509,7 +513,10 @@ test('P1 S9 Pipelines, Project Handoff, Read-Only Patrons, 320px Reflow & 200% S
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-pipelines', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-pipelines.png', {
-    mask: [page.locator('[data-app="crm"] time')],
+    mask: [
+      page.locator('[data-app="crm"] time'),
+      page.locator('[data-app="crm"] input[type="date"]'),
+    ],
   });
 
   // Switch to Board tab -> verify accessible non-drag stage <select> (>=44px)
