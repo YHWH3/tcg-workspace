@@ -35,7 +35,7 @@ O-03 options as evaluated, with the owner's answer added:
 
 | ID | Issue | Status | Required by |
 |---|---|---|---|
-| SI-01 | Three Workspace tests fail under the full parallel suite and pass alone (baseline in `00-README.md`): `phase4-events-d1` "Cron recovers durable events after interruption and a failed sweep, then dedupes subsequent sweeps" (`beforeEach` timeout creating Miniflare); `phase8-commitments-d1` "keeps private action metadata out while retaining available decisions" (`read ECONNRESET`); `phase8-form-operations-d1` "fences disablement and session revocation during a read" (test timeout). | **Open.** Tolerated for S0 acceptance only under A-24. Not skipped, not removed, not given longer timeouts to hide them. Owner: Neon, reviewed by ChatGPT. | Investigated and stabilised **before production release** (A-24; `11` section 5). |
+| SI-01 | Three Workspace tests fail under the full parallel suite and pass alone (baseline in `00-README.md`): `phase4-events-d1` "Cron recovers durable events after interruption and a failed sweep, then dedupes subsequent sweeps" (`beforeEach` timeout creating Miniflare); `phase8-commitments-d1` "keeps private action metadata out while retaining available decisions" (`read ECONNRESET`); `phase8-form-operations-d1` "fences disablement and session revocation during a read" (test timeout). | **Open.** P5A observation (1 Dec 2026): one full run on `crm/p5-payments` timed out two other tests in `phase8-form-operations-d1` ("returns operational counts… permissions false", "uses a form-keyed journal index…"); the file passed 15/15 twice alone and the next full run passed 2,379/2,379. Tolerated for S0 acceptance only under A-24. Not skipped, not removed, not given longer timeouts to hide them. Owner: Neon, reviewed by ChatGPT. | Investigated and stabilised **before production release** (A-24; `11` section 5). |
 
 ## Needed before first real use
 
@@ -44,6 +44,22 @@ O-03 options as evaluated, with the owner's answer added:
 | O-17 | Retention, export, erasure; privacy notice wording for CRM processing | Retention periods for messages, screening, ledger; who handles requests | Short retention for screening (until an edition completes plus a review period you set); ledger kept per accounting advice; get legal review of the notice. With permissions off (A-19), the notice should not promise staff-level restriction of ordinary relationship records. | Real data |
 | O-20 | Zoho account details for the adapter | Zoho data centre of the account (it decides the API host), plan, whether API access and IMAP/SMTP access are enabled for contact@, whether sent mail must also appear in Zoho's Sent folder | Tell me the data centre and plan; I verify the API against Zoho's current documentation before S5 | S5 real |
 | O-21 | Inbound email latency | Use the existing 15-minute cron (`wrangler.jsonc:49`) for Zoho polling, or add a dedicated, more frequent cron | Start with the existing cron; decide after measuring with the simulated adapter | S5 |
+
+## Needed before Rebirth integration activation (P5A, 1 Dec 2026)
+
+| ID | Decision | Options | My recommendation | Blocks |
+|---|---|---|---|---|
+| O-22 | Activate Rebirth → Workspace sync, and who holds `crm.finance.read` for Rebirth money | Stay off; test environment shadow only; live shadow with owner-only finance access; full activation | Test shadow first, then live with finance limited to the owner until the §4 reconciliation in `docs/integrations/rebirth-bookings-runbook.md` matches | Production activation |
+| O-23 | Retention of quarantined sync bodies (`crm_ext_quarantine.payload`: names, emails, amounts) and the append-only revision log | Keep until resolved plus N days; purge bodies on resolve and keep hashes; keep everything | Purge bodies 30 days after resolution, keep hashes and metadata (decide with O-17) | Real data |
+| O-24 | May imported bookings create People records for unmatched leads? | Never (current); on a person's click from the review list; automatically | Keep "never automatically"; add a reviewed "create person from this booking" action in a later package if the team wants it | Workflow only |
+| O-25 | Currency conversion policy for cross-currency reporting (P6) | No conversion (current); Razorpay's own INR conversion for online payments; bank-settled INR only; a dated reference rate | Bank-settled INR for realised figures once settlements are recorded; never display converted totals as revenue | P6 dashboards |
+
+### Source defects found in the live booking system (reported, not changed in P5A)
+
+| ID | Defect | Evidence | Impact | Recommendation |
+|---|---|---|---|---|
+| SD-01 | A processed refund adds a positive `refund` ledger row without cancelling the attendee or adjusting the charge, so a fully refunded booking stays `confirmed` with its full amount "owed" again. | Reproduced 1 Dec 2026 on the real `handleSharedGroundEvent` with a disposable D1: owed ₹0 → ₹7,500 after a full refund; status `confirmed`, attendee `active`. | The cron's reminder and overdue queries select confirmed bookings with a positive ledger sum, so a refunded guest can receive balance reminders and be flagged overdue. Workspace shows "Refund recorded; source still shows a balance" instead of an outstanding figure. | Owner decision on refund semantics in the booking system (pair refunds with an approved cancel/credit request, or exclude refunded payments from owed). Change only with the booking system's own tests and an approved deploy. |
+| SD-02 | Several state changes do not bump the sync outbox revision (hold expiry, payments on confirmed bookings, overdue flags, partial-payment exceptions, provider-failure release). | Code review of `store.js`, `flow.js`, `cron.js`; covered by the website test `workspace-sync.test.mjs`. | Without mitigation Workspace would miss balance payments and expiries. | Mitigated in the sender without touching the payment engine: drift pass in `sync.js` (P-26). |
 
 ## Needed before bookings
 

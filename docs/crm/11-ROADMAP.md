@@ -24,7 +24,9 @@ Every vertical slice below (`S0`–`S15`) and all of its original functional req
 - **P2: S10** — Contact merge and unmerge (`crm.merge`, alias resolution in all ingest paths).
 - **P3: S5, S11, and S12** — Communications adapters (Zoho Mail, WhatsApp Cloud, Instagram, Facebook Page).
 - **P4: S6, S7, and S8** — Bookings & editions, manual financial operations ledger, and Common Roots memberships.
-- **P5: S13** — Payment-provider integration and webhook reconciliation.
+- **P5: S13** — Payment-provider integration and webhook reconciliation, delivered in two phases:
+  - **P5A — Rebirth integration and production preservation** (1 Dec 2026, local, not activated): receiving side of the Rebirth booking sync (`PUT /api/integrations/bookings`, migration `0051`), sender v2 on the website branch `integration/rebirth-workspace` (migration `0008`), CRM and Workspace views, reporting foundation, runbook. `contracts/crm-p5a-v1.md`. Stops at the P5A independent review boundary.
+  - **P5B — native payment-provider links and webhooks for CRM-native bookings and memberships** (not started; needs O-10, O-11, O-14).
 - **P6: S14 and S15** — Reporting dashboards and final release certification.
 
 Each package executes slice-by-slice with separate commits per completed slice, targeted tests per slice, and a full cross-platform certification gate before package handoff. Full functional parity across desktop (`1440×900`), tablet (`820×1180`), and phone (`390×844`, `320×568` reflow, WCAG 2.2 AA, `>=44×44` touch targets, no hover/drag-only controls) is mandatory on every slice; mobile functional or accessibility defects block acceptance.

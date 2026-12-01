@@ -6,16 +6,17 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 
 | Item | Value |
 |---|---|
-| **Principal engineering agent** | Neon (T3 Code; revised A-26) |
+| **Principal engineering agent** | Claude Code (Opus 5.5) from P5A, continuing Neon's work (T3 Code; revised A-26) |
 | **PM & independent review** | ChatGPT |
 | **Owner & approver** | Paul |
-| **Repository & active branch** | `YHWH3/tcg-workspace`, branch `crm/p4-operations` (branched from `crm/p3-communications` commit `12a973848d59c439654be2e35ab1bc6ef998d7ba`) |
+| **Repository & active branch** | `YHWH3/tcg-workspace`, branch `crm/p5-payments` (branched from `crm/p4-operations` @ `3aa8b8da4036e25602978e55ae53b5d4cde11306`; P4 certified code `e7b7173`). Website counterpart `YHWH3/the-common-ground` branch `integration/rebirth-workspace` (from `main` @ `204d874`) |
 | **Workspace baseline commit** | `38c388ac1787b0ff14e8e26d7abd1bf8c6bd0444` (`codex/workspace-database-platform`) |
 | **Reviewed documentation baseline** | `8aa6f5300426029dc1db87e979fb871313190973` (`crm/foundation`, Checkpoint 1 accepted) |
-| **Active contract version** | [`contracts/crm-s0-v2.md`](contracts/crm-s0-v2.md) + [`contracts/crm-p1-v1.md`](contracts/crm-p1-v1.md) + [`contracts/crm-p2-v1.md`](contracts/crm-p2-v1.md) + [`contracts/crm-p3-v1.md`](contracts/crm-p3-v1.md) + [`contracts/crm-p4-v1.md`](contracts/crm-p4-v1.md) (P4 / S6 + S7 + S8) |
-| **Current stage** | **P4 — Operational CRM, Bookings, Money & Memberships (Comprehensively Certified Local Release Candidate; Ready for P4 Review Boundary)** |
+| **Active contract version** | [`contracts/crm-s0-v2.md`](contracts/crm-s0-v2.md) + [`crm-p1-v1`](contracts/crm-p1-v1.md) + [`crm-p2-v1`](contracts/crm-p2-v1.md) + [`crm-p3-v1`](contracts/crm-p3-v1.md) + [`crm-p4-v1`](contracts/crm-p4-v1.md) + [`crm-p5a-v1`](contracts/crm-p5a-v1.md) (P5A Rebirth integration; cross-repository contract [`../integrations/rebirth-bookings.md`](../integrations/rebirth-bookings.md)) |
+| **Current stage** | **P5A — Rebirth integration and production preservation (local, switched off, at the P5A independent review boundary).** P5B and P6 not started. P4 remains certified at `e7b7173`. |
 | **P4 Implementation status** | **Complete (`850c6b1`..`e7b7173` on `crm/p4-operations`):** Closed P3 review findings & enforced Zoho G3 gate (`850c6b1`); added P4 contract `crm-p4-v1.md`, migration `0049_crm_operations.sql`, and shared schemas (`baea757`); implemented S6 Bookings (`aa41033`), S7 Money (`2ae3886`), S8 Common Roots Memberships & merge integrity (`26724df`), responsive P4 UI (`94ef754`), Commons Demo (`ae1bda3`); closed all 6 targeted P4 review findings (`c148b59`) + independent GitHub review corrections (canonical edition authority `812ba53`, complete 18-file certification/access selftests `812ba53`, parallel UX inspector-port & Conversations header wrap `0d033af`, P4 screenshot UUID/time determinism & consent fixture scope `8b7424c`, responsive `CrmGrid` select width, merge `rev` mask & `keepAwake` `df5dba5`, deterministic opportunity date inputs `e7b7173`). |
 | **P4 Certification status** | **PASSED (`e7b7173a379376e8a771b29b47d55707a2eba68c`, fingerprint `b5362a38c50edb8d0e0077a1d242f87565aa9050cd658572f7ac24b233b4ced2`):** `node scripts/verify-p4-operations.mjs --serial` passed **15/15** gates in `.artifacts/p4-certification/report.json` (`sourceUnchanged: true`): `typecheck`, `build`, `migrations_disposable_d1` (50 migrations / 13 P4 tables), `cert_selftests` (**164/164** across **18** files), `release_preflight` (**17 PASS / 0 FAIL**), `tcg_pack`, `vitest_full_a24` (**252/252** files, **624/624** suites, **2,365/2,365** tests, **0** failed, **0** skipped, **0** SI-01 retries), `demo_studio`, `demo_crm` (**35** screenshots), `ux_workspace_18` (**18/18** projects, **1,944/1,944** tests), `ux_crm_p4_record_18` + independent `ux_crm_p4_verify_18` (**18/18**, **36/36** tests), `ux_crm_core_record_18` + independent `ux_crm_core_18` (**18/18**, **108/108** tests), and `preserved_baselines_integrity` (`diffs: []`). Note: only this docs-only `PROGRESS.md` update sits above `e7b7173`. |
+| **P5A status** | **Implemented and verified locally; not activated, not deployed.** See "P5A Checkpoint" below. Commits on `crm/p5-payments`: `37f7dfb` receiver + migration `0051`, `37961de` cross-repository end-to-end, `ef964b5` CRM/Workspace UI, plus this docs commit. Website `integration/rebirth-workspace`: `7da0618` sender v2 + migration `0008`, `6df3abd` docs. |
 
 ---
 
@@ -170,6 +171,14 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 
 ---
 
+33. **P5A Milestone 1 — Integration audit, cross-repository contract, migration `0051` and receiver (`37f7dfb`, `crm/p5-payments`):**
+    - Audited the live Rebirth booking engine on website `main` `204d874` (hosted Payment Pages `hosted_bookings`, Shared Ground `bookings`/ledger, `booking_sync_outbox`, cron, webhook, admin; legacy `gathering_bookings` in `tcg-patrons` with `GATHERING_CHECKOUT=off` excluded). Found SD-01 (refund leaves a positive owed balance) and SD-02 (missing revision bumps); see `12-OPEN-DECISIONS.md`.
+    - Wrote [`../integrations/rebirth-bookings.md`](../integrations/rebirth-bookings.md) (booking sync v2; identical website copy) and [`contracts/crm-p5a-v1.md`](contracts/crm-p5a-v1.md); recorded A-29 and P-25–P-28.
+    - Added `migrations/0051_crm_external_bookings.sql` (server-only `crm_ext_*`), `shared/crm/externalBookings.ts`, `worker/crm/externalBookings.ts` (`PUT /api/integrations/bookings`, five commands, four reads), the `edition.upsert` external-Event guard and the `/api/crm/status` `externalBookings` flag; release preflight/rehearsal migration count 50 → 51.
+34. **P5A Milestone 2 — Website sender v2 (`7da0618`, website `integration/rebirth-workspace`):** migration `0008_workspace_sync.sql`; frozen per-revision payloads from one batch read; integer minor units; drift pass; hosted backfill; 409 conflict bump; starvation-safe ordering; leader-only resync with revision floor. Payment engine, checkout, pricing and production configuration unchanged.
+35. **P5A Milestone 3 — Cross-repository end-to-end (`37961de`):** `scripts/verify-rebirth-integration.mjs` runs the real website engine and sender against the built Workspace Worker under `wrangler dev` with disposable D1.
+36. **P5A Milestone 4 — CRM and Workspace experience (`ef964b5`):** CRM Bookings sub-view and dialog, People panel tab, Workspace Event slot; isolated `--crm-p5a` UX-lab mode and `scripts/ux-lab/crm-p5a-external.spec.mjs`.
+
 ## Baseline & Screenshot Provenance
 
 | Artifact Set | Source & Method | Coverage | Status |
@@ -183,6 +192,33 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 | **Commons demo screenshots** (`.artifacts/crm-demo/`) | Generated by `npm run demo:crm -- --check` on `e7b7173` (`CRM_ENABLED=true`, `WORKSPACE_ENV=local-test`) | **35** light & dark desktop, tablet, and compact mobile walkthrough PNGs + `ready.json` (`p2MergeVerified: true`, `p3CommunicationsVerified: true`, `p4OperationsVerified: true`) | **Passed on `e7b7173`** |
 
 ---
+
+## P5A Checkpoint (1 Dec 2026, `crm/p5-payments`)
+
+Not a certification run: targeted gates per A-28. Commands and results from the actual runs:
+
+| Gate | Command | Result |
+|---|---|---|
+| Typecheck | `npm run typecheck` | PASS |
+| Build | `npm run build` | PASS |
+| P5A receiver D1 + unit | `npx vitest run tests/crm-p5a-external-bookings-d1.test.ts tests/crm-p5a-external-bookings.test.ts` | **14/14** |
+| Affected CRM suites | `crm-p4-bookings-d1`, `crm-p4-hardening-d1`, `crm-client-contract`, `crm-isolation`, `crm-routes`, `crm-api-d1`, `crm-contract`, `crm-grants-d1`, `assistant-registry` | **43/43** |
+| Certification selftests | `node --test scripts/certification/*.test.mjs scripts/access/selftest.mjs` | **164/164** |
+| Release preflight | `npm run release:preflight` | **17 PASS / 0 FAIL** (51 migration hashes) |
+| Pack | `node scripts/_validate-tcg-pack.mjs` | ok (20 databases, 78 views, 38 pages; unchanged) |
+| Migrations | all 51 applied to fresh disposable D1 (audit fixture and `wrangler d1 migrations apply --local`) | PASS |
+| Website relay tests | `node --test services/form-relay/test/*.test.mjs` (website branch) | **74/74** (67 before + 7 new) |
+| Cross-repository E2E | `WEBSITE_REPOSITORY_PATH=… node scripts/verify-rebirth-integration.mjs` | **6/6** |
+| P5A browser checks | `npm run qa:ux -- --crm-p5a --concurrency=3` | **18/18** projects (Chromium, Firefox, WebKit × compact/tablet/desktop × light/dark): functional, axe WCAG 2.2 AA, control geometry, 320px reflow, 200% text |
+| P4 regression (integration off) | `npm run qa:ux -- --crm-p4` on chromium-desktop-light, firefox-compact-light, webkit-tablet-dark | **6/6**, P4 visual references at `maxDiffPixels: 0` |
+| Core CRM regression (integration off) | `npm run qa:ux -- --crm` on chromium-compact-dark, firefox-desktop-light, webkit-compact-light | **18/18**, visual references unchanged |
+| Workspace regression | `npm run qa:ux` on chromium-desktop-light | **108/108** against preserved Workspace baselines |
+| Full Vitest (run 1) | `npx vitest run` | 253/254 files, **2,377/2,379** tests. Two load timeouts (30 s) in `tests/phase8-form-operations-d1.test.ts` ("returns operational counts… permissions false", "uses a form-keyed journal index…"); the file passes **15/15** twice in isolation (11.7 s). Same file and timeout signature as SI-01 but different test names: recorded under SI-01 for the reviewer (A-24), not tolerated silently. |
+| Full Vitest (run 2, same source) | `npx vitest run` | **254/254** files, **2,379/2,379** tests, **0** failed, **0** skipped (1,624 s) |
+
+**NOT RUN:** the comprehensive 18-project P4/core/Workspace matrices (scheduled for P6 per A-28; only the samples above ran); real devices and assistive technology; production inventory, backups, migrations, deployments, secrets or any live Rebirth/Razorpay/Resend interaction; the `the-common-ground.md` website-ingest joint check (`scripts/verify-website-integration.mjs`, unchanged contract).
+
+**Production boundaries kept:** no access to `tcg-booking-live`, `tcg-bookings-live`, Razorpay, Resend, Cloudflare Access or DNS; no secrets read or written; pushes to `crm/p5-payments` and `integration/rebirth-workspace` only (both repositories have no workflows, webhooks, check runs or deployments; verified before and after pushing).
 
 ## P4 Comprehensive Certification Checkpoint (29 Nov 2026, `crm/p4-operations` @ `e7b7173`)
 
@@ -342,4 +378,4 @@ Prior full Vitest suite run (`npm test`, immediately prior to the final CSS/JSX/
    - Remote D1 migrations, production `CRM_ENABLED` activation, or deployment.
 4. **Later-slice / production blockers (unchanged, outside S0):**
    - Production owner verification on an owner-exported D1 copy before remote activation (`S0-PLAN.md` section 5.2).
-   - Pre-existing **SI-01** test stabilisation and open policy/provider decisions **O-04–O-07, O-09–O-18, O-20–O-21**.
+   - Pre-existing **SI-01** test stabilisation and open policy/provider decisions **O-04–O-07, O-09–O-18, O-20–O-25**; Rebirth source defect **SD-01**.
