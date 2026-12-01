@@ -93,6 +93,9 @@ Differences are investigated in the booking admin; Workspace is never edited to 
   revision from `GET /api/crm/read/external-bookings/report` (`maxRevision`) and enter it as the floor in "Resend
   everything". Revisions restart above it; Workspace applies them. Without the floor, older revisions are acknowledged
   as `ignored_older` and conflicting ones answer 409, which the sender resolves one bump at a time.
+- **References only Workspace still holds after a restore:** bookings created after the backup point exist in
+  Workspace but no longer in the restored source. List them (CRM → Bookings → Rebirth, newest first, compare with the
+  source) and resolve each in the source admin before relying on Workspace figures; Workspace never deletes them itself.
 - **Quarantined updates** (same revision, different body; or a payment reference claimed by two bookings): review in
   CRM → Bookings → Rebirth → Review, check against the Rebirth admin, then "Mark reviewed". A later revision of the
   booking applies normally.

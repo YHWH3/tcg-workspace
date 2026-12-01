@@ -127,7 +127,11 @@ else: it is not a session, cannot read or write any Workspace or CRM record, and
 
 - Every amount is an integer in minor units of its own `currency`. Fee, tax, base and settled amounts are INR paise as
   Razorpay reports them and may be `null`. A bank receipt in another currency appears only in `transfers` in its own
-  currency, never in `captured_minor`.
+  currency, never in `captured_minor`. A verified bank receipt is recorded by the source as received amount plus
+  intermediary deductions (deductions absorbed by TCG), so its `captured_minor` can exceed what the bank paid over;
+  `transfers[].deductions_minor` shows the difference.
+- `event_state` (capacity, places used, sales paused) travels with booking revisions, so an event-level change alone
+  (for example new capacity) reaches Workspace with the next booking revision, or after a full resend.
 - Workspace never parses `money.total`/`paid`/`balance`. A v1 body (no `amounts`) is stored with money "unavailable".
 - **Legacy hosted Payment Page bookings** (`kind: "hosted_payment_page"`, from `hosted_bookings`): one attendee,
   `rate: "legacy_fixed"`, INR, `agreed_minor: 750000` (the fixed full price), `captured_minor` the captured amount.
@@ -149,5 +153,6 @@ else: it is not a session, cannot read or write any Workspace or CRM record, and
 - **Events:** each source event is mapped to a canonical Workspace Event by a person with `crm.configure`. An
   unmapped event is shown for review.
 - Views: CRM Bookings → "Rebirth (managed externally)" with registrations, participants, coordination, read-only money
-  and exceptions; the person panel lists their Rebirth bookings; the Workspace Event record and Website page show an
-  overview to accounts with CRM access while the integration is enabled.
+  and exceptions; the person panel lists their Rebirth bookings; the mapped Workspace Event record shows
+  registrations, places, arrivals (with an arrival check), team follow-ups and outstanding actions to accounts with CRM
+  access while the integration is enabled. Imported bookings are not yet in the CRM relationship timeline.

@@ -74,8 +74,9 @@ Imported money never enters `crm_ledger_entries`.
   filters, list (cards on phones, table from tablet), booking dialog with participants, person link, coordination,
   read-only payments and a link to the Rebirth admin for Shared Ground bookings; review lists; pause/resume.
 - CRM → People panel: "Rebirth bookings" tab (only while enabled).
-- Workspace: Event record slot on the mapped Event (registrations, places, arrivals with a quick arrival check,
-  outstanding actions; accommodation shown as not provided by the source).
+- Workspace: Event record slot on the mapped Event (registrations, places, arrivals with a quick arrival check and
+  assignee, team follow-ups with due count, outstanding actions; accommodation shown as not provided by the source).
+- Not yet: imported bookings in the CRM relationship timeline and Home/My Work follow-up reminders (next package).
 
 ## 8. Open owner decisions
 

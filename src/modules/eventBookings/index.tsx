@@ -8,6 +8,8 @@ import { Link } from 'react-router';
 import { CalendarCheck, CheckCircle2, ExternalLink, Ticket } from 'lucide-react';
 import { api } from '../../core/api';
 import { useCrmStatus } from '../../core/crmStatus';
+import { useUsers } from '../../core/users';
+import { useWorkspaceLocale } from '../../core/workspaceLocale';
 import { useStore } from '../../core/store';
 import { onlineStore } from '../../core/sync/engine';
 import {
@@ -37,6 +39,8 @@ interface Loaded {
 export function EventBookingsPanel({ taskId }: { taskId: string }) {
   const crm = useCrmStatus();
   const online = useStore(onlineStore);
+  const users = useUsers();
+  const { today } = useWorkspaceLocale();
   const enabled = !!crm.data?.externalBookings;
   const [data, setData] = useState<Loaded | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -69,6 +73,12 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
     .sort((a, b) => (a.personTitle ?? a.leadName ?? '').localeCompare(b.personTitle ?? b.leadName ?? ''));
   const actions = bookings.filter((b) => b.indicators.length > 0);
   const ev = report.event;
+  const nameOf = (id: string | null) => (id ? (users.find((u) => u.id === id)?.name || users.find((u) => u.id === id)?.username || 'Someone') : null);
+  const followUps = bookings
+    .filter((b) => b.coordination.followUpOn || b.coordination.assigneeId)
+    .filter((b) => b.status !== 'cancelled' && b.status !== 'expired')
+    .sort((a, b) => (a.coordination.followUpOn ?? '9999').localeCompare(b.coordination.followUpOn ?? '9999'));
+  const due = followUps.filter((b) => b.coordination.followUpOn && b.coordination.followUpOn <= today).length;
 
   const markArrived = async (b: ExtBookingDto) => {
     setBusy(b.externalId);
@@ -125,7 +135,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
         <div className={box}>
           <dt className={sub}>Needs action</dt>
           <dd className="text-2xl font-semibold tabular-nums">{actions.length}</dd>
-          <dd className={sub}>Accommodation: not provided by the booking system</dd>
+          <dd className={sub}>{due} follow-up{due === 1 ? '' : 's'} due · accommodation not provided by the booking system</dd>
         </div>
       </dl>
       {message && <p role="status" className="text-sm">{message}</p>}
@@ -142,6 +152,25 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
           </ul>
         </div>
       )}
+      {followUps.length > 0 && (
+        <div className={box}>
+          <h3 className="text-sm font-semibold">Team follow-ups</h3>
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {followUps.slice(0, 20).map((b) => {
+              const isDue = !!b.coordination.followUpOn && b.coordination.followUpOn <= today;
+              return (
+                <li key={b.externalId} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{b.personTitle ?? b.leadName ?? b.externalId}</span>
+                  <span className={sub}>
+                    {nameOf(b.coordination.assigneeId) ? `Assigned to ${nameOf(b.coordination.assigneeId)}` : 'Unassigned'}
+                    {b.coordination.followUpOn ? ` · follow up ${b.coordination.followUpOn}${isDue ? ' (due)' : ''}` : ''}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       <div className={box}>
         <h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarCheck size={14} aria-hidden /> Arrivals</h3>
         {arriving.length === 0 ? (
@@ -152,7 +181,10 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
               <li key={b.externalId} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                 <span className="min-w-0">
                   <span className="font-medium">{b.personTitle ?? b.leadName ?? 'No name'}</span>
-                  <span className={`ml-2 ${sub}`}>{b.places} {b.places === 1 ? 'place' : 'places'} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}</span>
+                  <span className={`ml-2 ${sub}`}>
+                    {b.places} {b.places === 1 ? 'place' : 'places'} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
+                    {nameOf(b.coordination.assigneeId) ? ` · ${nameOf(b.coordination.assigneeId)}` : ''}
+                  </span>
                 </span>
                 <button
                   type="button"
