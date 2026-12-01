@@ -46,6 +46,10 @@ async function setup(extra: Partial<Env> = {}) {
     fx.db
       .prepare(
         `INSERT INTO records (id, collection, data, field_ts, seq, updated_at, space_id) VALUES
+         ('db_events', 'boards', ?, '{}', 1, ?, 'space-core'),
+         ('db_people', 'boards', ?, '{}', 1, ?, 'space-core'),
+         ('db_notes', 'boards', ?, '{}', 1, ?, 'space-core'),
+         ('task_note', 'tasks', ?, '{}', 1, ?, 'space-core'),
          ('ev_rebirth', 'tasks', ?, '{}', 1, ?, 'space-core'),
          ('ev_native', 'tasks', ?, '{}', 1, ?, 'space-core'),
          ('p_asha', 'tasks', ?, '{}', 1, ?, 'space-core'),
@@ -55,6 +59,10 @@ async function setup(extra: Partial<Env> = {}) {
          ('p_survivor', 'tasks', ?, '{}', 1, ?, 'space-core')`,
       )
       .bind(
+        JSON.stringify({ name: 'Events', templateDbKey: 'events' }), now,
+        JSON.stringify({ name: 'People', templateDbKey: 'people' }), now,
+        JSON.stringify({ name: 'Notes' }), now,
+        rec('An ordinary task', 'db_notes'), now,
         rec('Rebirth Gathering 2026–27', 'db_events'), now,
         rec('Native workshop', 'db_events'), now,
         rec('Asha Fictional', 'db_people'), now,

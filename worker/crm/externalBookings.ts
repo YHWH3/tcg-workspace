@@ -11,7 +11,9 @@ import { boundedRequestBody } from '../forms';
 import { sha256Hex } from '../password';
 import { createReadGate } from '../readAccess';
 import { timingSafeEqualStr } from './adapters/types';
-import { crmActorFence, finalizeCrmReadAuth, loadCrmReadContext, loadReadableTaskRecords, loadReadableTaskRecord } from './read';
+import { actorGrantsStmt, buildActorFromRows, crmActorFence, finalizeCrmReadAuth, loadCrmReadContext, loadReadableTaskRecords, type CrmGrantRow, type CrmSessionRow, type LoadedTaskRecord } from './read';
+import type { ReadGate } from '../readAccess';
+import { WEBSITE_PEOPLE_ID } from '../../shared/websiteInbox';
 import type { AnyCommandDefinition, CommandDefinition } from './commands';
 import {
   EXT_ENVIRONMENTS,
@@ -29,6 +31,8 @@ import {
   extAdminUrl,
   isExtSource,
   parseExtSyncBody,
+  parseExtEventBody,
+  type ExtEventBody,
   type ExtBookingDto,
   type ExtBookingKind,
   type ExtBookingStatus,
@@ -49,6 +53,7 @@ import {
   type ExtBookingsListResponse,
   type ExtBookingDetailResponse,
   type ExtEventReportResponse,
+  type ExtReportCompleteness,
   type ExtReviewsResponse,
 } from '../../shared/crm/externalBookings';
 
@@ -56,6 +61,8 @@ const FENCE_FAIL = `json_extract('{', '$')`;
 const LIST_LIMIT = 500;
 const QUARANTINE_PAYLOAD_MAX = 65_536;
 const FINANCE_INDICATORS: ReadonlySet<ExtIndicator> = new Set([
+  'money_stale',
+  'payment_not_in_latest',
   'refund_with_balance',
   'balance_untracked',
   'money_unavailable',
@@ -87,6 +94,8 @@ async function authenticateSource(
     }
   }
   if (configured.length === 0) return 'not_configured';
+  // One secret configured for two environments (or two sources) would make the environment ambiguous: refuse all.
+  if (new Set(configured.map((c) => c.hash)).size !== configured.length) return 'not_configured';
   const m = /^Bearer ([\x21-\x7e]{1,512})$/.exec(header ?? '');
   const presented = await sha256Hex(m?.[1] ?? '');
   let hit: { source: ExtSourceSystem; environment: ExtEnvironment } | null = null;
@@ -437,15 +446,27 @@ async function ingestOnce(
       .bind(...k, JSON.stringify(attendees)),
     db
       .prepare(
+        // An update without amounts (contract v1) never replaces amounts received earlier: they are kept, with the
+        // revision that carried them, and shown as from an earlier update.
         `INSERT INTO crm_ext_booking_money (source_system, environment, external_id, currency, exponent, amounts_available,
-           agreed_minor, charges_minor, adjustments_minor, captured_minor, refunded_minor, credit_minor, owed_minor, balance_state, display_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+           agreed_minor, charges_minor, adjustments_minor, captured_minor, refunded_minor, credit_minor, owed_minor, balance_state,
+           display_json, amounts_revision)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CASE WHEN ?6 = 1 THEN ?16 ELSE NULL END)
          ON CONFLICT(source_system, environment, external_id) DO UPDATE SET
-           currency = excluded.currency, exponent = excluded.exponent, amounts_available = excluded.amounts_available,
-           agreed_minor = excluded.agreed_minor, charges_minor = excluded.charges_minor,
-           adjustments_minor = excluded.adjustments_minor, captured_minor = excluded.captured_minor,
-           refunded_minor = excluded.refunded_minor, credit_minor = excluded.credit_minor, owed_minor = excluded.owed_minor,
-           balance_state = excluded.balance_state, display_json = excluded.display_json`,
+           display_json = excluded.display_json,
+           currency = CASE WHEN keep THEN crm_ext_booking_money.currency ELSE excluded.currency END,
+           exponent = CASE WHEN keep THEN crm_ext_booking_money.exponent ELSE excluded.exponent END,
+           amounts_available = CASE WHEN keep THEN 1 ELSE excluded.amounts_available END,
+           agreed_minor = CASE WHEN keep THEN crm_ext_booking_money.agreed_minor ELSE excluded.agreed_minor END,
+           charges_minor = CASE WHEN keep THEN crm_ext_booking_money.charges_minor ELSE excluded.charges_minor END,
+           adjustments_minor = CASE WHEN keep THEN crm_ext_booking_money.adjustments_minor ELSE excluded.adjustments_minor END,
+           captured_minor = CASE WHEN keep THEN crm_ext_booking_money.captured_minor ELSE excluded.captured_minor END,
+           refunded_minor = CASE WHEN keep THEN crm_ext_booking_money.refunded_minor ELSE excluded.refunded_minor END,
+           credit_minor = CASE WHEN keep THEN crm_ext_booking_money.credit_minor ELSE excluded.credit_minor END,
+           owed_minor = CASE WHEN keep THEN crm_ext_booking_money.owed_minor ELSE excluded.owed_minor END,
+           balance_state = CASE WHEN keep THEN crm_ext_booking_money.balance_state ELSE excluded.balance_state END,
+           amounts_revision = CASE WHEN keep THEN crm_ext_booking_money.amounts_revision ELSE excluded.amounts_revision END`
+          .replaceAll('keep', '(excluded.amounts_available = 0 AND crm_ext_booking_money.amounts_available = 1)'),
       )
       .bind(
         ...k,
@@ -461,29 +482,44 @@ async function ingestOnce(
         amounts ? amounts.owed_minor : null,
         amounts ? amounts.balance_state : 'unavailable',
         JSON.stringify(display),
+        revision,
       ),
-    db.prepare(`DELETE FROM crm_ext_payments WHERE source_system = ? AND environment = ? AND external_id = ?`).bind(...k),
+    // Payments and refunds are append-only at the source: upsert, never delete. A reference listed earlier but not in
+    // this update keeps its row (and last_seen_revision) and is shown for review. Ownership never moves: a reference
+    // held by another booking was refused above, and the update below is limited to this booking's own rows.
     db
       .prepare(
         `INSERT INTO crm_ext_payments (source_system, environment, payment_ref, external_id, kind, amount_minor, currency, captured_at,
-           fee_inr_paise, tax_inr_paise, base_inr_paise, settlement_id, settled_inr_paise)
+           fee_inr_paise, tax_inr_paise, base_inr_paise, settlement_id, settled_inr_paise, last_seen_revision)
          SELECT ?1, ?2, json_extract(value, '$.ref'), ?3, json_extract(value, '$.kind'), json_extract(value, '$.amount_minor'),
            json_extract(value, '$.currency'), json_extract(value, '$.captured_at'), json_extract(value, '$.fee_inr_paise'),
            json_extract(value, '$.tax_inr_paise'), json_extract(value, '$.base_inr_paise'), json_extract(value, '$.settlement_id'),
-           json_extract(value, '$.settled_inr_paise')
-         FROM json_each(?4)`,
+           json_extract(value, '$.settled_inr_paise'), ?5
+         FROM json_each(?4) WHERE true
+         ON CONFLICT(source_system, environment, payment_ref) DO UPDATE SET
+           kind = excluded.kind, amount_minor = excluded.amount_minor, currency = excluded.currency, captured_at = excluded.captured_at,
+           fee_inr_paise = excluded.fee_inr_paise, tax_inr_paise = excluded.tax_inr_paise, base_inr_paise = excluded.base_inr_paise,
+           settlement_id = excluded.settlement_id, settled_inr_paise = excluded.settled_inr_paise,
+           last_seen_revision = excluded.last_seen_revision
+         WHERE crm_ext_payments.external_id = excluded.external_id`,
       )
-      .bind(...k, JSON.stringify(args.version === 2 ? payments : [])),
-    db.prepare(`DELETE FROM crm_ext_refunds WHERE source_system = ? AND environment = ? AND external_id = ?`).bind(...k),
+      .bind(...k, JSON.stringify(args.version === 2 ? payments : []), revision),
     db
       .prepare(
-        `INSERT INTO crm_ext_refunds (source_system, environment, refund_ref, external_id, payment_ref, amount_minor, currency)
+        `INSERT INTO crm_ext_refunds (source_system, environment, refund_ref, external_id, payment_ref, amount_minor, currency, last_seen_revision)
          SELECT ?1, ?2, json_extract(value, '$.ref'), ?3, json_extract(value, '$.payment_ref'), json_extract(value, '$.amount_minor'),
-           json_extract(value, '$.currency')
-         FROM json_each(?4)`,
+           json_extract(value, '$.currency'), ?5
+         FROM json_each(?4) WHERE true
+         ON CONFLICT(source_system, environment, refund_ref) DO UPDATE SET
+           payment_ref = excluded.payment_ref, amount_minor = excluded.amount_minor, currency = excluded.currency,
+           last_seen_revision = excluded.last_seen_revision
+         WHERE crm_ext_refunds.external_id = excluded.external_id`,
       )
-      .bind(...k, JSON.stringify(args.version === 2 ? refunds : [])),
-    db.prepare(`DELETE FROM crm_ext_transfers WHERE source_system = ? AND environment = ? AND external_id = ?`).bind(...k),
+      .bind(...k, JSON.stringify(args.version === 2 ? refunds : []), revision),
+    // Transfers change as receipts are verified: a v2 update replaces them; a v1 update (none sent) leaves them.
+    db
+      .prepare(`DELETE FROM crm_ext_transfers WHERE source_system = ? AND environment = ? AND external_id = ? AND ? = 2`)
+      .bind(...k, args.version),
     db
       .prepare(
         `INSERT INTO crm_ext_transfers (source_system, environment, external_id, position, expected_minor, currency, received_minor,
@@ -520,6 +556,48 @@ async function ingestOnce(
   return { status: 200, body: { ok: true, outcome: 'applied', revision, storedRevision: revision } };
 }
 
+/**
+ * Event message: capacity, places used and sales state for one source event, without a booking. The snapshot is
+ * applied only when newer than the one held (by the source's observation time, whichever path carried it); older or
+ * repeated messages are acknowledged so the sender stops resending them. Paused sources refuse it like bookings.
+ */
+async function ingestEventState(
+  env: Env,
+  auth: { source: ExtSourceSystem; environment: ExtEnvironment },
+  body: ExtEventBody,
+): Promise<{ status: 200 | 503; body: Record<string, unknown> }> {
+  const db = env.DB;
+  const now = Date.now();
+  const e = body.event_state;
+  const state = await db
+    .prepare(`SELECT state FROM crm_ext_sources WHERE source_system = ? AND environment = ?`)
+    .bind(auth.source, auth.environment)
+    .first<{ state: string }>();
+  if ((state?.state ?? 'active') !== 'active') return { status: 503, body: { ok: false, error: 'integration_paused' } };
+  try {
+    const [, upsert] = await db.batch([
+      pauseFence(db, auth.source, auth.environment),
+      db
+        .prepare(
+          `INSERT INTO crm_ext_event_map (source_system, environment, source_event_id, capacity, used, remaining, sales_paused, observed_at,
+             first_seen_at, source_event_revision)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(source_system, environment, source_event_id) DO UPDATE SET
+             capacity = excluded.capacity, used = excluded.used, remaining = excluded.remaining, sales_paused = excluded.sales_paused,
+             observed_at = excluded.observed_at,
+             source_event_revision = MAX(COALESCE(crm_ext_event_map.source_event_revision, 0), excluded.source_event_revision)
+           WHERE crm_ext_event_map.observed_at IS NULL OR excluded.observed_at > crm_ext_event_map.observed_at`,
+        )
+        .bind(auth.source, auth.environment, e.id, e.capacity, e.used, e.remaining, e.sales_paused ? 1 : 0, e.observed_at, now, body.revision),
+      bookkeepingStmt(db, auth.source, auth.environment, now, 'event', false),
+    ]);
+    const applied = (upsert?.meta?.changes ?? 0) > 0;
+    return { status: 200, body: { ok: true, outcome: applied ? 'applied' : 'ignored_older', revision: body.revision } };
+  } catch {
+    return { status: 503, body: { ok: false, error: 'integration_paused' } };
+  }
+}
+
 function defaultExponent(currency: string): 0 | 2 | 3 {
   try {
     const d = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
@@ -549,6 +627,17 @@ extBookingsIngestApi.put('/', async (c) => {
     json = JSON.parse(text);
   } catch {
     return c.json({ ok: false, error: 'invalid_payload', issues: [{ path: '', code: 'invalid_json' }] }, 400);
+  }
+  if (json && typeof json === 'object' && (json as { type?: unknown }).type === 'event') {
+    const ev = parseExtEventBody(json);
+    if (!ev.ok) return c.json({ ok: false, error: 'invalid_payload', issues: ev.issues }, 400);
+    if (ev.body.source.system !== auth.source) return c.json({ ok: false, error: 'source_mismatch' }, 403);
+    if (ev.body.source.environment !== auth.environment) return c.json({ ok: false, error: 'environment_mismatch' }, 403);
+    if (c.req.header('idempotency-key') !== `event:${ev.body.event_state.id}:${ev.body.revision}`) {
+      return c.json({ ok: false, error: 'invalid_payload', issues: [{ path: 'Idempotency-Key', code: 'mismatch' }] }, 400);
+    }
+    const outcome = await ingestEventState(c.env, auth, ev.body);
+    return c.json(outcome.body, outcome.status);
   }
   const parsed = parseExtSyncBody(json);
   if (!parsed.ok) return c.json({ ok: false, error: 'invalid_payload', issues: parsed.issues }, 400);
@@ -586,6 +675,35 @@ function keyBind(input: { source: string; environment: string; externalId: strin
   return [input.source, input.environment, input.externalId] as const;
 }
 
+/** The assignee is an active account with CRM access who can see this booking now (same rules as the reader). */
+async function assigneeEligible(env: Env, assigneeId: string, personId: string | null, eventRecordId: string | null): Promise<boolean> {
+  const [userRes, grantsRes] = await env.DB.batch([
+    env.DB
+      .prepare(`SELECT id, name, disabled_at, COALESCE(workspace_role, role) AS canonicalRole FROM users WHERE id = ? AND disabled_at IS NULL`)
+      .bind(assigneeId),
+    actorGrantsStmt(env.DB, assigneeId),
+  ]);
+  const row = userRes!.results[0] as CrmSessionRow | undefined;
+  if (!row) return false;
+  const assignee = buildActorFromRows(row, grantsRes!.results as unknown as CrmGrantRow[]);
+  if (!canAccessCrmApi(assignee)) return false;
+  const v = await loadVisibility(env, createReadGate(env.DB, assignee.id), assignee, [personId], [eventRecordId]);
+  return linkedVisible(v, personId, eventRecordId);
+}
+
+/** Commit-time fence: the assignee is still an active, non-guest account with CRM access. */
+function assigneeFence(db: D1Database, assigneeId: string | null): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT CASE WHEN ? IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.disabled_at IS NULL
+         AND COALESCE(u.workspace_role, u.role) != 'guest'
+         AND (COALESCE(u.workspace_role, u.role) = 'owner'
+           OR EXISTS (SELECT 1 FROM crm_capability_grants g WHERE g.user_id = u.id AND g.capability = 'crm.access' AND g.scope = '*')))
+       THEN 1 ELSE ${FENCE_FAIL} END`,
+    )
+    .bind(assigneeId, assigneeId);
+}
+
 function coordinateCommand(): CommandDefinition<ExtCoordinateInput, { rev: number }> {
   return {
     name: 'ext_booking.coordinate',
@@ -594,27 +712,20 @@ function coordinateCommand(): CommandDefinition<ExtCoordinateInput, { rev: numbe
       const p = ExtCoordinateInputSchema.safeParse(raw);
       return p.success ? { ok: true, input: p.data } : { ok: false, error: 'invalid_input', detail: { fields: zodFields(p.error) } };
     },
+    // A replayed request returns its stored result only while the booking is still visible to the caller.
+    authorizeReplay: async (actor, input, _stored, { env }) => extBookingsEnabled(env) && (await authorizeBookingForCommand(env, actor, input)) !== null,
     plan: async ({ env, actor, tokenHash, input, now }) => {
       if (!extBookingsEnabled(env)) return { kind: 'refuse', error: 'not_found' };
-      const [bookingRes, coordRes, assigneeRes] = await env.DB.batch([
-        env.DB
-          .prepare(`SELECT 1 AS ok FROM crm_ext_bookings WHERE source_system = ? AND environment = ? AND external_id = ?`)
-          .bind(...keyBind(input)),
-        env.DB
-          .prepare(`SELECT * FROM crm_ext_coordination WHERE source_system = ? AND environment = ? AND external_id = ?`)
-          .bind(...keyBind(input)),
-        env.DB
-          .prepare(`SELECT id FROM users WHERE id = ? AND disabled_at IS NULL`)
-          .bind(input.assigneeId ?? ''),
-      ]);
-      if (!bookingRes!.results[0]) return { kind: 'refuse', error: 'not_found' };
-      const cur = coordRes!.results[0] as
-        | { assignee_id: string | null; arrival: string; follow_up_on: string | null; team_note: string | null; rev: number }
-        | undefined;
+      const linked = await authorizeBookingForCommand(env, actor, input);
+      if (!linked) return { kind: 'refuse', error: 'not_found' };
+      const cur = await env.DB
+        .prepare(`SELECT * FROM crm_ext_coordination WHERE source_system = ? AND environment = ? AND external_id = ?`)
+        .bind(...keyBind(input))
+        .first<{ assignee_id: string | null; arrival: string; follow_up_on: string | null; team_note: string | null; rev: number }>();
       const rev = cur?.rev ?? 0;
       if (rev !== input.expectedRev) return { kind: 'refuse', error: 'stale', detail: { rev } };
-      if (input.assigneeId && !assigneeRes!.results[0]) {
-        return { kind: 'refuse', error: 'invalid_input', detail: { fields: { assigneeId: 'unknown_or_disabled_account' } } };
+      if (input.assigneeId && !(await assigneeEligible(env, input.assigneeId, linked.personId, linked.eventRecordId))) {
+        return { kind: 'refuse', error: 'invalid_input', detail: { fields: { assigneeId: 'not_eligible' } } };
       }
       const next = {
         assignee: input.assigneeId !== undefined ? input.assigneeId : (cur?.assignee_id ?? null),
@@ -625,8 +736,11 @@ function coordinateCommand(): CommandDefinition<ExtCoordinateInput, { rev: numbe
       return {
         kind: 'commit',
         result: { rev: rev + 1 },
+        // Linked People/Event revisions are fenced with the write (a membership or record change in between aborts).
+        recordExpect: linked.expect.size ? linked.expect : undefined,
         fences: [
           () => crmActorFence(env.DB, actor, tokenHash),
+          () => assigneeFence(env.DB, input.assigneeId ?? null),
           () =>
             env.DB
               .prepare(
@@ -634,6 +748,7 @@ function coordinateCommand(): CommandDefinition<ExtCoordinateInput, { rev: numbe
                    AND external_id = ?), 0) = ? THEN 1 ELSE ${FENCE_FAIL} END`,
               )
               .bind(...keyBind(input), rev),
+          () => linkFence(env.DB, input, linked.personId, linked.eventRecordId),
         ],
         rows: [
           env.DB
@@ -651,7 +766,38 @@ function coordinateCommand(): CommandDefinition<ExtCoordinateInput, { rev: numbe
   };
 }
 
+/** The booking is still linked to the same Person and Event at commit (a sync or remap in between aborts). */
+function linkFence(
+  db: D1Database,
+  input: { source: string; environment: string; externalId: string },
+  personId: string | null,
+  eventRecordId: string | null,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT CASE WHEN EXISTS (SELECT 1 FROM crm_ext_bookings b
+         LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+         LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+           AND em.source_event_id = b.source_event_id
+         WHERE b.source_system = ? AND b.environment = ? AND b.external_id = ?
+           AND COALESCE(al.survivor_id, b.person_id) IS ? AND em.event_record_id IS ?) THEN 1 ELSE ${FENCE_FAIL} END`,
+    )
+    .bind(input.source, input.environment, input.externalId, personId, eventRecordId);
+}
+
 function linkPersonCommand(): CommandDefinition<ExtLinkPersonInput, { personId: string | null; matchState: ExtMatchState }> {
+  const target = async (env: Env, actor: CrmActor, personId: string | null | undefined) => {
+    if (!personId) return { ok: true as const, rec: null };
+    const alias = await env.DB
+      .prepare(`SELECT survivor_id FROM crm_person_aliases WHERE alias_id = ?`)
+      .bind(personId)
+      .first<{ survivor_id: string }>();
+    if (alias) return { ok: false as const, error: 'invalid_input' as const, detail: { reason: 'person_merged', survivorId: alias.survivor_id } };
+    // Only a readable record on a People database can be linked; any other Workspace record is refused.
+    const rec = (await loadCanonical(env, createReadGate(env.DB, actor.id), [personId])).get(personId);
+    if (!rec || rec.kind !== 'people') return { ok: false as const, error: 'not_found' as const, detail: undefined };
+    return { ok: true as const, rec };
+  };
   return {
     name: 'ext_booking.link_person',
     authorizeCoarse: (actor) => canAccessCrmApi(actor),
@@ -659,29 +805,24 @@ function linkPersonCommand(): CommandDefinition<ExtLinkPersonInput, { personId: 
       const p = ExtLinkPersonInputSchema.safeParse(raw);
       return p.success ? { ok: true, input: p.data } : { ok: false, error: 'invalid_input', detail: { fields: zodFields(p.error) } };
     },
+    authorizeReplay: async (actor, input, _stored, { env }) =>
+      extBookingsEnabled(env) && (await authorizeBookingForCommand(env, actor, input)) !== null && (await target(env, actor, input.personId)).ok,
     plan: async ({ env, actor, tokenHash, input }) => {
       if (!extBookingsEnabled(env)) return { kind: 'refuse', error: 'not_found' };
-      const row = await env.DB
-        .prepare(`SELECT revision FROM crm_ext_bookings WHERE source_system = ? AND environment = ? AND external_id = ?`)
-        .bind(...keyBind(input))
-        .first<{ revision: number }>();
-      if (!row) return { kind: 'refuse', error: 'not_found' };
-      if (row.revision !== input.expectedRevision) return { kind: 'refuse', error: 'stale', detail: { revision: row.revision } };
-      let personId: string | null = null;
-      if (input.personId) {
-        const alias = await env.DB
-          .prepare(`SELECT survivor_id FROM crm_person_aliases WHERE alias_id = ?`)
-          .bind(input.personId)
-          .first<{ survivor_id: string }>();
-        if (alias) return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'person_merged', survivorId: alias.survivor_id } };
-        const rec = await loadReadableTaskRecord(env, actor.id, input.personId);
-        if (!rec) return { kind: 'refuse', error: 'not_found' };
-        personId = rec.id;
-      }
+      // The caller must be able to see the booking now, which includes its current Person.
+      const linked = await authorizeBookingForCommand(env, actor, input);
+      if (!linked) return { kind: 'refuse', error: 'not_found' };
+      if (linked.revision !== input.expectedRevision) return { kind: 'refuse', error: 'stale', detail: { revision: linked.revision } };
+      const t = await target(env, actor, input.personId);
+      if (!t.ok) return { kind: 'refuse', error: t.error, ...(t.detail ? { detail: t.detail } : {}) };
+      const personId = t.rec?.id ?? null;
+      const expect = new Map(linked.expect);
+      if (t.rec) expect.set(t.rec.id, t.rec.seq);
       const matchState: ExtMatchState = personId ? 'manual' : 'manual_unlinked';
       return {
         kind: 'commit',
         result: { personId, matchState },
+        recordExpect: expect.size ? expect : undefined,
         fences: [
           () => crmActorFence(env.DB, actor, tokenHash),
           () =>
@@ -691,6 +832,7 @@ function linkPersonCommand(): CommandDefinition<ExtLinkPersonInput, { personId: 
                    AND external_id = ? AND revision = ?) THEN 1 ELSE ${FENCE_FAIL} END`,
               )
               .bind(...keyBind(input), input.expectedRevision),
+          () => linkFence(env.DB, input, linked.personId, linked.eventRecordId),
         ],
         rows: [
           env.DB
@@ -705,11 +847,38 @@ function linkPersonCommand(): CommandDefinition<ExtLinkPersonInput, { personId: 
   };
 }
 
+/**
+ * Mapping authority: the new target is a readable record on an Events database, and the caller can read the Event the
+ * source is mapped to now (so remapping cannot hide or take over a restricted Event's bookings).
+ */
+async function eventMapAuthority(
+  env: Env,
+  actor: CrmActor,
+  input: { source: string; environment: string; sourceEventId: string; eventRecordId?: string | null },
+): Promise<{ ok: true; expect: Map<string, number> } | { ok: false; error: 'not_found'; detail?: Record<string, unknown> }> {
+  const cur = await env.DB
+    .prepare(`SELECT event_record_id FROM crm_ext_event_map WHERE source_system = ? AND environment = ? AND source_event_id = ?`)
+    .bind(input.source, input.environment, input.sourceEventId)
+    .first<{ event_record_id: string | null }>();
+  const ids = [cur?.event_record_id ?? null, input.eventRecordId ?? null].filter((x): x is string => !!x);
+  const gate = createReadGate(env.DB, actor.id);
+  const canonical = await loadCanonical(env, gate, ids);
+  const permissionsOn = await gate.enabled();
+  if (cur?.event_record_id && !canonical.has(cur.event_record_id) && permissionsOn) return { ok: false, error: 'not_found' };
+  if (input.eventRecordId) {
+    const rec = canonical.get(input.eventRecordId);
+    if (!rec || rec.kind !== 'events') return { ok: false, error: 'not_found', detail: { reason: 'not_an_event_record' } };
+  }
+  return { ok: true, expect: new Map([...canonical.values()].map((r) => [r.id, r.seq])) };
+}
+
 function eventMapCommand(): CommandDefinition<ExtEventMapInput, { rev: number }> {
   return {
     name: 'ext_event.map',
     authorizeCoarse: (actor) => canAccessCrmApi(actor),
     authorizeFine: (actor) => evaluateCapability(actor, 'crm.configure', '*'),
+    authorizeReplay: async (actor, input, _stored, { env }) =>
+      extBookingsEnabled(env) && evaluateCapability(actor, 'crm.configure', '*') && (await eventMapAuthority(env, actor, input)).ok,
     parseInput: (raw) => {
       const p = ExtEventMapInputSchema.safeParse(raw);
       return p.success ? { ok: true, input: p.data } : { ok: false, error: 'invalid_input', detail: { fields: zodFields(p.error) } };
@@ -722,9 +891,9 @@ function eventMapCommand(): CommandDefinition<ExtEventMapInput, { rev: number }>
         .first<{ rev: number }>();
       const rev = cur?.rev ?? 0;
       if (rev !== input.expectedRev) return { kind: 'refuse', error: 'stale', detail: { rev } };
+      const check = await eventMapAuthority(env, actor, input);
+      if (!check.ok) return { kind: 'refuse', error: check.error, ...(check.detail ? { detail: check.detail } : {}) };
       if (input.eventRecordId) {
-        const rec = await loadReadableTaskRecord(env, actor.id, input.eventRecordId);
-        if (!rec) return { kind: 'refuse', error: 'not_found' };
         const [edition, other] = await env.DB.batch([
           env.DB.prepare(`SELECT 1 AS ok FROM crm_editions WHERE event_record_id = ?`).bind(input.eventRecordId),
           env.DB
@@ -741,6 +910,7 @@ function eventMapCommand(): CommandDefinition<ExtEventMapInput, { rev: number }>
       return {
         kind: 'commit',
         result: { rev: rev + 1 },
+        recordExpect: check.expect.size ? check.expect : undefined,
         fences: [
           () => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', '*'),
           () =>
@@ -826,6 +996,11 @@ function sourceStateCommand(): CommandDefinition<ExtSourceStateInput, { state: '
 }
 
 function quarantineResolveCommand(): CommandDefinition<ExtQuarantineResolveInput, { resolved: boolean }> {
+  const load = async (env: Env, id: string) =>
+    env.DB
+      .prepare(`SELECT id, state, source_system, environment, external_id FROM crm_ext_quarantine WHERE id = ?`)
+      .bind(id)
+      .first<{ id: string; state: string; source_system: string; environment: string; external_id: string }>();
   return {
     name: 'ext_quarantine.resolve',
     authorizeCoarse: (actor) => canAccessCrmApi(actor),
@@ -834,19 +1009,38 @@ function quarantineResolveCommand(): CommandDefinition<ExtQuarantineResolveInput
       const p = ExtQuarantineResolveInputSchema.safeParse(raw);
       return p.success ? { ok: true, input: p.data } : { ok: false, error: 'invalid_input', detail: { fields: zodFields(p.error) } };
     },
+    authorizeReplay: async (actor, input, _stored, { env }) => {
+      if (!extBookingsEnabled(env) || !evaluateCapability(actor, 'crm.configure', '*')) return false;
+      const row = await load(env, input.quarantineId);
+      if (!row) return false;
+      const exists = await env.DB
+        .prepare(`SELECT 1 AS ok FROM crm_ext_bookings WHERE source_system = ? AND environment = ? AND external_id = ?`)
+        .bind(row.source_system, row.environment, row.external_id)
+        .first();
+      return !exists || (await authorizeBookingForCommand(env, actor, { source: row.source_system, environment: row.environment, externalId: row.external_id })) !== null;
+    },
     plan: async ({ env, actor, tokenHash, input, now }) => {
-      const row = await env.DB
-        .prepare(`SELECT * FROM crm_ext_quarantine WHERE id = ?`)
-        .bind(input.quarantineId)
-        .first<{ id: string; state: string; source_system: string; environment: string; external_id: string }>();
+      if (!extBookingsEnabled(env)) return { kind: 'refuse', error: 'not_found' };
+      const row = await load(env, input.quarantineId);
       if (!row) return { kind: 'refuse', error: 'not_found' };
-      if (row.state === 'resolved') {
-        return { kind: 'commit', result: { resolved: true }, fences: [() => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', '*')], rows: [] };
-      }
+      const key = { source: row.source_system, environment: row.environment, externalId: row.external_id };
+      const exists = await env.DB
+        .prepare(`SELECT 1 AS ok FROM crm_ext_bookings WHERE source_system = ? AND environment = ? AND external_id = ?`)
+        .bind(row.source_system, row.environment, row.external_id)
+        .first();
+      // The held update belongs to a booking the caller must be able to see (when the booking exists at all).
+      const linked = exists ? await authorizeBookingForCommand(env, actor, key) : null;
+      if (exists && !linked) return { kind: 'refuse', error: 'not_found' };
+      const fences = [() => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', '*')];
+      if (row.state === 'resolved') return { kind: 'commit', result: { resolved: true }, fences, rows: [] };
       return {
         kind: 'commit',
         result: { resolved: true },
-        fences: [() => crmActorFence(env.DB, actor, tokenHash, 'crm.configure', '*')],
+        recordExpect: linked?.expect.size ? linked.expect : undefined,
+        fences: linked ? [...fences, () => linkFence(env.DB, key, linked.personId, linked.eventRecordId)] : fences,
+        // Marking a held update reviewed records the review only. The booking keeps its "newer update held" marker
+        // (and its money stays labelled as possibly out of date) until the source sends a revision at least as new,
+        // which ingest applies normally; a review can never make missing financial information look reconciled.
         rows: [
           env.DB
             .prepare(
@@ -854,16 +1048,6 @@ function quarantineResolveCommand(): CommandDefinition<ExtQuarantineResolveInput
                WHERE id = ? AND state = 'open'`,
             )
             .bind(actor.id, now, input.resolution.trim(), row.id),
-          // The booking's "newer update held" flag clears once none of its quarantined revisions stay open.
-          env.DB
-            .prepare(
-              `UPDATE crm_ext_bookings SET quarantined_revision = NULL
-               WHERE source_system = ? AND environment = ? AND external_id = ?
-                 AND NOT EXISTS (SELECT 1 FROM crm_ext_quarantine q WHERE q.source_system = crm_ext_bookings.source_system
-                   AND q.environment = crm_ext_bookings.environment AND q.external_id = crm_ext_bookings.external_id
-                   AND q.state = 'open' AND q.reason != 'revision_conflict')`,
-            )
-            .bind(row.source_system, row.environment, row.external_id),
         ],
       };
     },
@@ -872,6 +1056,125 @@ function quarantineResolveCommand(): CommandDefinition<ExtQuarantineResolveInput
 
 export function createP5aExternalBookingCommandDefs(): AnyCommandDefinition[] {
   return [coordinateCommand(), linkPersonCommand(), eventMapCommand(), sourceStateCommand(), quarantineResolveCommand()];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Linked-record authority. An imported booking is visible only when every Workspace record it is linked to is
+// readable now and is the canonical kind (People, Events). With Workspace permissions on, bookings without a linked
+// Person (unmatched, ambiguous, unlinked) or whose source event is not mapped to an Event are visible only to
+// `crm.configure` holders, who review them; they can never be a way round a record restriction. With permissions off
+// (A-19) every synced record is readable to every account, so every `crm.access` holder sees every import. Money is
+// gated by `crm.finance.read` in both modes, decided again at the final authority check.
+
+type CanonicalKind = 'people' | 'events';
+
+function boardKind(boardId: string, data: Record<string, unknown> | null): CanonicalKind | null {
+  if (boardId === WEBSITE_PEOPLE_ID) return 'people';
+  if (!data || data.deleted === true) return null;
+  const key = typeof data.templateDbKey === 'string' ? data.templateDbKey : typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
+  return key === 'people' || key === 'events' ? key : null;
+}
+
+/** Readable records of the given canonical kind, keyed by id (deleted, unreadable or wrong-kind records are absent). */
+async function loadCanonical(
+  env: Env,
+  gate: ReadGate,
+  ids: readonly string[],
+): Promise<Map<string, LoadedTaskRecord & { kind: CanonicalKind }>> {
+  const out = new Map<string, LoadedTaskRecord & { kind: CanonicalKind }>();
+  const records = await loadReadableTaskRecords(env, gate, ids);
+  if (!records.size) return out;
+  const boardIds = [...new Set([...records.values()].map((r) => r.data.boardId).filter((b): b is string => typeof b === 'string'))];
+  const boards = boardIds.length
+    ? ((
+        await env.DB.prepare(`SELECT id, data FROM records WHERE collection = 'boards' AND id IN (SELECT value FROM json_each(?))`)
+          .bind(JSON.stringify(boardIds))
+          .all<{ id: string; data: string }>()
+      ).results)
+    : [];
+  const kinds = new Map<string, CanonicalKind | null>();
+  for (const b of boards) {
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = JSON.parse(b.data) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+    kinds.set(b.id, boardKind(b.id, data));
+  }
+  for (const r of records.values()) {
+    const boardId = typeof r.data.boardId === 'string' ? r.data.boardId : '';
+    const kind = boardId === WEBSITE_PEOPLE_ID ? 'people' : (kinds.get(boardId) ?? null);
+    if (kind) out.set(r.id, { ...r, kind });
+  }
+  return out;
+}
+
+interface Visibility {
+  permissionsOn: boolean;
+  canConfigure: boolean;
+  people: Map<string, LoadedTaskRecord & { kind: CanonicalKind }>;
+  events: Map<string, LoadedTaskRecord & { kind: CanonicalKind }>;
+}
+
+async function loadVisibility(
+  env: Env,
+  gate: ReadGate,
+  actor: CrmActor,
+  personIds: readonly (string | null)[],
+  eventIds: readonly (string | null)[],
+): Promise<Visibility> {
+  const ids = [...personIds, ...eventIds].filter((x): x is string => !!x);
+  const canonical = await loadCanonical(env, gate, ids);
+  const people = new Map([...canonical].filter(([, r]) => r.kind === 'people'));
+  const events = new Map([...canonical].filter(([, r]) => r.kind === 'events'));
+  return { permissionsOn: await gate.enabled(), canConfigure: evaluateCapability(actor, 'crm.configure', '*'), people, events };
+}
+
+/** Whether an imported booking (or a source event, when `personId` is undefined) is visible under `v`. */
+function linkedVisible(v: Visibility, personId: string | null | undefined, eventRecordId: string | null): boolean {
+  const reviewer = !v.permissionsOn || v.canConfigure;
+  if (eventRecordId) {
+    if (!v.events.has(eventRecordId) && v.permissionsOn) return false;
+    if (!v.events.has(eventRecordId) && !reviewer) return false;
+  } else if (!reviewer) return false;
+  if (personId === undefined) return true;
+  if (personId) {
+    if (!v.people.has(personId) && v.permissionsOn) return false;
+    if (!v.people.has(personId) && !reviewer) return false;
+  } else if (!reviewer) return false;
+  return true;
+}
+
+const titlesOf = (v: Visibility) =>
+  new Map([...v.people.values(), ...v.events.values()].map((r) => [r.id, recordTitle(r.data)]));
+
+/**
+ * Current authority over one imported booking for a command: the booking exists and is visible to `actor` now.
+ * Returns the linked records' revisions so the commit can fence them.
+ */
+async function authorizeBookingForCommand(
+  env: Env,
+  actor: CrmActor,
+  key: { source: string; environment: string; externalId: string },
+): Promise<{ expect: Map<string, number>; personId: string | null; eventRecordId: string | null; revision: number } | null> {
+  const row = await env.DB
+    .prepare(
+      `SELECT COALESCE(al.survivor_id, b.person_id) AS person_id, em.event_record_id, b.revision FROM crm_ext_bookings b
+       LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+       LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+         AND em.source_event_id = b.source_event_id
+       WHERE b.source_system = ? AND b.environment = ? AND b.external_id = ?`,
+    )
+    .bind(key.source, key.environment, key.externalId)
+    .first<{ person_id: string | null; event_record_id: string | null; revision: number }>();
+  if (!row) return null;
+  const gate = createReadGate(env.DB, actor.id);
+  const v = await loadVisibility(env, gate, actor, [row.person_id], [row.event_record_id]);
+  if (!linkedVisible(v, row.person_id, row.event_record_id)) return null;
+  const expect = new Map<string, number>();
+  for (const r of [...v.people.values(), ...v.events.values()]) expect.set(r.id, r.seq);
+  return { expect, personId: row.person_id, eventRecordId: row.event_record_id, revision: row.revision };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -923,6 +1226,8 @@ interface BookingRow {
   m_owed_minor: number | null;
   m_balance_state: string | null;
   m_display_json: string | null;
+  m_stale: number;
+  m_missing_refs: number;
   dup_coverage: number;
   transfers_json: string | null;
 }
@@ -935,6 +1240,12 @@ const BOOKING_SELECT = `
     m.adjustments_minor AS m_adjustments_minor, m.captured_minor AS m_captured_minor, m.refunded_minor AS m_refunded_minor,
     m.credit_minor AS m_credit_minor, m.owed_minor AS m_owed_minor, m.balance_state AS m_balance_state,
     m.display_json AS m_display_json,
+    CASE WHEN m.amounts_available = 1 AND m.amounts_revision IS NOT NULL AND m.amounts_revision < b.revision THEN 1 ELSE 0 END AS m_stale,
+    CASE WHEN EXISTS (SELECT 1 FROM crm_ext_payments p WHERE p.source_system = b.source_system AND p.environment = b.environment
+        AND p.external_id = b.external_id AND p.last_seen_revision IS NOT NULL AND p.last_seen_revision < COALESCE(m.amounts_revision, b.revision))
+      OR EXISTS (SELECT 1 FROM crm_ext_refunds r WHERE r.source_system = b.source_system AND r.environment = b.environment
+        AND r.external_id = b.external_id AND r.last_seen_revision IS NOT NULL AND r.last_seen_revision < COALESCE(m.amounts_revision, b.revision))
+      THEN 1 ELSE 0 END AS m_missing_refs,
     CASE WHEN b.lead_email IS NOT NULL AND EXISTS (SELECT 1 FROM crm_ext_bookings o
       WHERE o.source_system = b.source_system AND o.environment = b.environment AND o.source_event_id = b.source_event_id
         AND o.lead_email = b.lead_email AND o.kind != b.kind AND o.status IN ('held', 'confirmed', 'exception'))
@@ -985,7 +1296,14 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
     eventMapped: !!r.event_record_id,
     quarantinedRevision: r.quarantined_revision,
     sourceExceptions,
-    money: { amountsAvailable: money.amountsAvailable, refundedMinor: money.refundedMinor, owedMinor: money.owedMinor, balanceState: money.balanceState },
+    money: {
+      amountsAvailable: money.amountsAvailable,
+      refundedMinor: money.refundedMinor,
+      owedMinor: money.owedMinor,
+      balanceState: money.balanceState,
+      stale: r.m_stale === 1,
+      missingRefs: r.m_missing_refs === 1,
+    },
     transfers,
     duplicateCoverage: r.dup_coverage === 1,
   }).filter((i) => finance || !FINANCE_INDICATORS.has(i));
@@ -1079,6 +1397,43 @@ async function sourceStatuses(env: Env): Promise<ExtSourceStatusDto[]> {
 }
 
 
+interface EventMapRow {
+  source_event_id: string;
+  event_record_id: string | null;
+  programme_slug: string | null;
+  rev: number;
+  capacity: number | null;
+  used: number | null;
+  remaining: number | null;
+  sales_paused: number | null;
+  observed_at: number | null;
+}
+
+function eventDto(scope: { source: ExtSourceSystem; environment: ExtEnvironment }, e: EventMapRow, titles: Map<string, string>) {
+  const readable = !!e.event_record_id && titles.has(e.event_record_id);
+  return {
+    source: scope.source,
+    environment: scope.environment,
+    sourceEventId: e.source_event_id,
+    eventRecordId: readable ? e.event_record_id : null,
+    eventTitle: readable ? (titles.get(e.event_record_id!) ?? null) : null,
+    programmeSlug: e.programme_slug,
+    rev: e.rev,
+    capacity: e.capacity,
+    used: e.used,
+    remaining: e.remaining,
+    salesPaused: e.sales_paused === null ? null : e.sales_paused === 1,
+    observedAt: e.observed_at,
+  };
+}
+
+/**
+ * Money is shown only when the caller held `crm.finance.read` both when the read began (so it was loaded) and at the
+ * final authority check (so a revocation during the read removes it).
+ */
+const financeAt = (start: CrmActor, final: CrmActor) =>
+  evaluateCapability(start, 'crm.finance.read', '*') && evaluateCapability(final, 'crm.finance.read', '*');
+
 export async function readExternalBookings(
   env: Env,
   actorId: string,
@@ -1090,8 +1445,6 @@ export async function readExternalBookings(
   if (!extBookingsEnabled(env)) return { status: 404, body: { error: 'not_found' } };
   const scope = parseScope(url);
   if (!scope) return { status: 400, body: { error: 'invalid_scope' } };
-  const finance = evaluateCapability(auth.actor, 'crm.finance.read', '*');
-  const canConfigure = evaluateCapability(auth.actor, 'crm.configure', '*');
   const event = url.searchParams.get('event');
   const person = url.searchParams.get('person');
   const filters: string[] = ['b.source_system = ?', 'b.environment = ?'];
@@ -1116,48 +1469,28 @@ export async function readExternalBookings(
   const rows = bookingsRes!.results as unknown as BookingRow[];
   const truncated = rows.length > LIST_LIMIT;
   const kept = rows.slice(0, LIST_LIMIT);
-  const eventRows = eventsRes!.results as {
-    source_event_id: string;
-    event_record_id: string | null;
-    programme_slug: string | null;
-    rev: number;
-    capacity: number | null;
-    used: number | null;
-    remaining: number | null;
-    sales_paused: number | null;
-    observed_at: number | null;
-  }[];
-  const ids = [
-    ...kept.map((r) => r.resolved_person_id).filter((x): x is string => !!x),
-    ...eventRows.map((e) => e.event_record_id).filter((x): x is string => !!x),
-  ];
-  const records = await loadReadableTaskRecords(env, gate, ids);
-  const titles = new Map([...records.values()].map((r) => [r.id, recordTitle(r.data)]));
+  const eventRows = eventsRes!.results as unknown as EventMapRow[];
+  const v = await loadVisibility(env, gate, auth.actor, kept.map((r) => r.resolved_person_id), [
+    ...kept.map((r) => r.event_record_id),
+    ...eventRows.map((e) => e.event_record_id),
+  ]);
   const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!final.ok) return final;
+  const finance = financeAt(auth.actor, final.actor);
+  v.canConfigure = evaluateCapability(final.actor, 'crm.configure', '*');
+  const visible = kept.filter((r) => linkedVisible(v, r.resolved_person_id, r.event_record_id));
+  const titles = titlesOf(v);
   return {
     status: 200,
     body: {
       enabled: true,
       finance,
-      canConfigure,
+      canConfigure: evaluateCapability(final.actor, 'crm.configure', '*'),
       sources: await sourceStatuses(env),
-      events: eventRows.map((e) => ({
-        source: scope.source,
-        environment: scope.environment,
-        sourceEventId: e.source_event_id,
-        eventRecordId: e.event_record_id && titles.has(e.event_record_id) ? e.event_record_id : null,
-        eventTitle: e.event_record_id ? (titles.get(e.event_record_id) ?? null) : null,
-        programmeSlug: e.programme_slug,
-        rev: e.rev,
-        capacity: e.capacity,
-        used: e.used,
-        remaining: e.remaining,
-        salesPaused: e.sales_paused === null ? null : e.sales_paused === 1,
-        observedAt: e.observed_at,
-      })),
-      bookings: kept.map((r) => toBookingDto(r, finance, titles)),
+      events: eventRows.filter((e) => linkedVisible(v, undefined, e.event_record_id)).map((e) => eventDto(scope, e, titles)),
+      bookings: visible.map((r) => toBookingDto(r, finance, titles)),
       truncated,
+      withheld: kept.length - visible.length,
     },
   };
 }
@@ -1176,7 +1509,7 @@ export async function readExternalBookingDetail(
   if (!extBookingsEnabled(env) || !isExtSource(source) || !(EXT_ENVIRONMENTS as readonly string[]).includes(environment)) {
     return { status: 404, body: { error: 'not_found' } };
   }
-  const finance = evaluateCapability(auth.actor, 'crm.finance.read', '*');
+  const loadMoney = evaluateCapability(auth.actor, 'crm.finance.read', '*');
   const k = [source, environment, externalId] as const;
   const res = await env.DB.batch([
     env.DB.prepare(`${BOOKING_SELECT} WHERE b.source_system = ? AND b.environment = ? AND b.external_id = ?`).bind(...k),
@@ -1189,7 +1522,7 @@ export async function readExternalBookingDetail(
          WHERE source_system = ? AND environment = ? AND external_id = ? ORDER BY received_at DESC LIMIT 20`,
       )
       .bind(...k),
-    ...(finance
+    ...(loadMoney
       ? [
           env.DB
             .prepare(`SELECT * FROM crm_ext_payments WHERE source_system = ? AND environment = ? AND external_id = ? ORDER BY captured_at, payment_ref`)
@@ -1206,10 +1539,17 @@ export async function readExternalBookingDetail(
   const row = res[0]!.results[0] as unknown as BookingRow | undefined;
   if (!row) return { status: 404, body: { error: 'not_found' } };
   const gate = createReadGate(env.DB, actorId);
-  const records = await loadReadableTaskRecords(env, gate, row.resolved_person_id ? [row.resolved_person_id] : []);
-  const titles = new Map([...records.values()].map((r) => [r.id, recordTitle(r.data)]));
-  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
+  const v = await loadVisibility(env, gate, auth.actor, [row.resolved_person_id], [row.event_record_id]);
+  // The whole payload (attendees, coordination, held updates, money) is withheld unless the booking is visible:
+  // unauthorised is indistinguishable from missing.
+  if (!linkedVisible(v, row.resolved_person_id, row.event_record_id)) return { status: 404, body: { error: 'not_found' } };
+  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
   if (!final.ok) return final;
+  if (!linkedVisible({ ...v, canConfigure: evaluateCapability(final.actor, 'crm.configure', '*') }, row.resolved_person_id, row.event_record_id)) {
+    return { status: 404, body: { error: 'not_found' } };
+  }
+  const finance = financeAt(auth.actor, final.actor);
+  const titles = titlesOf(v);
   const attendees = (res[1]!.results as {
     attendee_id: string;
     position: number;
@@ -1271,6 +1611,10 @@ export async function readExternalBookingDetail(
   return { status: 200, body };
 }
 
+// Report bounds. Rows beyond them are never silently dropped: the report says it is partial and why.
+const REPORT_BOOKING_LIMIT = 2000;
+const REPORT_PAYMENT_LIMIT = 5000;
+const REPORT_TRANSFER_LIMIT = 2000;
 
 /** Event overview for P6 foundations. Non-finance callers receive counts only; money sections are omitted. */
 export async function readExternalEventReport(
@@ -1285,38 +1629,55 @@ export async function readExternalEventReport(
   const scope = parseScope(url);
   const event = url.searchParams.get('event');
   if (!scope || !event) return { status: 400, body: { error: 'invalid_scope' } };
-  const finance = evaluateCapability(auth.actor, 'crm.finance.read', '*');
   const k = [scope.source, scope.environment, event.slice(0, 80)] as const;
   const res = await env.DB.batch([
-    env.DB.prepare(`${BOOKING_SELECT} WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT 2000`).bind(...k),
+    env.DB
+      .prepare(`${BOOKING_SELECT} WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? ORDER BY b.external_id LIMIT ${REPORT_BOOKING_LIMIT + 1}`)
+      .bind(...k),
     env.DB
       .prepare(
         `SELECT p.* FROM crm_ext_payments p JOIN crm_ext_bookings b ON b.source_system = p.source_system
            AND b.environment = p.environment AND b.external_id = p.external_id
-         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT 5000`,
+         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT ${REPORT_PAYMENT_LIMIT + 1}`,
       )
       .bind(...k),
     env.DB
       .prepare(
         `SELECT t.* FROM crm_ext_transfers t JOIN crm_ext_bookings b ON b.source_system = t.source_system
            AND b.environment = t.environment AND b.external_id = t.external_id
-         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT 2000`,
+         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT ${REPORT_TRANSFER_LIMIT + 1}`,
       )
       .bind(...k),
     env.DB.prepare(`SELECT * FROM crm_ext_event_map WHERE source_system = ? AND environment = ? AND source_event_id = ?`).bind(...k),
-    env.DB.prepare(`SELECT last_received_at FROM crm_ext_sources WHERE source_system = ? AND environment = ?`).bind(scope.source, scope.environment),
+    env.DB
+      .prepare(`SELECT state, last_received_at, last_applied_at FROM crm_ext_sources WHERE source_system = ? AND environment = ?`)
+      .bind(scope.source, scope.environment),
+    env.DB.prepare(`SELECT MAX(revision) AS max_rev FROM crm_ext_bookings WHERE source_system = ? AND environment = ?`).bind(scope.source, scope.environment),
   ]);
-  const rows = res[0]!.results as unknown as BookingRow[];
+  const allRows = res[0]!.results as unknown as BookingRow[];
   const payments = res[1]!.results as Record<string, unknown>[];
   const transfers = res[2]!.results as Record<string, unknown>[];
-  const em = res[3]!.results[0] as Record<string, unknown> | undefined;
+  const em = res[3]!.results[0] as unknown as EventMapRow | undefined;
+  const src = res[4]!.results[0] as { state?: 'active' | 'paused'; last_received_at?: number | null; last_applied_at?: number | null } | undefined;
   const gate = createReadGate(env.DB, actorId);
-  const recIds = [...rows.map((r) => r.resolved_person_id), (em?.event_record_id as string | null) ?? null].filter((x): x is string => !!x);
-  const records = await loadReadableTaskRecords(env, gate, recIds);
-  const titles = new Map([...records.values()].map((r) => [r.id, recordTitle(r.data)]));
-  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
+  const bookingRows = allRows.slice(0, REPORT_BOOKING_LIMIT);
+  const v = await loadVisibility(env, gate, auth.actor, bookingRows.map((r) => r.resolved_person_id), [
+    em?.event_record_id ?? null,
+    ...bookingRows.map((r) => r.event_record_id),
+  ]);
+  // The event itself must be visible (a mapped Event readable now; an unmapped one only to reviewers when
+  // permissions are on). Otherwise the report does not exist for this caller.
+  if (!linkedVisible(v, undefined, em?.event_record_id ?? null)) return { status: 404, body: { error: 'not_found' } };
+  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
   if (!final.ok) return final;
+  const finance = financeAt(auth.actor, final.actor);
+  const canConfigure = evaluateCapability(final.actor, 'crm.configure', '*');
+  v.canConfigure = canConfigure;
+  if (!linkedVisible(v, undefined, em?.event_record_id ?? null)) return { status: 404, body: { error: 'not_found' } };
+  const rows = bookingRows.filter((r) => linkedVisible(v, r.resolved_person_id, r.event_record_id));
+  const titles = titlesOf(v);
 
+  const visibleIds = new Set(rows.map((r) => r.external_id));
   const dtos = rows.map((r) => toBookingDto(r, true, titles));
   const inputs: ReportBookingInput[] = dtos.map((d) => ({
     kind: d.kind,
@@ -1335,8 +1696,9 @@ export async function readExternalEventReport(
         }
       : null,
     payments: payments
-      .filter((p) => p.external_id === d.externalId)
+      .filter((p) => p.external_id === d.externalId && visibleIds.has(d.externalId))
       .map((p) => ({
+        kind: String(p.kind),
         currency: String(p.currency),
         amountMinor: Number(p.amount_minor),
         feeInrPaise: (p.fee_inr_paise as number | null) ?? null,
@@ -1350,6 +1712,7 @@ export async function readExternalEventReport(
         currency: String(t.currency),
         receivedCurrency: (t.received_currency as string | null) ?? null,
         receivedMinor: (t.received_minor as number | null) ?? null,
+        deductionsMinor: (t.deductions_minor as number | null) ?? null,
         verified: t.verified === 1,
       })),
     indicators: d.indicators.filter((i) => finance || !FINANCE_INDICATORS.has(i)),
@@ -1360,6 +1723,7 @@ export async function readExternalEventReport(
     : {
         ...full,
         byCurrency: [],
+        cashByCurrency: [],
         providerInr: {
           baseInrPaise: { minor: 0, counted: 0, missing: 0 },
           feeInrPaise: { minor: 0, counted: 0, missing: 0 },
@@ -1379,32 +1743,38 @@ export async function readExternalEventReport(
     else if (a === 'no_show') arrivals.noShow += d.places;
     else arrivals.notChecked += d.places;
   }
+  const withheldBookings = bookingRows.length - rows.length;
+  const heldBookings = rows.filter((r) => r.quarantined_revision !== null).length;
+  const reasons: ExtReportCompleteness['reasons'] = [];
+  if (allRows.length > REPORT_BOOKING_LIMIT) reasons.push('bookings_over_limit');
+  if (payments.length > REPORT_PAYMENT_LIMIT) reasons.push('payments_over_limit');
+  if (transfers.length > REPORT_TRANSFER_LIMIT) reasons.push('transfers_over_limit');
+  if (withheldBookings > 0) reasons.push('restricted_bookings_withheld');
+  if (heldBookings > 0) reasons.push('newer_update_held');
+  if (finance) {
+    if (dtos.some((d) => d.money && !d.money.amountsAvailable)) reasons.push('amounts_unavailable');
+    if (dtos.some((d) => d.indicators.includes('money_stale') || d.indicators.includes('payment_not_in_latest'))) reasons.push('amounts_stale');
+    if (active.some((d) => d.money?.amountsAvailable && d.money.balanceState !== 'tracked')) reasons.push('balance_untracked');
+  }
   return {
     status: 200,
     body: {
       finance,
       source: scope.source,
       environment: scope.environment,
-      event: em
-        ? {
-            source: scope.source,
-            environment: scope.environment,
-            sourceEventId: String(em.source_event_id),
-            eventRecordId: em.event_record_id && titles.has(String(em.event_record_id)) ? String(em.event_record_id) : null,
-            eventTitle: em.event_record_id ? (titles.get(String(em.event_record_id)) ?? null) : null,
-            programmeSlug: (em.programme_slug as string | null) ?? null,
-            rev: Number(em.rev),
-            capacity: (em.capacity as number | null) ?? null,
-            used: (em.used as number | null) ?? null,
-            remaining: (em.remaining as number | null) ?? null,
-            salesPaused: em.sales_paused === null || em.sales_paused === undefined ? null : em.sales_paused === 1,
-            observedAt: (em.observed_at as number | null) ?? null,
-          }
-        : null,
+      event: em ? eventDto(scope, em, titles) : null,
       report,
+      completeness: { state: reasons.length ? 'partial' : 'complete', reasons, withheldBookings, heldBookings },
+      freshness: {
+        sourceState: src?.state ?? 'unknown',
+        lastReceivedAt: src?.last_received_at ?? null,
+        lastAppliedAt: src?.last_applied_at ?? null,
+        eventObservedAt: em?.observed_at ?? null,
+        settlementsRecorded: full.settlements.available,
+      },
       arrivals,
-      lastReceivedAt: ((res[4]!.results[0] as { last_received_at?: number } | undefined)?.last_received_at as number | undefined) ?? null,
-      maxRevision: rows.length ? Math.max(...rows.map((r) => r.revision)) : null,
+      lastReceivedAt: src?.last_received_at ?? null,
+      maxRevision: canConfigure ? ((res[5]!.results[0] as { max_rev: number | null } | undefined)?.max_rev ?? null) : null,
     },
   };
 }
@@ -1418,52 +1788,83 @@ export async function readExternalReviews(
   const auth = await loadCrmReadContext(env, actorId, tokenHash);
   if (!auth.ok) return auth;
   if (!extBookingsEnabled(env)) return { status: 404, body: { error: 'not_found' } };
-  const finance = evaluateCapability(auth.actor, 'crm.finance.read', '*');
   const [identity, unmapped, quarantine] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT source_system, environment, external_id, lead_name, lead_email, match_state, revision FROM crm_ext_bookings
-       WHERE match_state IN ('ambiguous', 'unmatched') AND status IN ('held', 'confirmed', 'exception')
-       ORDER BY src_created_at DESC LIMIT 200`,
+      `SELECT b.source_system, b.environment, b.external_id, b.lead_name, b.lead_email, b.match_state, b.revision, em.event_record_id
+       FROM crm_ext_bookings b
+       LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+         AND em.source_event_id = b.source_event_id
+       WHERE b.match_state IN ('ambiguous', 'unmatched') AND b.status IN ('held', 'confirmed', 'exception')
+       ORDER BY b.src_created_at DESC LIMIT 200`,
     ),
     env.DB.prepare(
       `SELECT source_system, environment, source_event_id, rev FROM crm_ext_event_map WHERE event_record_id IS NULL ORDER BY first_seen_at LIMIT 50`,
     ),
     env.DB.prepare(
-      `SELECT id, source_system, environment, external_id, revision, reason, received_at, payload FROM crm_ext_quarantine
-       WHERE state = 'open' ORDER BY received_at DESC LIMIT 100`,
+      `SELECT q.id, q.source_system, q.environment, q.external_id, q.revision, q.reason, q.received_at, q.payload,
+         COALESCE(al.survivor_id, b.person_id) AS person_id, em.event_record_id, b.external_id AS booking_exists
+       FROM crm_ext_quarantine q
+       LEFT JOIN crm_ext_bookings b ON b.source_system = q.source_system AND b.environment = q.environment AND b.external_id = q.external_id
+       LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+       LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+         AND em.source_event_id = b.source_event_id
+       WHERE q.state = 'open' ORDER BY q.received_at DESC LIMIT 100`,
     ),
   ]);
-  const final = await finalizeCrmReadAuth(env, actorId, tokenHash);
+  const identityRows = identity!.results as Record<string, unknown>[];
+  const quarantineRows = quarantine!.results as Record<string, unknown>[];
+  const gate = createReadGate(env.DB, actorId);
+  const v = await loadVisibility(
+    env,
+    gate,
+    auth.actor,
+    quarantineRows.map((q) => (q.person_id as string | null) ?? null),
+    [...identityRows, ...quarantineRows].map((r) => (r.event_record_id as string | null) ?? null),
+  );
+  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!final.ok) return final;
+  const finance = financeAt(auth.actor, final.actor);
+  const fv = { ...v, canConfigure: evaluateCapability(final.actor, 'crm.configure', '*') };
   return {
     status: 200,
     body: {
-      identity: (identity!.results as Record<string, unknown>[]).map((r) => ({
-        source: String(r.source_system),
-        environment: String(r.environment),
-        externalId: String(r.external_id),
-        leadName: (r.lead_name as string | null) ?? null,
-        leadEmail: (r.lead_email as string | null) ?? null,
-        matchState: r.match_state as ExtMatchState,
-        revision: Number(r.revision),
-      })),
-      unmappedEvents: (unmapped!.results as Record<string, unknown>[]).map((r) => ({
-        source: String(r.source_system),
-        environment: String(r.environment),
-        sourceEventId: String(r.source_event_id),
-        rev: Number(r.rev),
-      })),
-      quarantine: (quarantine!.results as Record<string, unknown>[]).map((q) => ({
-        id: String(q.id),
-        source: String(q.source_system),
-        environment: String(q.environment),
-        externalId: String(q.external_id),
-        revision: Number(q.revision),
-        reason: String(q.reason),
-        receivedAt: Number(q.received_at),
-        // The held body carries names, emails and amounts: finance holders only.
-        ...(finance ? { payload: (q.payload as string | null) ?? null } : {}),
-      })),
+      // Unmatched and ambiguous leads have no linked Person: visible under the same rule as the booking itself.
+      identity: identityRows
+        .filter((r) => linkedVisible(fv, null, (r.event_record_id as string | null) ?? null))
+        .map((r) => ({
+          source: String(r.source_system),
+          environment: String(r.environment),
+          externalId: String(r.external_id),
+          leadName: (r.lead_name as string | null) ?? null,
+          leadEmail: (r.lead_email as string | null) ?? null,
+          matchState: r.match_state as ExtMatchState,
+          revision: Number(r.revision),
+        })),
+      unmappedEvents: (unmapped!.results as Record<string, unknown>[])
+        .filter(() => linkedVisible(fv, undefined, null))
+        .map((r) => ({
+          source: String(r.source_system),
+          environment: String(r.environment),
+          sourceEventId: String(r.source_event_id),
+          rev: Number(r.rev),
+        })),
+      quarantine: quarantineRows
+        .filter((q) =>
+          q.booking_exists
+            ? linkedVisible(fv, (q.person_id as string | null) ?? null, (q.event_record_id as string | null) ?? null)
+            : linkedVisible(fv, null, null),
+        )
+        .map((q) => ({
+          id: String(q.id),
+          source: String(q.source_system),
+          environment: String(q.environment),
+          externalId: String(q.external_id),
+          revision: Number(q.revision),
+          reason: String(q.reason),
+          receivedAt: Number(q.received_at),
+          // The held body carries names, emails and amounts: finance holders only.
+          ...(finance ? { payload: (q.payload as string | null) ?? null } : {}),
+        })),
     },
   };
 }

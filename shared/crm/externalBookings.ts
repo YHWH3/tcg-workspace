@@ -167,6 +167,25 @@ export const ExtSyncBodyV2Schema = z.object({
   event_state: EventStateSchema.optional(),
 });
 
+/**
+ * Contract v2, event message: an event-level change (capacity, places used, sales paused) sent on its own, so it
+ * reaches Workspace even when no booking changes or none exist. `Idempotency-Key: event:{event_state.id}:{revision}`.
+ */
+export const ExtEventBodySchema = z.object({
+  v: z.literal(2),
+  type: z.literal('event'),
+  revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  source: z.object({ system: z.string().min(1).max(60), environment: z.enum(EXT_ENVIRONMENTS) }),
+  event_state: EventStateSchema,
+});
+export type ExtEventBody = z.infer<typeof ExtEventBodySchema>;
+
+export function parseExtEventBody(json: unknown): { ok: true; body: ExtEventBody } | { ok: false; issues: { path: string; code: string }[] } {
+  const res = ExtEventBodySchema.safeParse(json);
+  if (!res.success) return { ok: false, issues: res.error.issues.slice(0, 20).map((i) => ({ path: i.path.join('.'), code: i.code })) };
+  return { ok: true, body: res.data };
+}
+
 export type ExtSyncBodyV1 = z.infer<typeof ExtSyncBodyV1Schema>;
 export type ExtSyncBodyV2 = z.infer<typeof ExtSyncBodyV2Schema>;
 export type ExtBookingWire = z.infer<typeof BookingSchema>;
@@ -329,7 +348,9 @@ export type ExtIndicator =
   | 'transfer_other_currency'
   | 'unverified_transfer'
   | 'possible_duplicate_coverage'
-  | 'money_unavailable';
+  | 'money_unavailable'
+  | 'money_stale'
+  | 'payment_not_in_latest';
 
 export interface ExtBookingDto {
   source: ExtSourceSystem;
@@ -407,6 +428,10 @@ export interface IndicatorInput {
     refundedMinor: number | null;
     owedMinor: number | null;
     balanceState: string;
+    /** Amounts were kept from an earlier revision because a later one arrived without them. */
+    stale?: boolean;
+    /** Payments or refunds recorded earlier are missing from the latest revision (kept, not deleted). */
+    missingRefs?: boolean;
   } | null;
   transfers: { currency: string; received_currency: string | null; verified: number | boolean }[];
   duplicateCoverage: boolean;
@@ -419,6 +444,8 @@ export function deriveIndicators(b: IndicatorInput): ExtIndicator[] {
   if (b.overdue) out.push('overdue');
   if (b.money) {
     if (!b.money.amountsAvailable) out.push('money_unavailable');
+    if (b.money.amountsAvailable && b.money.stale) out.push('money_stale');
+    if (b.money.missingRefs) out.push('payment_not_in_latest');
     if ((b.money.refundedMinor ?? 0) > 0 && (b.money.owedMinor ?? 0) > 0) out.push('refund_with_balance');
     if (b.money.balanceState === 'untracked' && b.status === 'confirmed') out.push('balance_untracked');
   }
@@ -443,6 +470,8 @@ export const EXT_INDICATOR_LABELS: Record<ExtIndicator, string> = {
   unverified_transfer: 'Bank transfer not yet verified',
   possible_duplicate_coverage: 'Same email has an original-page booking too',
   money_unavailable: 'Amounts not sent by the source',
+  money_stale: 'Amounts are from an earlier source update',
+  payment_not_in_latest: 'A recorded payment or refund is missing from the latest source update',
 };
 
 export interface ReportBookingInput {
@@ -460,6 +489,8 @@ export interface ReportBookingInput {
     balanceState: string;
   } | null;
   payments: {
+    /** online | payment_page (Razorpay) | bank_transfer (verified bank receipt, received plus absorbed deductions) */
+    kind?: string;
     currency: string;
     amountMinor: number;
     feeInrPaise: number | null;
@@ -467,7 +498,7 @@ export interface ReportBookingInput {
     baseInrPaise: number | null;
     settledInrPaise: number | null;
   }[];
-  transfers: { currency: string; receivedCurrency: string | null; receivedMinor: number | null; verified: boolean }[];
+  transfers: { currency: string; receivedCurrency: string | null; receivedMinor: number | null; deductionsMinor?: number | null; verified: boolean }[];
   indicators: ExtIndicator[];
 }
 
@@ -491,12 +522,34 @@ export interface CurrencyReport {
   amountsUnavailableBookings: number;
 }
 
+/**
+ * Money that moved, per original currency, across bookings of every status (a cancelled and refunded booking still
+ * received and returned money). Gross figures as the source recorded them, before provider fees and bank settlement.
+ */
+export interface CashReport {
+  currency: string;
+  /** Captured by Razorpay (Payment Links and the original Payment Pages). */
+  onlineCapturedMinor: number;
+  onlinePayments: number;
+  /** Verified bank receipts as the source records them: amount received plus intermediary deductions TCG absorbed. */
+  bankRecordedMinor: number;
+  bankReceipts: number;
+  /** The absorbed deductions inside bankRecordedMinor, where the source recorded them. */
+  bankDeductionsMinor: PartialSum;
+  refundedMinor: number;
+  /** Transfer credit for a future event: money kept, not returned, not new cash. */
+  creditMinor: number;
+  /** Bookings in this currency whose amounts the source did not send (v1 bodies): their money is not in these sums. */
+  amountsUnavailableBookings: number;
+}
+
 export interface ExtEventReport {
   bookingsByStatus: Record<ExtBookingStatus, number>;
   placesByStatus: Record<ExtBookingStatus, number>;
   coverage: { shared_ground: number; hosted_payment_page: number };
   byCurrency: CurrencyReport[];
-  /** Razorpay's own INR conversion of captured online payments (not bank settlement, not revenue). */
+  cashByCurrency: CashReport[];
+  /** Razorpay's own INR conversion of captured online payments (not bank settlement, not revenue). Bank receipts excluded. */
   providerInr: {
     baseInrPaise: PartialSum;
     feeInrPaise: PartialSum;
@@ -535,6 +588,25 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
   const settled: PartialSum = { minor: 0, counted: 0, missing: 0 };
   const byPayCur = new Map<string, { currency: string; payments: number; baseInrPaise: PartialSum }>();
   const otherCur = new Map<string, { currency: string; receivedMinor: number; count: number }>();
+  const cash = new Map<string, CashReport>();
+  const cashFor = (currency: string): CashReport => {
+    let c = cash.get(currency);
+    if (!c) {
+      c = {
+        currency,
+        onlineCapturedMinor: 0,
+        onlinePayments: 0,
+        bankRecordedMinor: 0,
+        bankReceipts: 0,
+        bankDeductionsMinor: { minor: 0, counted: 0, missing: 0 },
+        refundedMinor: 0,
+        creditMinor: 0,
+        amountsUnavailableBookings: 0,
+      };
+      cash.set(currency, c);
+    }
+    return c;
+  };
   const exceptions = Object.fromEntries(Object.keys(EXT_INDICATOR_LABELS).map((k) => [k, 0])) as Record<ExtIndicator, number>;
 
   for (const r of rows) {
@@ -572,7 +644,24 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
       }
       byCurrency.set(r.money.currency, cur);
     }
+    if (r.money) {
+      const c = cashFor(r.money.currency);
+      if (!r.money.amountsAvailable) c.amountsUnavailableBookings += 1;
+      else {
+        c.refundedMinor += r.money.refundedMinor ?? 0;
+        c.creditMinor += r.money.creditMinor ?? 0;
+      }
+    }
     for (const p of r.payments) {
+      if (p.kind === 'bank_transfer') {
+        const c = cashFor(p.currency);
+        c.bankRecordedMinor += p.amountMinor;
+        c.bankReceipts += 1;
+        continue; // not a Razorpay payment: no provider conversion, fee or settlement to count as missing
+      }
+      const c = cashFor(p.currency);
+      c.onlineCapturedMinor += p.amountMinor;
+      c.onlinePayments += 1;
       addPartial(base, p.baseInrPaise);
       addPartial(fee, p.feeInrPaise);
       addPartial(tax, p.taxInrPaise);
@@ -583,6 +672,7 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
       byPayCur.set(p.currency, pc);
     }
     for (const t of r.transfers) {
+      if (t.verified && (!t.receivedCurrency || t.receivedCurrency === t.currency)) addPartial(cashFor(t.currency).bankDeductionsMinor, t.deductionsMinor);
       if (t.verified && t.receivedCurrency && t.receivedCurrency !== r.money?.currency && typeof t.receivedMinor === 'number') {
         const o = otherCur.get(t.receivedCurrency) ?? { currency: t.receivedCurrency, receivedMinor: 0, count: 0 };
         o.receivedMinor += t.receivedMinor;
@@ -597,6 +687,7 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
     placesByStatus,
     coverage,
     byCurrency: [...byCurrency.values()].sort(sortCur),
+    cashByCurrency: [...cash.values()].sort(sortCur),
     providerInr: { baseInrPaise: base, feeInrPaise: fee, taxInrPaise: tax, byPaymentCurrency: [...byPayCur.values()].sort(sortCur) },
     settlements: { available: settled.counted > 0, settledInrPaise: settled },
     transfersOtherCurrency: [...otherCur.values()].sort(sortCur),
@@ -645,6 +736,8 @@ export interface ExtBookingsListResponse {
   events: ExtEventDto[];
   bookings: ExtBookingDto[];
   truncated: boolean;
+  /** Bookings not shown because the reader may not see their linked People or Events (permissions on). */
+  withheld: number;
 }
 
 export interface ExtBookingDetailResponse {
@@ -665,14 +758,49 @@ export interface ExtBookingDetailResponse {
   quarantine: { id: string; revision: number; reason: string; state: string; receivedAt: number }[];
 }
 
+/**
+ * How far a report can be relied on. `complete` only when every booking the source sent for the event is included
+ * with its amounts; otherwise `partial` with machine-readable reasons. Freshness is reported, never assumed.
+ */
+export interface ExtReportCompleteness {
+  state: 'complete' | 'partial';
+  reasons: (
+    | 'bookings_over_limit'
+    | 'payments_over_limit'
+    | 'transfers_over_limit'
+    | 'restricted_bookings_withheld'
+    | 'amounts_unavailable'
+    | 'amounts_stale'
+    | 'balance_untracked'
+    | 'newer_update_held'
+  )[];
+  /** Bookings left out because the reader may not see them (permissions on). Counts only, nothing else. */
+  withheldBookings: number;
+  /** Bookings whose latest source update is held for review: their figures are older than the source's. */
+  heldBookings: number;
+}
+
+export interface ExtReportFreshness {
+  sourceState: 'active' | 'paused' | 'unknown';
+  lastReceivedAt: number | null;
+  lastAppliedAt: number | null;
+  /** When the source observed the capacity snapshot shown (travels with booking updates). */
+  eventObservedAt: number | null;
+  /** Settlement figures are not recorded by the source today; always reported, never inferred. */
+  settlementsRecorded: boolean;
+}
+
 export interface ExtEventReportResponse {
   finance: boolean;
   source: ExtSourceSystem;
   environment: ExtEnvironment;
   event: ExtEventDto | null;
   report: ExtEventReport;
+  completeness: ExtReportCompleteness;
+  freshness: ExtReportFreshness;
   arrivals: { arrived: number; expected: number; noShow: number; notChecked: number; places: number };
   lastReceivedAt: number | null;
+  /** Highest stored revision for this source and environment (restore floor). Only for `crm.configure` holders. */
   maxRevision: number | null;
 }
 

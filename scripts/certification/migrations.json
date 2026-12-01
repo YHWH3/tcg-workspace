@@ -202,5 +202,9 @@
   {
     "name": "0051_crm_external_bookings.sql",
     "sha256": "923326f3989bf4a6917d70d243894fc2ff18a0de09ba6b823acdc98fcc3cc740"
+  },
+  {
+    "name": "0052_crm_external_bookings_integrity.sql",
+    "sha256": "0dedddcb6aca21fc74f2d6fb2d443d6a7f68a43a62c3499875914175af4df7b4"
   }
 ]

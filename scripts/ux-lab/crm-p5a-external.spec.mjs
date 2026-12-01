@@ -117,6 +117,9 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(page.getByRole('heading', { name: 'Rebirth bookings', level: 1 })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('heading', { name: 'Money (read-only, from the source)' })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText('Not recorded by the source yet')).toBeVisible();
+  // Review closure: the report says whether it is complete and how fresh the source is; money moved is split by kind.
+  await expect(page.getByRole('heading', { name: /^Report (complete|partial)$/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Money moved by currency' })).toBeVisible();
   await expect(page.getByText('Not linked to a Workspace event yet')).toHaveCount(0);
   await health(page, 'crm-p5a-external-list', info);
 

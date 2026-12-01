@@ -68,4 +68,32 @@ describe('P5A indicators and reporting', () => {
     expect(r.coverage).toEqual({ shared_ground: 3, hosted_payment_page: 1 });
     expect(r.bookingsByStatus.expired).toBe(1);
   });
+
+  it('separates online captures, bank receipts and absorbed deductions; bank receipts never count as missing Razorpay figures', () => {
+    const money = (over: Partial<NonNullable<ReportBookingInput['money']>> = {}) => ({
+      currency: 'USD', amountsAvailable: true, agreedMinor: 30000, capturedMinor: 30000, refundedMinor: 0, creditMinor: 0, owedMinor: 0,
+      balanceState: 'tracked', ...over,
+    });
+    const r = buildExtEventReport([
+      {
+        kind: 'shared_ground', status: 'confirmed', places: 1, money: money(), indicators: [],
+        payments: [{ kind: 'bank_transfer', currency: 'USD', amountMinor: 30000, feeInrPaise: null, taxInrPaise: null, baseInrPaise: null, settledInrPaise: null }],
+        transfers: [{ currency: 'USD', receivedCurrency: 'USD', receivedMinor: 29000, deductionsMinor: 1000, verified: true }],
+      },
+      {
+        // Cancelled and fully refunded: not an obligation any more, but the money still moved in and out.
+        kind: 'shared_ground', status: 'cancelled', places: 1, money: money({ refundedMinor: 20500, owedMinor: 0 }), indicators: [],
+        payments: [{ kind: 'online', currency: 'USD', amountMinor: 20500, feeInrPaise: 30000, taxInrPaise: 5400, baseInrPaise: 1700000, settledInrPaise: null }],
+        transfers: [],
+      },
+    ]);
+    expect(r.providerInr.baseInrPaise).toEqual({ minor: 1700000, counted: 1, missing: 0 });
+    expect(r.cashByCurrency).toEqual([
+      {
+        currency: 'USD', onlineCapturedMinor: 20500, onlinePayments: 1, bankRecordedMinor: 30000, bankReceipts: 1,
+        bankDeductionsMinor: { minor: 1000, counted: 1, missing: 0 }, refundedMinor: 20500, creditMinor: 0, amountsUnavailableBookings: 0,
+      },
+    ]);
+    expect(r.byCurrency.map((c) => [c.currency, c.bookings, c.capturedMinor])).toEqual([['USD', 1, 30000]]);
+  });
 });

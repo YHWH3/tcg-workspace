@@ -24,7 +24,7 @@ mkdirSync(out, { recursive: true });
 const relay = join(site, 'services/form-relay');
 const load = (p) => import(pathToFileURL(join(relay, p)).href);
 const { createD1 } = await load('test/d1-stub.mjs');
-const { CATALOGUE } = await load('src/booking/pricing.js');
+const { CATALOGUE, EVENT } = await load('src/booking/pricing.js');
 const { createHold, createManual, bookingView } = await load('src/booking/store.js');
 const { handleSharedGroundEvent } = await load('src/booking/webhook.js');
 const { syncOutbox } = await load('src/booking/sync.js');
@@ -184,6 +184,19 @@ try {
     await sync();
     const detail = await read(`/read/external-booking/rebirth-booking/test/${group.id}`);
     assert.equal(detail.booking.overdue, true);
+  });
+
+  await test('a capacity change and a sales pause with no booking change reach Workspace as an event message', async () => {
+    const before = (await read('/read/external-bookings?source=rebirth-booking&environment=test')).events.find((e) => e.sourceEventId === EVENT.id);
+    sender.prepare('UPDATE booking_events SET capacity = capacity + 7, sales_paused = 1 WHERE id = ?').run(EVENT.id);
+    sent.length = 0;
+    await sync();
+    const after = (await read('/read/external-bookings?source=rebirth-booking&environment=test')).events.find((e) => e.sourceEventId === EVENT.id);
+    assert.equal(after.capacity, before.capacity + 7);
+    assert.equal(after.salesPaused, true);
+    assert.ok(sent.every((s) => s.status === 200), JSON.stringify(sent));
+    sender.prepare('UPDATE booking_events SET capacity = capacity - 7, sales_paused = 0 WHERE id = ?').run(EVENT.id);
+    await sync();
   });
 
   await test('the integration token is not a session and cannot read CRM or Workspace data', async () => {

@@ -319,6 +319,7 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
         </dl>
       )}
 
+      {report && <ReportCompleteness report={report} />}
       {report && list?.finance && <MoneyPanel report={report} />}
 
       <section aria-labelledby="ext-list" className="flex flex-col gap-3">
@@ -345,6 +346,11 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
           ))}
         </div>
         {list?.truncated && <p role="status" className={`text-xs ${muted}`}>Showing the newest 500 bookings.</p>}
+        {!!list?.withheld && (
+          <p role="status" className={`text-xs ${muted}`}>
+            {list.withheld} {list.withheld === 1 ? 'booking is' : 'bookings are'} not shown because you cannot open the linked person or event.
+          </p>
+        )}
         {!list && loading && <p role="status" className={muted}>Loading…</p>}
         {list && bookings.length === 0 && <p className={muted}>No bookings match.</p>}
         <ul className="flex flex-col gap-2 md:hidden">
@@ -518,6 +524,41 @@ function EventHeader({
   );
 }
 
+const COMPLETENESS_TEXT: Record<ExtEventReportResponse['completeness']['reasons'][number], string> = {
+  bookings_over_limit: 'More bookings than one report can include; totals cover the first 2,000.',
+  payments_over_limit: 'More payments than one report can include; payment totals are incomplete.',
+  transfers_over_limit: 'More bank transfers than one report can include; transfer totals are incomplete.',
+  restricted_bookings_withheld: 'Some bookings are left out because you cannot open their person or event.',
+  amounts_unavailable: 'Some bookings arrived without amounts; their money is not in these totals.',
+  amounts_stale: 'Some amounts are from an earlier source update, or a recorded payment is missing from the latest one; check them in Rebirth.',
+  balance_untracked: 'Some balances are not tracked by the source (original Payment Page advances); outstanding excludes them.',
+  newer_update_held: 'A newer update for some bookings is held for review; their figures may be out of date.',
+};
+
+/** Says plainly whether the report is complete, and how fresh its source information is. */
+function ReportCompleteness({ report }: { report: ExtEventReportResponse }) {
+  const { completeness, freshness } = report;
+  return (
+    <section aria-labelledby="ext-completeness" className={`${card} flex flex-col gap-1 text-sm`}>
+      <h2 id="ext-completeness" className="text-base font-semibold">
+        {completeness.state === 'complete' ? 'Report complete' : 'Report partial'}
+      </h2>
+      {completeness.reasons.length > 0 && (
+        <ul className="list-disc pl-5">
+          {completeness.reasons.map((r) => (
+            <li key={r}>{COMPLETENESS_TEXT[r]}</li>
+          ))}
+        </ul>
+      )}
+      <p className={`text-xs ${muted}`}>
+        Source {freshness.sourceState === 'paused' ? 'paused: updates are kept by the source and not applied' : freshness.sourceState === 'active' ? 'receiving' : 'not yet heard from'}
+        {' · '}last update {fmtTime(freshness.lastReceivedAt)} · places as of {fmtTime(freshness.eventObservedAt)}
+        {' · '}bank settlements {freshness.settlementsRecorded ? 'partly recorded' : 'not recorded by the source'}
+      </p>
+    </section>
+  );
+}
+
 function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
   const r = report.report;
   return (
@@ -556,6 +597,47 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
             ))}
             {r.byCurrency.length === 0 && (
               <tr><td colSpan={6} className={`py-2 ${muted}`}>No confirmed bookings with amounts yet.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <h3 className="text-sm font-semibold">Money moved, all bookings (original currency, before fees and settlement)</h3>
+      <div className="overflow-x-auto" role="region" aria-label="Money moved by currency" tabIndex={0}>
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs uppercase tracking-wide text-[var(--crm-text-muted)]">
+            <tr>
+              <th scope="col" className="py-1 pr-3">Currency</th>
+              <th scope="col" className="py-1 pr-3">Captured online</th>
+              <th scope="col" className="py-1 pr-3">Bank receipts</th>
+              <th scope="col" className="py-1 pr-3">Refunded</th>
+              <th scope="col" className="py-1 pr-3">Transfer credits</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.cashByCurrency.map((c) => (
+              <tr key={c.currency} className="border-t border-[var(--crm-border)]">
+                <th scope="row" className="py-1.5 pr-3 font-medium">{c.currency}</th>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {money(c.onlineCapturedMinor, c.currency)}
+                  <span className={`block text-xs ${muted}`}>{c.onlinePayments} payments</span>
+                </td>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {money(c.bankRecordedMinor, c.currency)}
+                  <span className={`block text-xs ${muted}`}>
+                    {c.bankReceipts} receipts
+                    {c.bankDeductionsMinor.counted > 0 && ` · includes ${money(c.bankDeductionsMinor.minor, c.currency)} bank deductions absorbed`}
+                    {c.bankDeductionsMinor.missing > 0 && ` · ${c.bankDeductionsMinor.missing} without deduction figures`}
+                  </span>
+                </td>
+                <td className="py-1.5 pr-3 tabular-nums">{money(c.refundedMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {money(c.creditMinor, c.currency)}
+                  {c.amountsUnavailableBookings > 0 && <span className={`block text-xs ${muted}`}>{c.amountsUnavailableBookings} bookings without amounts</span>}
+                </td>
+              </tr>
+            ))}
+            {r.cashByCurrency.length === 0 && (
+              <tr><td colSpan={5} className={`py-2 ${muted}`}>No money recorded yet.</td></tr>
             )}
           </tbody>
         </table>
