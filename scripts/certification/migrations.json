@@ -198,5 +198,9 @@
   {
     "name": "0050_crm_membership_periods.sql",
     "sha256": "19a5b458fc4fc9c75874969fec78feb9718a8ad2674ce5e8d72c231ddafe0cf0"
+  },
+  {
+    "name": "0051_crm_external_bookings.sql",
+    "sha256": "923326f3989bf4a6917d70d243894fc2ff18a0de09ba6b823acdc98fcc3cc740"
   }
 ]

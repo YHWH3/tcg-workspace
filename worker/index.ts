@@ -44,6 +44,7 @@ import {commitmentsApi} from './commitments';
 import {eventOpsApi} from './eventOps';
 import { crmApi } from './crm';
 import { crmWebhooksApi } from './crm/webhooks';
+import { extBookingsIngestApi } from './crm/externalBookings';
 
 const app = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>();
 // API state must not survive account switches or public-form disable/re-enable
@@ -115,6 +116,7 @@ app.route('/api/automations', automationsApi);
 app.route('/api/search', searchApi);
 app.route('/api/public/forms', publicFormsApi);
 app.route('/api/ingest/website', websiteIngestApi);
+app.route('/api/integrations/bookings', extBookingsIngestApi);
 app.route('/api/workspace',workspaceSettingsApi);
 app.route('/api/attention',attentionApi);
 app.route('/api/project-health',projectHealthApi);

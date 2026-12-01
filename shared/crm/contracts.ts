@@ -141,6 +141,8 @@ export interface CrmStatus {
   access: boolean; // holds crm.access (always false when !enabled)
   owner: boolean; // current role is owner
   capabilities: { capability: CrmCapability; scope: CrmScope }[]; // effective; [] when !enabled || !access
+  /** P5A: present only while the external booking integration is enabled and `access` is true. */
+  externalBookings?: { enabled: true };
 }
 
 export const CrmStatusSchema = z.object({
@@ -152,6 +154,8 @@ export const CrmStatusSchema = z.object({
     capability: CrmCapabilitySchema,
     scope: CrmScopeSchema,
   }).strict()),
+  /** P5A: present only while the external booking integration is enabled and `access` is true. */
+  externalBookings: z.object({ enabled: z.literal(true) }).strict().optional(),
 }).strict();
 
 export interface CapabilityOverviewAccount {

@@ -1,0 +1,153 @@
+# Rebirth bookings → TCG Workspace and CRM: integration contract
+
+Contract: **booking sync v2** (v1 bodies remain accepted). Written 1 December 2026 for CRM package P5A.
+Identical copies: Workspace `docs/integrations/rebirth-bookings.md` and website
+`docs/shared-ground/WORKSPACE-CONTRACT.md`. **Change both copies in the same change.**
+
+Status: **built and tested on local disposable fixtures only. Not connected, not deployed, switched off on both sides.**
+Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md`; each needs the owner's go-ahead.
+
+## 1. Authority (who owns what)
+
+| Data | Authoritative system | Workspace/CRM role |
+|---|---|---|
+| Capacity, seat allocation, holds | Rebirth (`tcg-booking-live`, D1 `tcg-bookings-live`) | Read-only snapshot |
+| Bookings, attendees, attendee status | Rebirth | Read-only import keyed by booking reference |
+| Agreed prices, payment obligations | Rebirth | Read-only, integer minor units |
+| Payments, refunds, credits, bank receipts | Rebirth | Read-only, finance-gated |
+| Provider reconciliation, settlements | Rebirth (and Razorpay) | Read-only; settlements "unavailable" until the source records them |
+| Booking statements, invoices, private links | Rebirth | **Never synced.** Links go to the Rebirth admin only |
+| People, Programmes, Events | Workspace (canonical) | CRM links imported bookings to them; no parallel contact store |
+| Team coordination (assignee, arrival check, follow-up date, team note) | Workspace/CRM | Editable; never written back to Rebirth |
+| CRM-native editions, bookings, ledger, memberships | CRM | Unaffected; imported money never enters `crm_ledger_entries` |
+
+Rules both sides keep:
+
+- The booking Worker accepts and processes payments whether or not Workspace is reachable. Sync is the last step of
+  the ten-minute schedule, inside its own `try/catch`, and only writes `booking_sync_outbox`.
+- Workspace never creates native bookings, seat allocations or ledger entries for imported records, and a Workspace
+  Event mapped to an external source cannot become a CRM edition (and vice versa).
+- Consequential actions (refunds, transfers, balance links, manual bookings, capacity) stay in the Rebirth admin at
+  `https://bookings.thecommonground.living/admin/booking/{reference}` (Cloudflare Access). Workspace only links there.
+- Not sent: private statement or invoice tokens, payment link URLs, phone numbers, country, campaign, client hashes,
+  refund or note reasons, review-queue detail, medical or dietary notes.
+
+## 2. Transport
+
+```
+PUT {WORKSPACE_ORIGIN}/api/integrations/bookings
+Authorization: Bearer {per-source, per-environment service token}
+Idempotency-Key: {external_id}:{revision}
+Content-Type: application/json            (body ≤ 65,536 bytes)
+```
+
+| Status | Body `error` / `outcome` | Sender action |
+|---|---|---|
+| 200 | `applied` / `duplicate` / `ignored_older` / `quarantined` | Mark the revision synced |
+| 409 | `revision_conflict` (same revision, different body; held for review) | v2 sender bumps the revision, re-freezes and retries |
+| 400 / 413 / 415 | `invalid_payload` (paths and codes only), `too_large`, `unsupported_media_type` | Keep and retry; operator investigates |
+| 401 / 403 | `unauthorized`, `environment_mismatch`, `source_mismatch` | Keep and retry; operator fixes configuration |
+| 404 | Integration disabled (indistinguishable from a missing route) | Keep and retry |
+| 503 | `integration_paused`, `not_configured`, `busy` | Keep and retry |
+
+Every non-2xx response leaves the revision pending in the sender outbox, so disabling or pausing Workspace never loses
+an update. A 200 is returned only after the update (or its quarantine record) is committed in one D1 batch.
+
+**Credentials.** One random token (≥ 32 characters) per source and environment, stored as a Worker secret on both sides:
+Workspace `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN` / `EXT_BOOKINGS_REBIRTH_TEST_TOKEN`; booking Worker `WORKSPACE_SYNC_TOKEN`.
+The token decides the environment; a v2 body that declares another environment is refused. The token grants nothing
+else: it is not a session, cannot read or write any Workspace or CRM record, and every other route rejects it.
+
+**Switches.** Workspace `EXT_BOOKINGS_ENABLED` (default off) and a per-source, per-environment pause in the CRM
+(`ext_source.set_state`, checked inside the write batch). Booking Worker: sync runs only when `WORKSPACE_SYNC_URL`,
+`WORKSPACE_SYNC_TOKEN` and `WORKSPACE_SYNC_ENVIRONMENT` are set and migration `0008` is applied.
+
+## 3. Revisions and snapshots
+
+- `revision` is a positive integer per `external_id`, increasing. Workspace applies a revision only when it is higher
+  than the stored one. An older revision is acknowledged (`ignored_older`) without overwriting newer state.
+- The v2 sender **freezes** the payload for a revision (`booking_sync_outbox.payload`, `payload_hash`) before the first
+  attempt and resends exactly those bytes on retry, so a lost acknowledgement is a harmless `duplicate`.
+- The snapshot is read in one `db.batch` of SELECTs, so a revision never mixes two states.
+- A drift pass re-hashes current state for synced rows (bounded per run) and bumps the revision when it differs. This
+  catches every state change the booking engine makes without a `bump()` (hold expiry, payments on confirmed bookings,
+  overdue flags, partial-payment exceptions), without changing the payment engine.
+- Backfill: each run enqueues bookings that have no outbox row and every legacy hosted Payment Page booking.
+- Same revision with a different `payload_hash` → `409 revision_conflict` and a quarantine row in Workspace.
+- After restoring `tcg-bookings-live` from a backup, revisions may restart lower than Workspace's. Run the sender's
+  full resync with a revision floor above Workspace's highest stored revision (runbook §5).
+
+## 4. Body (v2)
+
+```jsonc
+{
+  "v": 2,
+  "revision": 7,
+  "source": { "system": "rebirth-booking", "environment": "live" },   // "live" | "test"
+  "booking": {
+    "external_id": "RG-27EVRTRQ",            // or "hosted:pay_…" for legacy Payment Page bookings
+    "kind": "shared_ground",                 // "shared_ground" | "hosted_payment_page"
+    "event": "rebirth-2026-27",
+    "status": "confirmed",                   // held | confirmed | expired | cancelled | exception
+    "overdue": false,
+    "currency": "USD", "exponent": 2,
+    "plan": "advance",                       // advance | full
+    "method": "online",                      // online | bank_transfer | manual | payment_page
+    "catalogue_version": "rebirth-2026-27.…",
+    "lead": { "name": "…", "email": "…" },
+    "attendees": [
+      { "id": "RG-27EVRTRQ-P1", "position": 1, "name": "…", "rate": "high",   // low | high | legacy_fixed
+        "rate_label": "Solidarity Ticket", "amount_minor": 20500, "status": "active" }  // active | cancelled | transferred
+    ],
+    "money": {
+      "total": "$205.00", "paid": "$102.50", "balance": "$102.50", "read_only": true,   // v1 display strings, display only
+      "amounts": {                           // v2: integer minor units in `currency`
+        "agreed_minor": 20500,               // bookings.total_minor (the agreed obligation)
+        "charges_minor": 20500, "adjustments_minor": 0,
+        "captured_minor": 10250,             // online captures and verified bank receipts in the booking currency
+        "refunded_minor": 0, "credit_minor": 0,
+        "owed_minor": 10250,                 // the source's own ledger sum; null when untracked
+        "balance_state": "tracked"           // tracked | untracked
+      },
+      "payments": [ { "ref": "pay_…", "kind": "online", "amount_minor": 10250, "currency": "USD",
+                      "captured_at": 1764567000000, "fee_inr_paise": 21000, "tax_inr_paise": 3780,
+                      "base_inr_paise": 899000, "settlement_id": null, "settled_inr_paise": null } ],
+      "refunds": [ { "ref": "rfnd_…", "payment_ref": "pay_…", "amount_minor": 0, "currency": "USD" } ],
+      "transfers": [ { "expected_minor": 0, "currency": "USD", "received_minor": null,
+                       "received_currency": null, "deductions_minor": null, "verified": false } ]
+    },
+    "exceptions": [ { "kind": "late_payment_no_capacity", "status": "open" } ],
+    "created_at": 1764567000000, "confirmed_at": 1764567100000, "cancelled_at": null,
+    "hold_expires_at": null, "updated_at": 1764567100000
+  },
+  "event_state": { "id": "rebirth-2026-27", "capacity": 50, "used": 12, "remaining": 38,
+                   "sales_paused": false, "observed_at": 1764567100000 }
+}
+```
+
+- Every amount is an integer in minor units of its own `currency`. Fee, tax, base and settled amounts are INR paise as
+  Razorpay reports them and may be `null`. A bank receipt in another currency appears only in `transfers` in its own
+  currency, never in `captured_minor`.
+- Workspace never parses `money.total`/`paid`/`balance`. A v1 body (no `amounts`) is stored with money "unavailable".
+- **Legacy hosted Payment Page bookings** (`kind: "hosted_payment_page"`, from `hosted_bookings`): one attendee,
+  `rate: "legacy_fixed"`, INR, `agreed_minor: 750000` (the fixed full price), `captured_minor` the captured amount.
+  Advance balances were collected through separate, unreconciled Razorpay links, so an advance booking has
+  `balance_state: "untracked"` and `owed_minor: null`. Any processed refund cancels the place (as the source's
+  capacity rule does). `external_id` is `hosted:{payment_id}`; no Rebirth admin page exists for these.
+- Payment references are unique across all imported bookings of a source and environment. A revision that claims a
+  reference already held by another booking is acknowledged as `quarantined` and held for review, not applied.
+- The legacy `gathering_bookings` flow (form relay, `tcg-patrons`, `GATHERING_CHECKOUT=off`) is not a booking source.
+
+## 5. What Workspace does with it
+
+- Server-only CRM tables (migration `0051_crm_external_bookings.sql`), never synced collections, never searched, never
+  in notifications or AI context. Financial columns are readable only with `crm.finance.read`.
+- **Identity:** the lead's exact normalised email is matched against active `crm_endpoints` and the website
+  `form_people_keys`, through merge aliases. One live Person links automatically; two or more is `ambiguous`, none is
+  `unmatched`; both go to the review list for a person to link. Names are never matched. Attendees without an email
+  stay separate attendee identities. Workspace never creates People from a sync request.
+- **Events:** each source event is mapped to a canonical Workspace Event by a person with `crm.configure`. An
+  unmapped event is shown for review.
+- Views: CRM Bookings → "Rebirth (managed externally)" with registrations, participants, coordination, read-only money
+  and exceptions; the person panel lists their Rebirth bookings; the Workspace Event record and Website page show an
+  overview to accounts with CRM access while the integration is enabled.

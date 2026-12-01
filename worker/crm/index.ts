@@ -49,6 +49,13 @@ import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from '.
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
 import { isCrmEnabled } from './rules';
+import {
+  createP5aExternalBookingCommandDefs,
+  readExternalBookingDetail,
+  readExternalBookings,
+  readExternalEventReport,
+  readExternalReviews,
+} from './externalBookings';
 
 export function createS0CommandRegistry(): CommandRegistry {
   return createCommandRegistry([
@@ -64,6 +71,7 @@ export function createS0CommandRegistry(): CommandRegistry {
     ...createS7MoneyCommandDefs(),
     ...createS8MembershipCommandDefs(),
     ...createS9PipelineCommandDefs(),
+    ...createP5aExternalBookingCommandDefs(),
   ]);
 }
 
@@ -117,6 +125,37 @@ crmApi.post('/commands/:name', async (c) => {
     envelope: envelope.data,
     registry,
   });
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/external-bookings', async (c) => {
+  const user = c.get('user');
+  const outcome = await readExternalBookings(c.env, user.id, user.tokenHash, new URL(c.req.url));
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/external-bookings/report', async (c) => {
+  const user = c.get('user');
+  const outcome = await readExternalEventReport(c.env, user.id, user.tokenHash, new URL(c.req.url));
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/external-bookings/reviews', async (c) => {
+  const user = c.get('user');
+  const outcome = await readExternalReviews(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/external-booking/:source/:environment/:id', async (c) => {
+  const user = c.get('user');
+  const outcome = await readExternalBookingDetail(
+    c.env,
+    user.id,
+    user.tokenHash,
+    c.req.param('source')!,
+    c.req.param('environment')!,
+    c.req.param('id')!,
+  );
   return c.json(outcome.body, outcome.status);
 });
 

@@ -1,3 +1,4 @@
+import { extBookingsEnabled } from './externalBookings';
 import { isCrmCapability, type CrmCapability } from '../../shared/crm/capabilities';
 import {
   AUDIT_PAGE_LIMIT,
@@ -366,6 +367,9 @@ export async function readCrmStatus(
       access,
       owner,
       capabilities,
+      // P5A: present only while the external booking integration is on and the account can use the CRM,
+      // so the status shape (and every CRM screen) is unchanged while it is off.
+      ...(access && extBookingsEnabled(env) ? { externalBookings: { enabled: true as const } } : {}),
     },
   };
 }

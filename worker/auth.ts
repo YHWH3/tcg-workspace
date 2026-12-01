@@ -54,6 +54,11 @@ export interface Env {
   WEBSITE_INGEST_ENABLED?: string;
   /** '1' or 'true' enables CRM routes and UI (SC-9); absent or any other value is off. */
   CRM_ENABLED?: string;
+  /** P5A: '1' or 'true' accepts PUT /api/integrations/bookings and shows imported bookings; default off (404). */
+  EXT_BOOKINGS_ENABLED?: string;
+  /** P5A secrets (never vars): per-environment service tokens for the Rebirth booking source (>= 32 chars). */
+  EXT_BOOKINGS_REBIRTH_LIVE_TOKEN?: string;
+  EXT_BOOKINGS_REBIRTH_TEST_TOKEN?: string;
   DB: D1Database;
   AI: Ai;
   LIVE: DurableObjectNamespace;

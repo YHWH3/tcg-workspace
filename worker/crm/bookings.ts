@@ -589,6 +589,15 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
       } else {
         const inputEventRec = await loadReadableTaskRecord(env, actor.id, input.eventRecordId);
         if (!inputEventRec) return { kind: 'refuse', error: 'not_found' };
+        // P5A: an Event whose seats are managed by an external source (e.g. Rebirth) never gets a CRM edition,
+        // so capacity has exactly one authority.
+        const externallyManaged = await env.DB
+          .prepare(`SELECT 1 AS ok FROM crm_ext_event_map WHERE event_record_id = ?`)
+          .bind(input.eventRecordId)
+          .first<{ ok: number }>();
+        if (externallyManaged) {
+          return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'event_managed_externally' } };
+        }
         canonicalEventRec = inputEventRec;
       }
 
@@ -764,6 +773,15 @@ function upsertEditionCommand(): CommandDefinition<UpsertEditionInput, { edition
       }
       if (capFence) {
         fences.push(() => capFence);
+      }
+      if (!existing) {
+        fences.push(() =>
+          env.DB
+            .prepare(
+              `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM crm_ext_event_map WHERE event_record_id = ?) THEN 1 ELSE json_extract('{', '$') END`,
+            )
+            .bind(input.eventRecordId),
+        );
       }
 
       return {
