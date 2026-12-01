@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+// P5A end-to-end: the real website booking engine and sync adapter (from an isolated website checkout, on the
+// website's own node:sqlite D1 stand-in) -> PUT /api/integrations/bookings on the built Workspace Worker under
+// `wrangler dev --local` with a disposable D1. Razorpay and Resend are local stubs. Fictional data only; nothing
+// remote is touched. Usage:
+//   WEBSITE_REPOSITORY_PATH=../the-common-ground-p5a node scripts/verify-rebirth-integration.mjs [--skip-build]
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startFixture, PASSWORD } from './phase4-fixture.mjs';
+import { freePort } from './certification/core.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+assert.ok(process.env.WEBSITE_REPOSITORY_PATH, 'Set WEBSITE_REPOSITORY_PATH to the isolated website checkout');
+const site = resolve(process.env.WEBSITE_REPOSITORY_PATH);
+assert.equal(
+  readFileSync(join(root, 'docs/integrations/rebirth-bookings.md'), 'utf8'),
+  readFileSync(join(site, 'docs/shared-ground/WORKSPACE-CONTRACT.md'), 'utf8'),
+  'mirrored booking sync contract',
+);
+const out = resolve(process.env.REBIRTH_INTEGRATION_ARTIFACT_DIR ?? '.artifacts/rebirth-integration');
+mkdirSync(out, { recursive: true });
+const relay = join(site, 'services/form-relay');
+const load = (p) => import(pathToFileURL(join(relay, p)).href);
+const { createD1 } = await load('test/d1-stub.mjs');
+const { CATALOGUE } = await load('src/booking/pricing.js');
+const { createHold, createManual, bookingView } = await load('src/booking/store.js');
+const { handleSharedGroundEvent } = await load('src/booking/webhook.js');
+const { syncOutbox } = await load('src/booking/sync.js');
+
+const TOKEN = 'fixture-rebirth-test-token-'.padEnd(48, 'q');
+const T0 = Date.parse('2026-12-02T10:00:00+05:30');
+const results = [];
+const test = async (name, fn) => {
+  await fn();
+  results.push({ test: name, status: 'PASS' });
+  console.log('PASS ' + name);
+};
+
+// Local stand-ins for Razorpay Payment Links and Resend; Workspace traffic goes to the real fixture Worker.
+const realFetch = globalThis.fetch;
+const links = new Map();
+let seq = 0;
+let workspaceUrl = '';
+const sent = [];
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(String(url));
+  if (String(url) === workspaceUrl) {
+    const response = await realFetch(url, init);
+    sent.push({ status: response.status, key: init.headers['Idempotency-Key'], outcome: (await response.clone().json().catch(() => ({}))).outcome });
+    return response;
+  }
+  if (u.hostname === '127.0.0.1') return realFetch(url, init); // fixture readiness, SQL explorer and test reads
+  if (u.hostname === 'api.resend.com') return Response.json({ id: 'fixture-email-' + ++seq });
+  if (u.hostname !== 'api.razorpay.com') throw new Error('unexpected fetch ' + url);
+  const path = u.pathname.replace('/v1', '');
+  if (path === '/payment_links' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    const id = 'plink_E' + ++seq;
+    const link = { ...body, id, order_id: 'order_E' + seq, short_url: 'https://example.invalid/' + id, status: 'created', payments: [] };
+    links.set(id, link);
+    return Response.json(link);
+  }
+  const m = /^\/payment_links\/([^/]+)$/.exec(path);
+  if (m) return Response.json(links.get(m[1]) ?? {});
+  throw new Error('unhandled ' + path);
+};
+const pay = (linkId) => {
+  const link = links.get(linkId);
+  link.status = 'paid';
+  const payment = { id: 'pay_E' + ++seq, status: 'captured', amount: link.amount, currency: link.currency, order_id: link.order_id,
+    method: 'card', international: link.currency !== 'INR', created_at: Math.floor(T0 / 1000), notes: link.notes,
+    fee: 2360, tax: 425, base_amount: 1120000, base_currency: 'INR' };
+  link.payments.push({ payment_id: payment.id, status: 'captured' });
+  return { event: 'payment_link.paid', payload: { payment_link: { entity: { ...link } }, payment: { entity: payment } } };
+};
+
+let worker;
+try {
+  worker = await startFixture({
+    port: await freePort(),
+    build: !process.argv.includes('--skip-build'),
+    artifactDirectory: join(out, 'workspace'),
+    vars: { CRM_ENABLED: '1', EXT_BOOKINGS_ENABLED: '1', EXT_BOOKINGS_REBIRTH_TEST_TOKEN: TOKEN },
+  });
+  workspaceUrl = worker.base + '/api/integrations/bookings';
+  const signup = await realFetch(worker.base + '/api/auth/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', name: 'Fixture Owner', password: PASSWORD }) });
+  const owner = await signup.json();
+  assert.ok(owner.token, 'fixture owner signup');
+  const auth = { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' };
+  const read = async (path) => (await realFetch(worker.base + '/api/crm' + path, { headers: auth })).json();
+  const command = async (name, input) => (await realFetch(worker.base + '/api/crm/commands/' + name, {
+    method: 'POST', headers: auth, body: JSON.stringify({ requestId: 'e2e-' + name.replace(/\W/g, '') + '-' + ++seq, input }) })).json();
+  const sql = async (q) => (await worker.sql(q))[0].results;
+  const recordsBefore = (await sql(`SELECT COUNT(*) AS n FROM records`))[0].n;
+
+  const env = {
+    PATRON_DB: createD1(), GATHERING_PROVIDER_MODE: 'test', GATHERING_HOSTED_WEBHOOK_SECRET: 'fixture-only',
+    GATHERING_RAZORPAY_ACCOUNT_ID: 'acc_fixture', GATHERING_RAZORPAY_KEY_ID: 'rzp_test_fixture', GATHERING_RAZORPAY_KEY_SECRET: 'fixture',
+    GATHERING_RECEIPT_ORIGIN: 'https://booking.example', GATHERING_PUBLIC_ORIGIN: 'https://site.example',
+    RESEND_API_KEY: 'fixture', FROM_EMAIL: 'bookings@example.com', TO_EMAIL: 'team@example.com', GATHERING_TEST_EMAIL: 'inbox@example.com',
+    WORKSPACE_SYNC_URL: workspaceUrl, WORKSPACE_SYNC_TOKEN: TOKEN, WORKSPACE_SYNC_ENVIRONMENT: 'test',
+  };
+  const sender = env.PATRON_DB.sql;
+  let clock = T0;
+  const sync = async (rounds = 3) => { for (let i = 0; i < rounds; i++) await syncOutbox(env, (clock += 301_000)); };
+
+  let group;
+  await test('new Shared Ground mixed-rate group, a manual family booking and legacy hosted bookings import once', async () => {
+    group = await createHold(env, {
+      version: CATALOGUE.version, currency: 'USD', plan: 'advance', terms: true,
+      lead: { name: 'Lena Fictional', email: 'lena@example.com', phone: '+1 202 555 0100' },
+      attendees: [{ name: 'Lena Fictional', rate: 'high' }, { name: 'Jo Fictional', rate: 'low' }, { name: 'Kid', rate: 'low', age: 'child' }],
+    }, { now: T0 });
+    const v = await bookingView(env.PATRON_DB, group.id);
+    await handleSharedGroundEvent(env, pay(v.requests[0].provider_link_id), T0 + 1000);
+    await createManual(env, { lead: { name: 'Family Fictional', email: 'family@example.com' }, currency: 'INR',
+      attendees: [{ name: 'Parent', rate: 'low', amount: 750000 }, { name: 'Child', rate: 'low', amount: 0 }], note: 'family' }, 'op@example.com', T0);
+    sender.exec(`INSERT INTO hosted_bookings (payment_id, event_name, page_id, kind, amount, name, email, participants, captured_at)
+      VALUES ('pay_HOSTADV', 'Rebirth Gathering', 'pl_a', 'advance', 375000, 'Lena Fictional', 'lena@example.com', 1, ${T0}),
+             ('pay_HOSTFULL', 'Rebirth Gathering', 'pl_f', 'full', 750000, 'Ravi Fictional', 'ravi@example.com', 1, ${T0});
+      INSERT INTO booking_refunds (refund_id, payment_id, amount, processed_at) VALUES ('rfnd_HOST1', 'pay_HOSTFULL', 750000, ${T0 + 5});`);
+    await sync();
+    const list = await read('/read/external-bookings?source=rebirth-booking&environment=test');
+    assert.equal(list.bookings.length, 4);
+    const byId = Object.fromEntries(list.bookings.map((b) => [b.externalId, b]));
+    assert.equal(byId[group.id].status, 'confirmed');
+    assert.equal(byId[group.id].places, 3);
+    assert.equal(byId[group.id].money.amountsAvailable, true);
+    assert.equal(byId['hosted:pay_HOSTADV'].money.balanceState, 'untracked');
+    assert.equal(byId['hosted:pay_HOSTFULL'].status, 'cancelled');
+    assert.ok(byId['hosted:pay_HOSTADV'].indicators.includes('possible_duplicate_coverage'));
+    assert.equal(byId['hosted:pay_HOSTADV'].adminUrl, null);
+    assert.equal((await sql(`SELECT COUNT(*) AS n FROM crm_ext_payments`))[0].n, 3);
+    assert.equal((await sql(`SELECT COUNT(*) AS n FROM records`))[0].n, recordsBefore, 'no Workspace records created');
+    for (const t of ['crm_bookings', 'crm_allocations', 'crm_ledger_entries']) assert.equal((await sql(`SELECT COUNT(*) AS n FROM ${t}`))[0].n, 0, t);
+  });
+
+  await test('balance payment recorded without a source bump reaches Workspace via the drift pass', async () => {
+    const v = await bookingView(env.PATRON_DB, group.id);
+    const balance = v.requests.find((r) => r.kind === 'balance');
+    await handleSharedGroundEvent(env, pay(balance.provider_link_id), T0 + 2000);
+    await sync();
+    const detail = await read(`/read/external-booking/rebirth-booking/test/${group.id}`);
+    assert.equal(detail.booking.money.owedMinor, 0);
+    assert.equal(detail.payments.length, 2);
+    assert.ok(detail.payments.every((p) => p.settledInrPaise === null));
+  });
+
+  await test('report groups money per currency and never sums currencies', async () => {
+    const r = await read('/read/external-bookings/report?source=rebirth-booking&environment=test&event=rebirth-2026-27');
+    assert.deepEqual(r.report.byCurrency.map((c) => c.currency), ['INR', 'USD']);
+    const inr = r.report.byCurrency.find((c) => c.currency === 'INR');
+    assert.equal(inr.owedUntrackedBookings, 1);
+    assert.equal(r.report.settlements.available, false);
+    assert.equal(r.report.coverage.hosted_payment_page, 2);
+  });
+
+  await test('lost acknowledgement: resending a frozen revision is a duplicate, applied once', async () => {
+    const before = (await sql(`SELECT COUNT(*) AS n FROM crm_ext_revisions WHERE external_id = '${group.id}'`))[0].n;
+    sender.prepare('UPDATE booking_sync_outbox SET synced_revision = 0 WHERE booking_id = ?').run(group.id);
+    sent.length = 0;
+    await sync(1);
+    assert.deepEqual(sent.map((s) => [s.status, s.outcome]), [[200, 'duplicate']]);
+    const after = (await sql(`SELECT COUNT(*) AS n FROM crm_ext_revisions WHERE external_id = '${group.id}'`))[0].n;
+    assert.equal(after, before, 'replay wrote no new revision');
+    const row = sender.prepare('SELECT revision, synced_revision FROM booking_sync_outbox WHERE booking_id = ?').get(group.id);
+    assert.equal(row.synced_revision, row.revision);
+  });
+
+  await test('kill switch: paused Workspace keeps the update in the sender outbox; resume delivers it', async () => {
+    const status = (await read('/read/external-bookings?source=rebirth-booking&environment=test')).sources.find((s) => s.environment === 'test');
+    const paused = await command('ext_source.set_state', { source: 'rebirth-booking', environment: 'test', state: 'paused', reason: 'e2e rehearsal', expectedRev: status.rev });
+    assert.equal(paused.ok, true, JSON.stringify(paused));
+    sender.prepare('UPDATE bookings SET overdue_flagged_at = ? WHERE id = ?').run(T0, group.id);
+    sent.length = 0;
+    await sync();
+    assert.ok(sent.some((s) => s.status === 503));
+    const row = sender.prepare('SELECT revision, synced_revision FROM booking_sync_outbox WHERE booking_id = ?').get(group.id);
+    assert.ok(row.synced_revision < row.revision, 'update retained in the sender outbox');
+    await command('ext_source.set_state', { source: 'rebirth-booking', environment: 'test', state: 'active', reason: 'resume', expectedRev: status.rev + 1 });
+    await sync();
+    const detail = await read(`/read/external-booking/rebirth-booking/test/${group.id}`);
+    assert.equal(detail.booking.overdue, true);
+  });
+
+  await test('the integration token is not a session and cannot read CRM or Workspace data', async () => {
+    for (const path of ['/api/crm/read/external-bookings', '/api/sync/pull', '/api/me']) {
+      const res = await realFetch(worker.base + path, { headers: { Authorization: 'Bearer ' + TOKEN } });
+      assert.ok([401, 403, 404, 405].includes(res.status), path + ' ' + res.status);
+      assert.notEqual(res.status, 200);
+    }
+    const live = await realFetch(workspaceUrl, { method: 'PUT', headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(live.status, 401);
+  });
+
+  writeFileSync(join(out, 'report.json'), JSON.stringify({ when: new Date().toISOString(), website: site, results }, null, 2));
+  console.log(`\n${results.length}/${results.length} end-to-end checks passed. Report: ${join(out, 'report.json')}`);
+} catch (error) {
+  writeFileSync(join(out, 'report.json'), JSON.stringify({ when: new Date().toISOString(), results, failure: String(error?.stack ?? error) }, null, 2));
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  globalThis.fetch = realFetch;
+  await worker?.stop?.();
+}
