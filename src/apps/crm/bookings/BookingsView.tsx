@@ -63,6 +63,7 @@ import {
   type OfflineBookingRequestIntent,
 } from '../api';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
+import { BookingSourceTabs } from './ExternalBookingsView';
 
 function stateBadgeStyle(state: BookingState | EditionState): { bg: string; fg: string } {
   switch (state) {
@@ -622,6 +623,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
+      {status.externalBookings && <BookingSourceTabs />}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[var(--crm-text-muted)]">Operations · S6</p>

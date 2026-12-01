@@ -170,6 +170,17 @@ import {
   type UpsertScreeningInput,
 } from '../../../shared/crm/operations';
 import type { PublicUser } from '../../../shared/types';
+import type {
+  ExtBookingDetailResponse,
+  ExtBookingsListResponse,
+  ExtCoordinateInput,
+  ExtEventMapInput,
+  ExtEventReportResponse,
+  ExtLinkPersonInput,
+  ExtQuarantineResolveInput,
+  ExtReviewsResponse,
+  ExtSourceStateInput,
+} from '../../../shared/crm/externalBookings';
 import { api, ApiError, getToken } from '../../core/api';
 import {
   currentCrmIdentityKey,
@@ -1801,4 +1812,66 @@ export function describeAccountError(err: unknown): { message: string; shouldRef
     }
   }
   return { message: 'Account change failed. Refresh and try again.', shouldRefresh: false };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// P5A: externally managed bookings (Rebirth). Read-only imports plus team coordination; consequential actions stay
+// in the source admin. Responses are validated loosely (shape owned by worker/crm/externalBookings.ts) and kept in
+// memory only, bound to the current CRM session like every other CRM read.
+
+export interface ExtListParams {
+  source?: string;
+  environment?: 'live' | 'test';
+  event?: string;
+  person?: string;
+}
+
+const LooseObject = z.record(z.string(), z.unknown());
+
+function extQuery(params: ExtListParams): string {
+  const qs = new URLSearchParams();
+  qs.set('source', params.source ?? 'rebirth-booking');
+  qs.set('environment', params.environment ?? 'live');
+  if (params.event) qs.set('event', params.event);
+  if (params.person) qs.set('person', params.person);
+  return qs.toString();
+}
+
+export function fetchExternalBookings(params: ExtListParams = {}): Promise<ExtBookingsListResponse> {
+  return fetchCrmRead(`/api/crm/read/external-bookings?${extQuery(params)}`, LooseObject) as unknown as Promise<ExtBookingsListResponse>;
+}
+
+export function fetchExternalBookingDetail(source: string, environment: string, externalId: string): Promise<ExtBookingDetailResponse> {
+  const path = `/api/crm/read/external-booking/${encodeURIComponent(source)}/${encodeURIComponent(environment)}/${encodeURIComponent(externalId)}`;
+  return fetchCrmRead(path, LooseObject) as unknown as Promise<ExtBookingDetailResponse>;
+}
+
+export function fetchExternalEventReport(params: ExtListParams & { event: string }): Promise<ExtEventReportResponse> {
+  return fetchCrmRead(`/api/crm/read/external-bookings/report?${extQuery(params)}`, LooseObject) as unknown as Promise<ExtEventReportResponse>;
+}
+
+export function fetchExternalReviews(): Promise<ExtReviewsResponse> {
+  return fetchCrmRead('/api/crm/read/external-bookings/reviews', LooseObject) as unknown as Promise<ExtReviewsResponse>;
+}
+
+const RevOut = z.object({ rev: z.number() }).passthrough();
+
+export function coordinateExternalBooking(input: ExtCoordinateInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('ext_booking.coordinate', input as unknown as Record<string, unknown>, RevOut, opts);
+}
+
+export function linkExternalBookingPerson(input: ExtLinkPersonInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('ext_booking.link_person', input as unknown as Record<string, unknown>, LooseObject, opts);
+}
+
+export function mapExternalEvent(input: ExtEventMapInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('ext_event.map', input as unknown as Record<string, unknown>, RevOut, opts);
+}
+
+export function setExternalSourceState(input: ExtSourceStateInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('ext_source.set_state', input as unknown as Record<string, unknown>, LooseObject, opts);
+}
+
+export function resolveExternalQuarantine(input: ExtQuarantineResolveInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('ext_quarantine.resolve', input as unknown as Record<string, unknown>, LooseObject, opts);
 }

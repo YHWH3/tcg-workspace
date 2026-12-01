@@ -29,19 +29,16 @@ import {
   extAdminUrl,
   isExtSource,
   parseExtSyncBody,
-  type ExtAttendeeDto,
   type ExtBookingDto,
   type ExtBookingKind,
   type ExtBookingStatus,
   type ExtCoordinateInput,
   type ExtEnvironment,
-  type ExtEventDto,
   type ExtEventMapInput,
   type ExtIndicator,
   type ExtLinkPersonInput,
   type ExtMatchState,
   type ExtMoneyDto,
-  type ExtPaymentDto,
   type ExtQuarantineResolveInput,
   type ExtSourceStateInput,
   type ExtSourceStatusDto,
@@ -49,6 +46,10 @@ import {
   type ExtSyncBodyV1,
   type ExtSyncBodyV2,
   type ReportBookingInput,
+  type ExtBookingsListResponse,
+  type ExtBookingDetailResponse,
+  type ExtEventReportResponse,
+  type ExtReviewsResponse,
 } from '../../shared/crm/externalBookings';
 
 const FENCE_FAIL = `json_extract('{', '$')`;
@@ -1077,15 +1078,6 @@ async function sourceStatuses(env: Env): Promise<ExtSourceStatusDto[]> {
   return out;
 }
 
-export interface ExtBookingsListResponse {
-  enabled: boolean;
-  finance: boolean;
-  canConfigure: boolean;
-  sources: ExtSourceStatusDto[];
-  events: ExtEventDto[];
-  bookings: ExtBookingDto[];
-  truncated: boolean;
-}
 
 export async function readExternalBookings(
   env: Env,
@@ -1170,23 +1162,6 @@ export async function readExternalBookings(
   };
 }
 
-export interface ExtBookingDetailResponse {
-  finance: boolean;
-  booking: ExtBookingDto;
-  attendees: ExtAttendeeDto[];
-  payments?: ExtPaymentDto[];
-  refunds?: { ref: string; paymentRef: string | null; amountMinor: number; currency: string }[];
-  transfers?: {
-    position: number;
-    expectedMinor: number | null;
-    currency: string;
-    receivedMinor: number | null;
-    receivedCurrency: string | null;
-    deductionsMinor: number | null;
-    verified: boolean;
-  }[];
-  quarantine: { id: string; revision: number; reason: string; state: string; receivedAt: number }[];
-}
 
 export async function readExternalBookingDetail(
   env: Env,
@@ -1296,16 +1271,6 @@ export async function readExternalBookingDetail(
   return { status: 200, body };
 }
 
-export interface ExtEventReportResponse {
-  finance: boolean;
-  source: ExtSourceSystem;
-  environment: ExtEnvironment;
-  event: ExtEventDto | null;
-  report: ReturnType<typeof buildExtEventReport>;
-  arrivals: { arrived: number; expected: number; noShow: number; notChecked: number; places: number };
-  lastReceivedAt: number | null;
-  maxRevision: number | null;
-}
 
 /** Event overview for P6 foundations. Non-finance callers receive counts only; money sections are omitted. */
 export async function readExternalEventReport(
@@ -1444,11 +1409,6 @@ export async function readExternalEventReport(
   };
 }
 
-export interface ExtReviewsResponse {
-  identity: { source: string; environment: string; externalId: string; leadName: string | null; leadEmail: string | null; matchState: ExtMatchState; revision: number }[];
-  unmappedEvents: { source: string; environment: string; sourceEventId: string; rev: number }[];
-  quarantine: { id: string; source: string; environment: string; externalId: string; revision: number; reason: string; receivedAt: number; payload?: string | null }[];
-}
 
 export async function readExternalReviews(
   env: Env,

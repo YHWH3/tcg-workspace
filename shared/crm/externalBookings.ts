@@ -633,3 +633,51 @@ export const EXT_ARRIVAL_LABELS: Record<ExtArrivalState, string> = {
   arrived: 'Arrived',
   no_show: 'Did not arrive',
 };
+
+// --------------------------------------------------------------------------------------------------------------
+// Read responses (worker/crm/externalBookings.ts).
+
+export interface ExtBookingsListResponse {
+  enabled: boolean;
+  finance: boolean;
+  canConfigure: boolean;
+  sources: ExtSourceStatusDto[];
+  events: ExtEventDto[];
+  bookings: ExtBookingDto[];
+  truncated: boolean;
+}
+
+export interface ExtBookingDetailResponse {
+  finance: boolean;
+  booking: ExtBookingDto;
+  attendees: ExtAttendeeDto[];
+  payments?: ExtPaymentDto[];
+  refunds?: { ref: string; paymentRef: string | null; amountMinor: number; currency: string }[];
+  transfers?: {
+    position: number;
+    expectedMinor: number | null;
+    currency: string;
+    receivedMinor: number | null;
+    receivedCurrency: string | null;
+    deductionsMinor: number | null;
+    verified: boolean;
+  }[];
+  quarantine: { id: string; revision: number; reason: string; state: string; receivedAt: number }[];
+}
+
+export interface ExtEventReportResponse {
+  finance: boolean;
+  source: ExtSourceSystem;
+  environment: ExtEnvironment;
+  event: ExtEventDto | null;
+  report: ExtEventReport;
+  arrivals: { arrived: number; expected: number; noShow: number; notChecked: number; places: number };
+  lastReceivedAt: number | null;
+  maxRevision: number | null;
+}
+
+export interface ExtReviewsResponse {
+  identity: { source: string; environment: string; externalId: string; leadName: string | null; leadEmail: string | null; matchState: ExtMatchState; revision: number }[];
+  unmappedEvents: { source: string; environment: string; sourceEventId: string; rev: number }[];
+  quarantine: { id: string; source: string; environment: string; externalId: string; revision: number; reason: string; receivedAt: number; payload?: string | null }[];
+}

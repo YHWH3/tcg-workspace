@@ -9,6 +9,7 @@ import { hasCrmCapability } from '../../../core/crmStatus';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { AdaptiveDialog } from '../../../core/ui';
+import { ExternalBookingsPersonTab } from '../bookings/ExternalBookingsView';
 import { recordTitle, useDbRecords, type FieldKey } from '../../../core/records';
 import type { CrmProjectionColumn } from '../components/CrmGrid';
 import { CrmGrid } from '../components/CrmGrid';
@@ -462,6 +463,11 @@ export function PeopleView({ status }: { status: CrmStatus }) {
           board={peopleDb}
           record={selectedRecord}
           entityKind="person"
+          extraTabs={
+            status.externalBookings
+              ? [{ id: 'external-bookings', label: 'Rebirth bookings', render: () => <ExternalBookingsPersonTab personId={selectedRecord.id} /> }]
+              : undefined
+          }
           headerActions={
             canMerge && !isSelectedMerged && records.length >= 2 ? (
               <button

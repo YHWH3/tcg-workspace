@@ -5,6 +5,7 @@ import { canManageCrmAccess } from '../../core/crmStatus';
 import { ActivitiesView } from './activities/ActivitiesView';
 import { ApplicationsView } from './applications/ApplicationsView';
 import { BookingsView } from './bookings/BookingsView';
+import { ExternalBookingsView } from './bookings/ExternalBookingsView';
 import { ConversationsView } from './conversations/ConversationsView';
 import { CrmHome } from './Home';
 import { MembershipsView } from './members/MembershipsView';
@@ -74,6 +75,7 @@ export function CrmRoutes({ status }: { status: CrmStatus }) {
       <Route path="applications" element={<ApplicationsView status={status} />} />
       <Route path="applications/:applicationId" element={<ApplicationsView status={status} />} />
       <Route path="bookings" element={<BookingsView status={status} />} />
+      <Route path="bookings/external" element={<ExternalBookingsView status={status} />} />
       <Route path="bookings/:editionId" element={<BookingsView status={status} />} />
       <Route path="money" element={<MoneyView status={status} />} />
       <Route path="memberships" element={<MembershipsView status={status} />} />
