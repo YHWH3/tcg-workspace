@@ -54,15 +54,18 @@ now says so (§4).
 
 ## 4. Synchronisation and resource evidence (released `a388245`, fictional data)
 
-The ten-minute description was stale. The released Worker runs a one-minute trigger (`* * * * *`) and one of 65
-workload groups per invocation (`SCHEDULE_GROUPS`); `["workspace"]` is one group, calling `syncOutbox(..., { limit: 1 })`
-inside a shared ceiling of 32 work units (D1 + network). Measured with the real scheduler over the website's
-`node:sqlite` D1 stand-in (scratch script; no repository change):
+The ten-minute description was stale. The released Worker runs one of 65 workload groups per invocation
+(`SCHEDULE_GROUPS`, chosen by the minute); `["workspace"]` is one group, calling `syncOutbox(..., { limit: 1 })`
+inside a shared ceiling of 32 work units (D1 + network). The committed trigger is `* * * * *` (one Workspace slot per
+65 minutes); the preflight described the candidate's trigger as `*/2` (130 minutes), so the deployed trigger is a
+read-only activation check (runbook §1). Measured with the real scheduler over the website's `node:sqlite` D1 stand-in:
+`WEBSITE_REPOSITORY_PATH=../the-common-ground-p5ar node scripts/rebirth-sync-budget.mjs` (timeouts are simulated as
+immediate errors; the real per-slot bound is the sender's 8-second request timeout):
 
 | Scenario (40 manual bookings + 12 legacy rows + event row = 53 outbox rows) | Result |
 |---|---|
-| Healthy receiver, backfill | 53 Workspace runs to drain (≈ 57 hours at one slot per 65 minutes); peak 32 combined calls; 12 runs reached the ceiling during the drift pass (recorded as deferred), then cleared |
-| Healthy receiver, steady state (20 runs) | 0 deferred; peak 28; a capacity change reached Workspace in the next run, a change found by the drift pass in the second |
+| Healthy receiver, backfill | 53 Workspace slots to drain (≈ 57 hours at 65 minutes per slot, ≈ 115 at 130); peak 32 combined calls; 12 slots reached the ceiling during the drift pass (recorded as deferred), then cleared |
+| Healthy receiver, steady state (20 slots) | 0 deferred; peak 28; a capacity change reached Workspace in the next slot, a change found only by the drift pass in the second or third (two runs) |
 | Receiver HTTP 500 / unreachable / timing out (80 runs each) | 12 combined calls per run, 1 outbound request, revision kept pending, step recorded as failed, no other group affected |
 
 Each scheduler group runs in its own invocation, so sync cannot starve capture, refund, expiry, balance-link, reminder or
@@ -74,7 +77,7 @@ delivery recovery. The cost is latency, now documented (contract §1, runbook §
 - Person tab (paused edit finished): the unclosed fragment fixed; withheld, truncated and failed-read states; "Paid"
   is net of refunds with the refunded amount shown.
 - Event panel (paused edit finished): this event's bookings only; a coverage box listing withheld, truncated and every
-  partial-report reason in plain language (shared `EXT_COMPLETENESS_LABELS`); source freshness and cadence line.
+  partial-report reason in plain language (shared `EXT_COMPLETENESS_LABELS`; event-wide counts vs listed-booking counts stated when the list is cut); last source update.
 - Review lists: `coverage` (limit, truncated, withheld) per list from the Worker; counts shown with "+" when cut, a
   "newest 20" note, withheld counts only.
 - Collection holds: indicator, finance-aware visibility, report split, list/detail notes.

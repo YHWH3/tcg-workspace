@@ -30,10 +30,12 @@ Systems:
 ## 0. Guarantees to re-check before each step
 
 - The booking Worker takes bookings and payments with Workspace off, paused, unreachable or misconfigured: sync runs in
-  its own slot of the rotating schedule (one of 65 one-minute groups), never in the same invocation as capture,
+  its own slot of the rotating schedule (one of 65 groups chosen by the minute), never in the same invocation as capture,
   refund, expiry, balance-link, reminder or delivery recovery, inside the shared work ceiling, and only writes
   `booking_sync_outbox`. P5A-R measured it on the released code (fictional data): peak 32 D1 + network calls with a
-  healthy receiver, 12 with a failing, unreachable or timing-out one, one outbound request per slot.
+  healthy receiver, 12 with a failing or unreachable one (timeouts simulated as immediate errors; the real bound per
+  slot is the sender's 8-second request timeout), one outbound request per slot
+  (`WEBSITE_REPOSITORY_PATH=… node scripts/rebirth-sync-budget.mjs`).
 - With `WORKSPACE_SYNC_URL` unset the sender does nothing. With `EXT_BOOKINGS_ENABLED` unset Workspace answers 404 and
   the sender keeps every revision pending.
 - No private statement/invoice tokens, link URLs, phone numbers or raw bank references are sent.
@@ -45,7 +47,9 @@ Systems:
 
 1. Record the deployed booking Worker version and compare its source with the commit you intend to deploy:
    `npx wrangler@4.158.0 deployments list --config services/form-relay/wrangler.booking-live.jsonc` (read-only; use the
-   Common Ground account login described in `HANDOVER-WEBSITE.md`, never a personal login).
+   Common Ground account login described in `HANDOVER-WEBSITE.md`, never a personal login). Record the deployed cron
+   trigger (Cloudflare dashboard → Worker → Settings → Triggers, read-only): the committed configuration is
+   `* * * * *` (Workspace slot every 65 minutes); a `*/2` trigger doubles every timing below.
 2. Confirm the release migrations `0008`–`0010` are applied, using the release's scoped migration configuration (the
    live database was bootstrapped manually and its general ledger lists `0001`–`0010` as pending; never apply the whole
    directory): `npx wrangler d1 migrations list tcg-bookings-live --remote --config <scoped config>` (read-only).
@@ -88,7 +92,8 @@ Systems:
    hosted backfill, review lists, report completeness. Change the sandbox capacity and pause sales in the sandbox
    booking admin with no booking change: Workspace shows the new capacity and "sales paused" within one Workspace slot
    (up to about 65 minutes; event message). Plan the backfill: it sends one outbox row per slot, so N rows take about
-   N × 65 minutes (50 bookings plus legacy rows and the event row: about 2.5 days). During the backfill the slot's
+   N × 65 minutes under the one-minute trigger (50 bookings plus legacy rows and the event row: about 2.5 days; about
+   5 days under `*/2`). During the backfill the slot's
    drift pass can reach the shared ceiling and record the step as deferred in `booking_schedule_health`; that is
    expected and clears once the backfill is done (measured: 12 of 53 runs). Start the live shadow early enough that
    the backfill finishes well before anyone relies on Workspace figures. Pause/resume once from the CRM and confirm the sandbox keeps taking test bookings. Confirm a
@@ -166,7 +171,8 @@ and appears in Workspace after the switch is released.
 1. Owner decision O-22 (activation, finance access) and the read-only inventory in §1.
 2. Confirm the release deployment and migrations `0008`–`0010` (§1.1, §1.2).
 3. O-28: `refund.created` and `refund.failed` webhook subscriptions.
-4. Accept the measured cadence (about 65 minutes per change, about N × 65 minutes for a backfill) or decide, as a
+4. Record the deployed trigger (§1.1). Accept the resulting cadence (about 65 minutes per change and N × 65 minutes
+   for a backfill under `* * * * *`; double under `*/2`) or decide, as a
    separate website change with its own review and budget evidence, to give the Workspace slot more of the existing
    rotation. Nothing here adds a schedule, frequency or cost.
 5. Workspace deployment of `0051`/`0052` and the receiver (§3.1) with the P5B acceptance suite.

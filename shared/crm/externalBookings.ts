@@ -43,7 +43,7 @@ export type ExtMatchState = (typeof EXT_MATCH_STATES)[number];
  * flag for the booking, so its balance is an obligation whose collection is paused, never money to chase.
  * `scripts/verify-rebirth-integration.mjs` fails when this mirror and the source list differ.
  * The source also pauses collection while a verified refund notification waits in its inbox; that short state is
- * not sent (contract §5.4) and shows up with the next revision.
+ * not sent (contract §4) and shows up with the next revision.
  */
 export const REBIRTH_COLLECTION_HOLD_KINDS: readonly string[] = [
   'refund_unreconciled',

@@ -32,15 +32,18 @@ Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md
 Rules both sides keep:
 
 - The booking Worker accepts and processes payments whether or not Workspace is reachable. Sync is its own slot in the
-  booking Worker's rotating schedule (released `main`: a one-minute trigger running one of 65 workload groups per
-  invocation, `services/form-relay/src/booking/cron.js`), so it never shares an invocation or a call budget with
-  capture, refund, expiry, balance-link, reminder or delivery recovery. The slot comes round once every 65 minutes,
-  sends at most one pending revision (`limit: 1`), re-checks the event row and runs a bounded drift pass of up to ten
+  booking Worker's rotating schedule (released `main`: one of 65 workload groups per invocation, chosen by the minute,
+  `services/form-relay/src/booking/cron.js`), so it never shares an invocation or a call budget with capture, refund,
+  expiry, balance-link, reminder or delivery recovery. Under the committed `* * * * *` trigger the slot comes round
+  once every 65 minutes; under a `*/2` trigger (the preflight's description of the candidate) every 130 minutes. The
+  deployed trigger is recorded in runbook §1. Each slot
+  sends at most one pending revision (`limit: 1`, an 8-second request timeout), re-checks the event row and runs a bounded drift pass of up to ten
   synced rows, all inside the scheduler's shared ceiling (32 work units; measured peak 32 D1 + network calls, 12 when
   Workspace is failing). Its failures are recorded in `booking_schedule_health` and never raised into the schedule.
-  It only writes `booking_sync_outbox`. Consequences: a single change reaches Workspace in up to about 65 minutes
-  (about 130 when found by the drift pass); a backfill of N outbox rows takes about N × 65 minutes. No extra schedule
-  is added for Workspace.
+  It only writes `booking_sync_outbox`. Consequences (one-minute trigger; double them for `*/2`): a single change
+  reaches Workspace in the next slot, up to about 65 minutes; a change found only by the drift pass, which re-checks 10
+  synced rows per slot, takes up to about N/10 + 1 slots for N synced rows (2–3 slots in the 53-row measurement); a
+  backfill of N outbox rows takes about N slots (N × 65 minutes). No extra schedule is added for Workspace.
 - Workspace never creates native bookings, seat allocations or ledger entries for imported records, and a Workspace
   Event mapped to an external source cannot become a CRM edition (and vice versa).
 - Consequential actions (refunds, transfers, balance links, manual bookings, capacity) stay in the Rebirth admin at

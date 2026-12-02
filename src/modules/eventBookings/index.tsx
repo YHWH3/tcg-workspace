@@ -128,7 +128,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
         {report.freshness.sourceState === 'paused'
           ? 'Updates from the source are paused and not applied.'
           : report.freshness.lastReceivedAt
-            ? `Last update from the source ${new Date(report.freshness.lastReceivedAt).toLocaleString()}; the source sends changes about once an hour.`
+            ? `Last update from the source ${new Date(report.freshness.lastReceivedAt).toLocaleString()}.`
             : 'No update received from the source yet.'}
       </p>
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -162,7 +162,12 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
                 {data.withheld} {data.withheld === 1 ? 'booking is' : 'bookings are'} not listed because you cannot open the linked person or event.
               </li>
             )}
-            {data.truncated && <li>Only the newest 500 bookings are listed below; the counts above cover the whole event.</li>}
+            {data.truncated && (
+              <li>
+                Only the newest 500 bookings are listed. Registrations, places and arrivals cover the whole event; actions and
+                follow-ups cover the listed bookings only.
+              </li>
+            )}
             {report.completeness.reasons.map((r) => (
               <li key={r}>{EXT_COMPLETENESS_LABELS[r]}</li>
             ))}
