@@ -211,12 +211,17 @@ function razorpayTransport(env: Env, account: PaymentAccountRow, fetchImpl: type
           'Content-Type': 'application/json',
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
       });
     } catch (err) {
       // Network failure or timeout: the provider may or may not have acted.
       return { ok: false, definite: false, errorClass: 'unknown', detail: err instanceof Error ? err.name : 'fetch_failed' };
+    }
+    // Workerd requires manual redirect handling on this compatibility date. A redirect leaves the operation outcome
+    // unknown. Reconcile by reference without contacting the redirect destination.
+    if (res.status >= 300 && res.status < 400) {
+      return { ok: false, definite: false, errorClass: 'unknown', detail: `http_${res.status}` };
     }
     const data = (await res.json().catch(() => null)) as { error?: { reason?: string; description?: string } } | null;
     if (res.ok) return { ok: true, value: data };

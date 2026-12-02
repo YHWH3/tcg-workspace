@@ -124,7 +124,8 @@ export function readSecretBinding(env: Env, secretName: string | null | undefine
 
 /**
  * Enforces HTTPS + exact host allowlist + no embedded credentials before any outbound fetch.
- * All callers MUST pass `redirect: 'error'` to `fetch`.
+ * Callers must reject redirects without following them. Where the runtime lacks `redirect: 'error'`,
+ * use `redirect: 'manual'` and explicitly reject 3xx responses.
  */
 export function assertAllowedEgressUrl(rawUrl: string, allowedHosts: readonly string[]): URL {
   const url = new URL(rawUrl);

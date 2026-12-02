@@ -615,12 +615,35 @@ describe('P5B transport activation and read service', () => {
     expect(res.json).toMatchObject({ ok: true, result: { link: { state: 'issued', shortUrl: 'https://rzp.io/rzp/FixtureRZP01' } } });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://api.razorpay.com/v1/payment_links');
-    expect(calls[0]!.init.redirect).toBe('error');
+    expect(calls[0]!.init.redirect).toBe('manual');
     const sent = JSON.parse(String(calls[0]!.init.body));
     expect(sent).toMatchObject({ amount: 100000, currency: 'INR', accept_partial: true, first_min_partial_amount: 40000, notify: { sms: false, email: false }, reminder_enable: false });
     expect(sent.reference_id).toMatch(/^cpl_/);
     expect(sent.reference_id.length).toBeLessThanOrEqual(40);
     expect(JSON.stringify(sent)).not.toMatch(/Asha|@/); // no contact details sent to the provider
+  });
+
+  it('keeps a Razorpay redirect in durable recovery and never follows its destination', async () => {
+    await open({ CRM_PAY_RZP_KEYS: 'rzp_test_fixturekey:fixture-secret-123', CRM_PAYMENT_TRANSPORT: 'razorpay-test' } as Partial<Env>);
+    const acc = (await cmd('payment_account.configure', 'owner1', {
+      provider: 'razorpay', label: 'Razorpay test (redirect)', mode: 'test', providerAccountId: 'acc_rzpFixture01',
+      keySecretName: 'CRM_PAY_RZP_KEYS',
+    })).json.result.account;
+    const fetchSpy = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { Location: 'https://untrusted.example/payment-links' },
+    }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const bookingId = await heldBooking(await edition());
+    const response = await createLink(acc.id, bookingId);
+
+    expect(response.json).toMatchObject({ ok: true, result: { link: { state: 'creating', outcomeUnknown: true, shortUrl: null } } });
+    expect(fetchSpy).toHaveBeenCalledExactlyOnceWith('https://api.razorpay.com/v1/payment_links', expect.objectContaining({
+      method: 'POST', redirect: 'manual',
+    }));
+    expect(await fx!.db.prepare('SELECT kind,status FROM crm_payment_reviews WHERE object_id = ?').bind(bookingId).first())
+      .toEqual({ kind: 'link_outcome_unknown', status: 'open' });
   });
 
   it('serves native payments only to finance readers, withholding private links from read-only holders', async () => {
