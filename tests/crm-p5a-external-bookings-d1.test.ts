@@ -436,3 +436,48 @@ describe('P5A external bookings: secure, idempotent receiving endpoint', () => {
     expect(dto.money.display.total).toBe('$340.00');
   });
 });
+
+describe('P5A-R: corrected Rebirth semantics and review coverage on the receiver', () => {
+  it('an unexplained refund pauses collection: finance sees the pause and the split total, others only a review', async () => {
+    await setup();
+    // A refund issued in the Razorpay Dashboard without an approved request: recorded as evidence, the balance rises,
+    // and Rebirth opens refund_unreconciled, which pauses links, reminders and overdue flags.
+    expect((await put(body(1, {}, { exceptions: [{ kind: 'refund_unreconciled', status: 'open' }] }, {
+      amounts: { agreed_minor: 34000, charges_minor: 34000, adjustments_minor: 0, captured_minor: 17000, refunded_minor: 17000, credit_minor: 0, owed_minor: 34000, balance_state: 'tracked' },
+      refunds: [{ ref: 'rfnd_DASH1', payment_ref: 'pay_GROUPADV1', amount_minor: 17000, currency: 'USD' }],
+    }))).status).toBe(200);
+    // The source event is not linked to a Workspace Event in this fixture (unmapped_event is expected).
+    const own = (b: { indicators: string[] }) => b.indicators.filter((i) => i !== 'unmapped_event');
+    const fin = (await crm('/read/external-bookings', 'fin1')).json.bookings[0];
+    expect(own(fin)).toEqual(['collection_paused']);
+    const coord = (await crm('/read/external-bookings', 'coord1')).json.bookings[0];
+    expect(own(coord)).toEqual(['source_exception']);
+    const rep = (await crm('/read/external-bookings/report?event=rebirth-2026-27', 'fin1')).json.report;
+    expect(rep.byCurrency[0]).toMatchObject({ currency: 'USD', owedTrackedMinor: 34000, owedCollectionPausedMinor: 34000, collectionPausedBookings: 1 });
+    expect(rep.exceptions.collection_paused).toBe(1);
+    const plainRep = (await crm('/read/external-bookings/report?event=rebirth-2026-27', 'coord1')).json.report;
+    expect(plainRep.exceptions.collection_paused).toBe(0);
+    expect(plainRep.exceptions.source_exception).toBe(1);
+
+    // A leader records the intent ("reduce", place kept): the hold resolves and the remaining balance is collectible.
+    expect((await put(body(2, {}, { exceptions: [{ kind: 'refund_unreconciled', status: 'resolved' }] }, {
+      amounts: { agreed_minor: 34000, charges_minor: 34000, adjustments_minor: -17000, captured_minor: 17000, refunded_minor: 17000, credit_minor: 0, owed_minor: 17000, balance_state: 'tracked' },
+      refunds: [{ ref: 'rfnd_DASH1', payment_ref: 'pay_GROUPADV1', amount_minor: 17000, currency: 'USD' }],
+    }))).status).toBe(200);
+    expect(own((await crm('/read/external-bookings', 'fin1')).json.bookings[0])).toEqual(['refund_with_balance']);
+    const after = (await crm('/read/external-bookings/report?event=rebirth-2026-27', 'fin1')).json.report.byCurrency[0];
+    expect([after.owedTrackedMinor, after.owedCollectionPausedMinor, after.collectionPausedBookings]).toEqual([17000, 0, 0]);
+  });
+
+  it('review lists say when they are truncated, and how many items are withheld, without revealing them', async () => {
+    await setup();
+    const rows = Array.from({ length: 51 }, (_, i) => `('rebirth-booking', 'live', 'ev-unmapped-${String(i).padStart(2, '0')}', NULL, ${i + 1})`);
+    await fx!.db.prepare(`INSERT INTO crm_ext_event_map (source_system, environment, source_event_id, event_record_id, first_seen_at) VALUES ${rows.join(', ')}`).run();
+    const r = (await crm('/read/external-bookings/reviews', 'coord1')).json;
+    expect(r.unmappedEvents).toHaveLength(50);
+    expect(r.coverage.unmappedEvents).toEqual({ limit: 50, truncated: true, withheld: 0 });
+    expect(r.coverage.identity).toEqual({ limit: 200, truncated: false, withheld: 0 });
+    expect(r.coverage.quarantine).toEqual({ limit: 100, truncated: false, withheld: 0 });
+  });
+});
+

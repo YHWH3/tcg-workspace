@@ -72,6 +72,18 @@ const bookings = [
     money: { amounts: amounts(750000, 0, 750000), payments: [], refunds: [], transfers: [] },
     exceptions: [{ kind: 'partial_payment', status: 'open' }], created_at: T0 + 1000, hold_expires_at: T0 + 1_800_000,
   },
+  // P5A-R: a refund made outside an approved request; Rebirth pauses collection until a leader records its intent.
+  {
+    external_id: 'RG-UXP5A003', kind: 'shared_ground', event: 'rebirth-2026-27', status: 'confirmed', overdue: false, currency: 'INR', exponent: 2,
+    plan: 'full', method: 'online', catalogue_version: 'ux-fixture', lead: { name: 'Mira Fictional', email: 'mira.p5a@commons-demo.example.org' },
+    attendees: [{ id: 'RG-UXP5A003-P1', position: 1, name: 'Mira Fictional', rate: 'low', rate_label: 'Shared Ground', amount_minor: 750000, status: 'active' }],
+    money: {
+      amounts: { ...amounts(750000, 750000, 100000), refunded_minor: 100000 },
+      payments: [{ ref: 'pay_UXP5A003', kind: 'online', amount_minor: 750000, currency: 'INR', captured_at: T0 }],
+      refunds: [{ ref: 'rfnd_UXP5A003', payment_ref: 'pay_UXP5A003', amount_minor: 100000, currency: 'INR' }], transfers: [],
+    },
+    exceptions: [{ kind: 'refund_unreconciled', status: 'open' }], created_at: T0 + 2000, confirmed_at: T0 + 2000,
+  },
 ];
 
 async function seed(boards) {
@@ -121,6 +133,10 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(page.getByRole('heading', { name: /^Report (complete|partial)$/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Money moved by currency' })).toBeVisible();
   await expect(page.getByText('Not linked to a Workspace event yet')).toHaveCount(0);
+  // P5A-R: a paused collection is owed but not chased, and the report keeps that part separate.
+  // Compact layouts show cards (indicator label); wider ones also show "collection paused" under Owed.
+  await expect(page.getByText(/Collection paused in Rebirth/).filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText(/paused in Rebirth \(1 booking, refund needs a decision\)/)).toBeVisible();
   await health(page, 'crm-p5a-external-list', info);
 
   // 2. Filter, then open a booking: participants, read-only money, coordination save and person link.
@@ -154,6 +170,10 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await navigateReady(page, fixture.base + `/boards/${boards.events}/tasks/ux-p5a-event`);
   await expect(page.getByRole('heading', { name: /Registrations · managed in Rebirth/ })).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('heading', { name: 'Team follow-ups' })).toBeVisible();
+  // P5A-R: the panel says how fresh the source is and why its figures are partial (an untracked legacy balance).
+  await expect(page.getByTestId('ext-event-freshness')).toContainText(/Last update from the source/);
+  await expect(page.getByTestId('ext-event-coverage')).toContainText('Some balances are not tracked by the source');
+  await expect(page.getByText(/Collection paused in Rebirth/).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText(/Assigned to .* · follow up 2026-12-20/)).toBeVisible();
   const arrive = page.getByRole('button', { name: /Mark arrived|Arrived/ }).first();
   const before = await arrive.getAttribute('aria-pressed');

@@ -240,6 +240,10 @@ describe('P5A authorization: permissions ON (records restricted by Space members
     const reviews = await crm('/read/external-bookings/reviews', 'coord1');
     expect(reviews.json.identity).toEqual([]);
     expect(reviews.json.unmappedEvents).toEqual([]);
+    // Counts only: the reader learns that review items exist, never what they are.
+    expect(reviews.json.coverage.identity).toMatchObject({ truncated: false });
+    expect(reviews.json.coverage.identity.withheld + reviews.json.coverage.unmappedEvents.withheld).toBeGreaterThan(0);
+    expect(JSON.stringify(reviews.json)).not.toMatch(/RG-UNM|RG-SEC|unmapped-ev|secret-ev/);
 
     // cfg1 (crm.configure, reviewer): sees unmatched and unmapped imports, never the restricted Person or Event.
     const cfgAll = await crm('/read/external-bookings', 'cfg1');

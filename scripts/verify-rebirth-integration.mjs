@@ -28,6 +28,11 @@ const { CATALOGUE, EVENT } = await load('src/booking/pricing.js');
 const { createHold, createManual, bookingView } = await load('src/booking/store.js');
 const { handleSharedGroundEvent } = await load('src/booking/webhook.js');
 const { syncOutbox } = await load('src/booking/sync.js');
+const { HOLD_KINDS, handleRefundEvent } = await load('src/booking/refunds.js');
+// Workspace mirrors the source's collection-hold kinds (shared/crm/externalBookings.ts); a drift here would hide or
+// invent paused collections, so the run stops before anything else. Node strips the TypeScript types.
+const { REBIRTH_COLLECTION_HOLD_KINDS } = await import(pathToFileURL(join(root, 'shared/crm/externalBookings.ts')).href);
+assert.deepEqual([...REBIRTH_COLLECTION_HOLD_KINDS].sort(), [...HOLD_KINDS].sort(), 'collection-hold kinds mirror the source');
 
 const TOKEN = 'fixture-rebirth-test-token-'.padEnd(48, 'q');
 const T0 = Date.parse('2026-12-02T10:00:00+05:30');
@@ -53,17 +58,25 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (u.hostname === '127.0.0.1') return realFetch(url, init); // fixture readiness, SQL explorer and test reads
   if (u.hostname === 'api.resend.com') return Response.json({ id: 'fixture-email-' + ++seq });
-  if (u.hostname !== 'api.razorpay.com') throw new Error('unexpected fetch ' + url);
+  if (u.hostname !== 'api.razorpay.com') {
+    console.error('unexpected fetch ' + url);
+    throw new Error('unexpected fetch ' + url);
+  }
   const path = u.pathname.replace('/v1', '');
   if (path === '/payment_links' && init.method === 'POST') {
     const body = JSON.parse(init.body);
     const id = 'plink_E' + ++seq;
-    const link = { ...body, id, order_id: 'order_E' + seq, short_url: 'https://example.invalid/' + id, status: 'created', payments: [] };
+    const link = { ...body, id, order_id: 'order_E' + seq, short_url: 'https://rzp.io/rzp/' + id, status: 'created', payments: [] };
     links.set(id, link);
     return Response.json(link);
   }
+  if (path === '/payment_links' && (init.method ?? 'GET') === 'GET') {
+    const ref = u.searchParams.get('reference_id');
+    return Response.json({ payment_links: [...links.values()].filter((l) => l.reference_id === ref) });
+  }
   const m = /^\/payment_links\/([^/]+)$/.exec(path);
   if (m) return Response.json(links.get(m[1]) ?? {});
+  console.error('unhandled provider call ' + (init.method ?? 'GET') + ' ' + path);
   throw new Error('unhandled ' + path);
 };
 const pay = (linkId) => {
@@ -130,7 +143,10 @@ try {
     assert.equal(byId[group.id].places, 3);
     assert.equal(byId[group.id].money.amountsAvailable, true);
     assert.equal(byId['hosted:pay_HOSTADV'].money.balanceState, 'untracked');
-    assert.equal(byId['hosted:pay_HOSTFULL'].status, 'cancelled');
+    // Released rule (website a388245): a refund alone never releases a legacy place; owed becomes untracked.
+    assert.equal(byId['hosted:pay_HOSTFULL'].status, 'confirmed');
+    assert.equal(byId['hosted:pay_HOSTFULL'].money.balanceState, 'untracked');
+    assert.ok(!byId['hosted:pay_HOSTFULL'].indicators.includes('refund_with_balance'));
     assert.ok(byId['hosted:pay_HOSTADV'].indicators.includes('possible_duplicate_coverage'));
     assert.equal(byId['hosted:pay_HOSTADV'].adminUrl, null);
     assert.equal((await sql(`SELECT COUNT(*) AS n FROM crm_ext_payments`))[0].n, 3);
@@ -138,7 +154,15 @@ try {
     for (const t of ['crm_bookings', 'crm_allocations', 'crm_ledger_entries']) assert.equal((await sql(`SELECT COUNT(*) AS n FROM ${t}`))[0].n, 0, t);
   });
 
-  await test('balance payment recorded without a source bump reaches Workspace via the drift pass', async () => {
+  await test('a recorded legacy attendance disposition (not the refund) cancels the Payment Page booking', async () => {
+    sender.exec(`INSERT INTO booking_legacy_dispositions (payment_id, actor, reason, cancelled_at) VALUES ('pay_HOSTFULL', 'leader@example.com', 'fixture', ${T0 + 9})`);
+    await sync(); // no bump from a direct insert: the drift pass notices
+    const b = (await read('/read/external-booking/rebirth-booking/test/hosted:pay_HOSTFULL')).booking;
+    assert.equal(b.status, 'cancelled');
+    assert.equal(b.money.refundedMinor, 750000);
+  });
+
+  await test('balance payment advances the source revision and reaches Workspace', async () => {
     const v = await bookingView(env.PATRON_DB, group.id);
     const balance = v.requests.find((r) => r.kind === 'balance');
     await handleSharedGroundEvent(env, pay(balance.provider_link_id), T0 + 2000);
@@ -156,6 +180,21 @@ try {
     assert.equal(inr.owedUntrackedBookings, 1);
     assert.equal(r.report.settlements.available, false);
     assert.equal(r.report.coverage.hosted_payment_page, 2);
+  });
+
+  await test('an unexplained Dashboard refund pauses collection in Rebirth and shows as paused, not chased, in Workspace', async () => {
+    const payment = sender.prepare('SELECT * FROM booking_payments WHERE booking_id = ? ORDER BY recorded_at, payment_id LIMIT 1').get(group.id);
+    await handleRefundEvent(env, 'refund.processed', { id: 'rfnd_DASHE2E1', payment_id: payment.payment_id, currency: payment.currency, amount: 1000, status: 'processed' }, payment, (clock += 1000));
+    const open = sender.prepare(`SELECT kind FROM booking_reconciliation WHERE booking_id = ? AND status = 'open'`).all(group.id).map((r) => r.kind);
+    assert.ok(open.some((k) => HOLD_KINDS.includes(k)), 'source opened a collection hold: ' + open.join(','));
+    await sync();
+    const b = (await read(`/read/external-booking/rebirth-booking/test/${group.id}`)).booking;
+    assert.ok(b.indicators.includes('collection_paused'), b.indicators.join(','));
+    assert.ok(!b.indicators.includes('refund_with_balance'));
+    const r = await read('/read/external-bookings/report?source=rebirth-booking&environment=test&event=rebirth-2026-27');
+    const usd = r.report.byCurrency.find((c) => c.currency === 'USD');
+    assert.equal(usd.collectionPausedBookings, 1);
+    assert.equal(usd.owedCollectionPausedMinor, Math.max(0, b.money.owedMinor));
   });
 
   await test('lost acknowledgement: resending a frozen revision is a duplicate, applied once', async () => {

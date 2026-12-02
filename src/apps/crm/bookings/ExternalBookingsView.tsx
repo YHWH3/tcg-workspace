@@ -21,6 +21,7 @@ import {
   type ExtIndicator,
   type ExtReviewsResponse,
   type PartialSum,
+  EXT_COMPLETENESS_LABELS,
 } from '../../../../shared/crm/externalBookings';
 import { recordTitle } from '../../../core/records';
 import { useStore } from '../../../core/store';
@@ -402,6 +403,7 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
                   {list?.finance && (
                     <td className="px-3 py-2 tabular-nums">
                       {b.money?.balanceState === 'tracked' ? money(Math.max(0, b.money.owedMinor ?? 0), b.money.currency, b.money.exponent) : 'Not tracked'}
+                      {b.indicators.includes('collection_paused') && <span className={`block text-xs ${muted}`}>collection paused</span>}
                     </td>
                   )}
                   <td className="px-3 py-2"><Indicators items={b.indicators} /></td>
@@ -524,16 +526,6 @@ function EventHeader({
   );
 }
 
-const COMPLETENESS_TEXT: Record<ExtEventReportResponse['completeness']['reasons'][number], string> = {
-  bookings_over_limit: 'More bookings than one report can include; totals cover the first 2,000.',
-  payments_over_limit: 'More payments than one report can include; payment totals are incomplete.',
-  transfers_over_limit: 'More bank transfers than one report can include; transfer totals are incomplete.',
-  restricted_bookings_withheld: 'Some bookings are left out because you cannot open their person or event.',
-  amounts_unavailable: 'Some bookings arrived without amounts; their money is not in these totals.',
-  amounts_stale: 'Some amounts are from an earlier source update, or a recorded payment is missing from the latest one; check them in Rebirth.',
-  balance_untracked: 'Some balances are not tracked by the source (original Payment Page advances); outstanding excludes them.',
-  newer_update_held: 'A newer update for some bookings is held for review; their figures may be out of date.',
-};
 
 /** Says plainly whether the report is complete, and how fresh its source information is. */
 function ReportCompleteness({ report }: { report: ExtEventReportResponse }) {
@@ -546,7 +538,7 @@ function ReportCompleteness({ report }: { report: ExtEventReportResponse }) {
       {completeness.reasons.length > 0 && (
         <ul className="list-disc pl-5">
           {completeness.reasons.map((r) => (
-            <li key={r}>{COMPLETENESS_TEXT[r]}</li>
+            <li key={r}>{EXT_COMPLETENESS_LABELS[r]}</li>
           ))}
         </ul>
       )}
@@ -590,6 +582,11 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
                 <td className="py-1.5 pr-3 tabular-nums">{money(c.creditMinor, c.currency)}</td>
                 <td className="py-1.5 pr-3 tabular-nums">
                   {money(c.owedTrackedMinor, c.currency)}
+                  {c.collectionPausedBookings > 0 && (
+                    <span className={`block text-xs ${muted}`}>
+                      of which {money(c.owedCollectionPausedMinor, c.currency)} paused in Rebirth ({c.collectionPausedBookings} {c.collectionPausedBookings === 1 ? 'booking' : 'bookings'}, refund needs a decision)
+                    </span>
+                  )}
                   {c.owedUntrackedBookings > 0 && <span className={`block text-xs ${muted}`}>+ {c.owedUntrackedBookings} not tracked by the source</span>}
                   {c.amountsUnavailableBookings > 0 && <span className={`block text-xs ${muted}`}>{c.amountsUnavailableBookings} without amounts</span>}
                 </td>
@@ -897,6 +894,9 @@ function ExternalBookingDialog({
                     <div>
                       <dt className={`text-xs ${muted}`}>Outstanding (source)</dt>
                       <dd className="tabular-nums">{b.money.balanceState === 'tracked' ? money(b.money.owedMinor, b.money.currency, b.money.exponent) : 'Not tracked by the source'}</dd>
+                      {b.indicators.includes('collection_paused') && (
+                        <dd className={`text-xs ${muted}`}>Rebirth has paused collection until a leader records what the refund was for. Nothing is being chased.</dd>
+                      )}
                     </div>
                   </dl>
                 )}
@@ -974,13 +974,24 @@ function PauseDialog({ paused, rev, environment, onClose, onDone }: { paused: bo
 }
 
 function ReviewsPanel({ reviews, canConfigure, onChanged, onError }: { reviews: ExtReviewsResponse; canConfigure: boolean; onChanged: (m: string) => void; onError: (m: string) => void }) {
-  if (!reviews.identity.length && !reviews.unmappedEvents.length && !reviews.quarantine.length) return null;
+  const cov = reviews.coverage;
+  const withheld = cov ? cov.identity.withheld + cov.unmappedEvents.withheld + cov.quarantine.withheld : 0;
+  const truncated = cov ? cov.identity.truncated || cov.unmappedEvents.truncated || cov.quarantine.truncated : false;
+  if (!reviews.identity.length && !reviews.unmappedEvents.length && !reviews.quarantine.length && !withheld && !truncated) return null;
   return (
     <section aria-labelledby="ext-reviews" className={`${card} flex flex-col gap-3`}>
       <h2 id="ext-reviews" className="flex items-center gap-1.5 text-base font-semibold"><Ticket size={15} aria-hidden="true" /> Review</h2>
+      {(withheld > 0 || truncated || !cov) && (
+        <p role="status" className={`text-xs ${muted}`} data-testid="ext-review-coverage">
+          {!cov && 'These lists may be incomplete. '}
+          {truncated && 'Some lists are longer than one page can show; resolve the items shown to see the rest. '}
+          {withheld > 0 && `${withheld} ${withheld === 1 ? 'item is' : 'items are'} not shown because you cannot open the linked person or event.`}
+        </p>
+      )}
       {reviews.identity.length > 0 && (
         <div className="text-sm">
-          <h3 className="font-medium">People to link ({reviews.identity.length})</h3>
+          <h3 className="font-medium">People to link ({reviews.identity.length}{reviews.coverage?.identity.truncated ? '+' : ''})</h3>
+          {reviews.identity.length > 20 && <p className={`text-xs ${muted}`}>Showing the newest 20.</p>}
           <p className={`text-xs ${muted}`}>Matched only by exact email. Names alone never link people. Open a booking to link it.</p>
           <ul className="mt-1 flex flex-col gap-0.5">
             {reviews.identity.slice(0, 20).map((r) => (
@@ -992,11 +1003,11 @@ function ReviewsPanel({ reviews, canConfigure, onChanged, onError }: { reviews: 
         </div>
       )}
       {reviews.unmappedEvents.length > 0 && (
-        <p className="text-sm">{reviews.unmappedEvents.length} source event(s) not linked to a Workspace event.</p>
+        <p className="text-sm">{reviews.unmappedEvents.length}{reviews.coverage?.unmappedEvents.truncated ? '+' : ''} source event(s) not linked to a Workspace event.</p>
       )}
       {reviews.quarantine.length > 0 && (
         <div className="text-sm">
-          <h3 className="font-medium">Updates held for review ({reviews.quarantine.length})</h3>
+          <h3 className="font-medium">Updates held for review ({reviews.quarantine.length}{reviews.coverage?.quarantine.truncated ? '+' : ''})</h3>
           <ul className="mt-1 flex flex-col gap-1">
             {reviews.quarantine.map((q) => (
               <li key={q.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -1026,6 +1037,7 @@ function ReviewsPanel({ reviews, canConfigure, onChanged, onError }: { reviews: 
 /** Person panel tab: the person's bookings in external sources (alias-resolved). */
 export function ExternalBookingsPersonTab({ personId }: { personId: string }) {
   const [rows, setRows] = useState<ExtBookingDto[] | null>(null);
+  const [hidden, setHidden] = useState({ withheld: 0, truncated: false, failed: 0 });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -1033,6 +1045,12 @@ export function ExternalBookingsPersonTab({ personId }: { personId: string }) {
       .then((lists) => {
         if (!live) return;
         setRows(lists.flatMap((l) => l?.bookings ?? []));
+        setHidden({
+          withheld: lists.reduce((n, l) => n + (l?.withheld ?? 0), 0),
+          truncated: lists.some((l) => l?.truncated),
+          // A failed read is never shown as "no bookings".
+          failed: lists.filter((l) => !l).length,
+        });
       })
       .catch((e) => live && setError(describeCommandError(e)));
     return () => {
@@ -1041,30 +1059,50 @@ export function ExternalBookingsPersonTab({ personId }: { personId: string }) {
   }, [personId]);
   if (error) return <p role="alert" className="text-sm text-[var(--crm-err-text)]">{error}</p>;
   if (!rows) return <p role="status" className={`text-sm ${muted}`}>Loading…</p>;
-  if (!rows.length) return <p className={`text-sm ${muted}`}>No {EXT_SOURCES[SOURCE].label} bookings for this person.</p>;
+  const { withheld, truncated, failed } = hidden;
+  const note = (withheld > 0 || truncated || failed > 0) && (
+    <p role="status" className={`text-xs ${muted}`} data-testid="ext-person-coverage">
+      {failed > 0 && (failed === 2 ? 'Bookings could not be loaded. ' : 'Some bookings could not be loaded, so this list may be incomplete. ')}
+      {withheld > 0 &&
+        `${rows.length ? `${withheld} more` : withheld} ${withheld === 1 ? 'booking is' : 'bookings are'} not shown because you cannot open the linked event. `}
+      {truncated && 'Only the newest 500 bookings are listed.'}
+    </p>
+  );
+  if (!rows.length) {
+    return (
+      <div className="flex flex-col gap-1">
+        {note}
+        {failed < 2 && withheld === 0 && <p className={`text-sm ${muted}`}>No {EXT_SOURCES[SOURCE].label} bookings for this person.</p>}
+      </div>
+    );
+  }
   return (
-    <ul className="flex flex-col gap-2">
-      {rows.map((b) => (
-        <li key={`${b.environment}:${b.externalId}`} className="rounded-lg border border-[var(--crm-border)] p-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono text-xs">{b.externalId}</span>
-            <StatusBadge status={b.status} />
-          </div>
-          <p className={`mt-1 text-xs ${muted}`}>
-            {b.places} {b.places === 1 ? 'place' : 'places'} · booked {fmtTime(b.srcCreatedAt)} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
-            {b.environment === 'test' ? ' · test data' : ''}
-          </p>
-          {b.money && (
-            <p className="mt-1 text-xs tabular-nums">
-              {b.money.amountsAvailable
-                ? `Paid ${money(b.money.capturedMinor, b.money.currency, b.money.exponent)} of ${money(b.money.agreedMinor, b.money.currency, b.money.exponent)}`
-                : 'Amounts not sent by the source'}
+    <div className="flex flex-col gap-2">
+      {note}
+      <ul className="flex flex-col gap-2">
+        {rows.map((b) => (
+          <li key={`${b.environment}:${b.externalId}`} className="rounded-lg border border-[var(--crm-border)] p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs">{b.externalId}</span>
+              <StatusBadge status={b.status} />
+            </div>
+            <p className={`mt-1 text-xs ${muted}`}>
+              {b.places} {b.places === 1 ? 'place' : 'places'} · booked {fmtTime(b.srcCreatedAt)} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
+              {b.environment === 'test' ? ' · test data' : ''}
             </p>
-          )}
-          <div className="mt-1"><Indicators items={b.indicators} /></div>
-          <ExternalBadge />
-        </li>
-      ))}
-    </ul>
+            {b.money && (
+              <p className="mt-1 text-xs tabular-nums">
+                {b.money.amountsAvailable
+                  ? `Paid ${money((b.money.capturedMinor ?? 0) - (b.money.refundedMinor ?? 0), b.money.currency, b.money.exponent)} of ${money(b.money.agreedMinor, b.money.currency, b.money.exponent)}` +
+                    ((b.money.refundedMinor ?? 0) > 0 ? ` · ${money(b.money.refundedMinor, b.money.currency, b.money.exponent)} refunded` : '')
+                  : 'Amounts not sent by the source'}
+              </p>
+            )}
+            <div className="mt-1"><Indicators items={b.indicators} /></div>
+            <ExternalBadge />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

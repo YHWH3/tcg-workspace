@@ -68,7 +68,19 @@ const FINANCE_INDICATORS: ReadonlySet<ExtIndicator> = new Set([
   'money_unavailable',
   'transfer_other_currency',
   'unverified_transfer',
+  'collection_paused',
 ]);
+
+/**
+ * Indicators a reader may see. A paused collection reveals that a refund is being reconciled (money), so readers
+ * without crm.finance.read see only the generic "needs review in Rebirth" for it.
+ */
+function visibleIndicators(indicators: readonly ExtIndicator[], finance: boolean): ExtIndicator[] {
+  if (finance) return [...indicators];
+  const out = indicators.filter((i) => !FINANCE_INDICATORS.has(i));
+  if (indicators.includes('collection_paused') && !out.includes('source_exception')) out.unshift('source_exception');
+  return out;
+}
 
 export function extBookingsEnabled(env: Pick<Env, 'EXT_BOOKINGS_ENABLED'>): boolean {
   const v = (env.EXT_BOOKINGS_ENABLED ?? '').trim().toLowerCase();
@@ -1288,7 +1300,7 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
     balanceState: (r.m_balance_state ?? 'unavailable') as ExtMoneyDto['balanceState'],
     display: r.m_display_json ? (JSON.parse(r.m_display_json) as ExtMoneyDto['display']) : null,
   };
-  const indicators = deriveIndicators({
+  const indicators = visibleIndicators(deriveIndicators({
     kind: r.kind,
     status: r.status,
     overdue: r.overdue === 1,
@@ -1306,7 +1318,7 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
     },
     transfers,
     duplicateCoverage: r.dup_coverage === 1,
-  }).filter((i) => finance || !FINANCE_INDICATORS.has(i));
+  }), finance);
   const personId = r.resolved_person_id && titles.has(r.resolved_person_id) ? r.resolved_person_id : null;
   return {
     source: r.source_system as ExtSourceSystem,
@@ -1715,7 +1727,7 @@ export async function readExternalEventReport(
         deductionsMinor: (t.deductions_minor as number | null) ?? null,
         verified: t.verified === 1,
       })),
-    indicators: d.indicators.filter((i) => finance || !FINANCE_INDICATORS.has(i)),
+    indicators: visibleIndicators(d.indicators, finance),
   }));
   const full = buildExtEventReport(inputs);
   const report = finance
@@ -1780,6 +1792,8 @@ export async function readExternalEventReport(
 }
 
 
+const REVIEW_LIMITS = { identity: 200, unmappedEvents: 50, quarantine: 100 } as const;
+
 export async function readExternalReviews(
   env: Env,
   actorId: string,
@@ -1795,10 +1809,10 @@ export async function readExternalReviews(
        LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
          AND em.source_event_id = b.source_event_id
        WHERE b.match_state IN ('ambiguous', 'unmatched') AND b.status IN ('held', 'confirmed', 'exception')
-       ORDER BY b.src_created_at DESC LIMIT 200`,
+       ORDER BY b.src_created_at DESC LIMIT ${REVIEW_LIMITS.identity + 1}`,
     ),
     env.DB.prepare(
-      `SELECT source_system, environment, source_event_id, rev FROM crm_ext_event_map WHERE event_record_id IS NULL ORDER BY first_seen_at LIMIT 50`,
+      `SELECT source_system, environment, source_event_id, rev FROM crm_ext_event_map WHERE event_record_id IS NULL ORDER BY first_seen_at LIMIT ${REVIEW_LIMITS.unmappedEvents + 1}`,
     ),
     env.DB.prepare(
       `SELECT q.id, q.source_system, q.environment, q.external_id, q.revision, q.reason, q.received_at, q.payload,
@@ -1808,11 +1822,15 @@ export async function readExternalReviews(
        LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
        LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
          AND em.source_event_id = b.source_event_id
-       WHERE q.state = 'open' ORDER BY q.received_at DESC LIMIT 100`,
+       WHERE q.state = 'open' ORDER BY q.received_at DESC LIMIT ${REVIEW_LIMITS.quarantine + 1}`,
     ),
   ]);
-  const identityRows = identity!.results as Record<string, unknown>[];
-  const quarantineRows = quarantine!.results as Record<string, unknown>[];
+  const identityAll = identity!.results as Record<string, unknown>[];
+  const unmappedAll = unmapped!.results as Record<string, unknown>[];
+  const quarantineAll = quarantine!.results as Record<string, unknown>[];
+  const identityRows = identityAll.slice(0, REVIEW_LIMITS.identity);
+  const unmappedRows = unmappedAll.slice(0, REVIEW_LIMITS.unmappedEvents);
+  const quarantineRows = quarantineAll.slice(0, REVIEW_LIMITS.quarantine);
   const gate = createReadGate(env.DB, actorId);
   const v = await loadVisibility(
     env,
@@ -1825,12 +1843,23 @@ export async function readExternalReviews(
   if (!final.ok) return final;
   const finance = financeAt(auth.actor, final.actor);
   const fv = { ...v, canConfigure: evaluateCapability(final.actor, 'crm.configure', '*') };
+  // Unmatched and ambiguous leads have no linked Person: visible under the same rule as the booking itself.
+  const identityVisible = identityRows.filter((r) => linkedVisible(fv, null, (r.event_record_id as string | null) ?? null));
+  const unmappedVisible = unmappedRows.filter(() => linkedVisible(fv, undefined, null));
+  const quarantineVisible = quarantineRows.filter((q) =>
+    q.booking_exists
+      ? linkedVisible(fv, (q.person_id as string | null) ?? null, (q.event_record_id as string | null) ?? null)
+      : linkedVisible(fv, null, null),
+  );
+  const cover = (limit: number, all: unknown[], kept: unknown[], visible: unknown[]) => ({
+    limit,
+    truncated: all.length > limit,
+    withheld: kept.length - visible.length,
+  });
   return {
     status: 200,
     body: {
-      // Unmatched and ambiguous leads have no linked Person: visible under the same rule as the booking itself.
-      identity: identityRows
-        .filter((r) => linkedVisible(fv, null, (r.event_record_id as string | null) ?? null))
+      identity: identityVisible
         .map((r) => ({
           source: String(r.source_system),
           environment: String(r.environment),
@@ -1840,20 +1869,14 @@ export async function readExternalReviews(
           matchState: r.match_state as ExtMatchState,
           revision: Number(r.revision),
         })),
-      unmappedEvents: (unmapped!.results as Record<string, unknown>[])
-        .filter(() => linkedVisible(fv, undefined, null))
+      unmappedEvents: unmappedVisible
         .map((r) => ({
           source: String(r.source_system),
           environment: String(r.environment),
           sourceEventId: String(r.source_event_id),
           rev: Number(r.rev),
         })),
-      quarantine: quarantineRows
-        .filter((q) =>
-          q.booking_exists
-            ? linkedVisible(fv, (q.person_id as string | null) ?? null, (q.event_record_id as string | null) ?? null)
-            : linkedVisible(fv, null, null),
-        )
+      quarantine: quarantineVisible
         .map((q) => ({
           id: String(q.id),
           source: String(q.source_system),
@@ -1865,6 +1888,11 @@ export async function readExternalReviews(
           // The held body carries names, emails and amounts: finance holders only.
           ...(finance ? { payload: (q.payload as string | null) ?? null } : {}),
         })),
+      coverage: {
+        identity: cover(REVIEW_LIMITS.identity, identityAll, identityRows, identityVisible),
+        unmappedEvents: cover(REVIEW_LIMITS.unmappedEvents, unmappedAll, unmappedRows, unmappedVisible),
+        quarantine: cover(REVIEW_LIMITS.quarantine, quarantineAll, quarantineRows, quarantineVisible),
+      },
     },
   };
 }

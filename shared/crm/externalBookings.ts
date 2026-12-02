@@ -37,6 +37,23 @@ export const EXT_ATTENDEE_STATUSES = ['active', 'cancelled', 'transferred'] as c
 export const EXT_RATES = ['low', 'high', 'legacy_fixed'] as const;
 export const EXT_MATCH_STATES = ['matched', 'ambiguous', 'unmatched', 'manual', 'manual_unlinked'] as const;
 export type ExtMatchState = (typeof EXT_MATCH_STATES)[number];
+/**
+ * Rebirth review kinds that pause collection while open (website `services/form-relay/src/booking/refunds.js`
+ * `HOLD_KINDS`, released main `a388245`). While one is open the source sends no balance link, reminder or overdue
+ * flag for the booking, so its balance is an obligation whose collection is paused, never money to chase.
+ * `scripts/verify-rebirth-integration.mjs` fails when this mirror and the source list differ.
+ * The source also pauses collection while a verified refund notification waits in its inbox; that short state is
+ * not sent (contract §5.4) and shows up with the next revision.
+ */
+export const REBIRTH_COLLECTION_HOLD_KINDS: readonly string[] = [
+  'refund_unreconciled',
+  'refund_pending',
+  'refund_exceeds_payment',
+  'refund_mismatch',
+  'refund_history_review',
+  'refund_terminal_conflict',
+];
+
 export const EXT_ARRIVAL_STATES = ['not_checked', 'expected', 'arrived', 'no_show'] as const;
 export type ExtArrivalState = (typeof EXT_ARRIVAL_STATES)[number];
 
@@ -339,6 +356,7 @@ export interface ExtCoordinationDto {
 
 export type ExtIndicator =
   | 'source_exception'
+  | 'collection_paused'
   | 'overdue'
   | 'refund_with_balance'
   | 'balance_untracked'
@@ -440,13 +458,19 @@ export interface IndicatorInput {
 /** Derived exception indicators. Never a financial figure; each maps to a review action. */
 export function deriveIndicators(b: IndicatorInput): ExtIndicator[] {
   const out: ExtIndicator[] = [];
-  if (b.status === 'exception' || b.sourceExceptions.some((e) => e.status === 'open')) out.push('source_exception');
+  const open = b.sourceExceptions.filter((e) => e.status === 'open');
+  const paused = open.some((e) => REBIRTH_COLLECTION_HOLD_KINDS.includes(e.kind));
+  // Unknown open kinds stay a generic review; collection holds get their own, more specific indicator.
+  if (b.status === 'exception' || open.some((e) => !REBIRTH_COLLECTION_HOLD_KINDS.includes(e.kind))) out.push('source_exception');
+  if (paused) out.push('collection_paused');
   if (b.overdue) out.push('overdue');
   if (b.money) {
     if (!b.money.amountsAvailable) out.push('money_unavailable');
     if (b.money.amountsAvailable && b.money.stale) out.push('money_stale');
     if (b.money.missingRefs) out.push('payment_not_in_latest');
-    if ((b.money.refundedMinor ?? 0) > 0 && (b.money.owedMinor ?? 0) > 0) out.push('refund_with_balance');
+    // Since the corrected release a refund that keeps the place ("reduce") legitimately leaves a balance, and an
+    // unexplained one pauses collection (above). Shown for awareness, not as a defect.
+    if (!paused && b.status === 'confirmed' && (b.money.refundedMinor ?? 0) > 0 && (b.money.owedMinor ?? 0) > 0) out.push('refund_with_balance');
     if (b.money.balanceState === 'untracked' && b.status === 'confirmed') out.push('balance_untracked');
   }
   if (b.matchState === 'ambiguous' || b.matchState === 'unmatched') out.push('identity_review');
@@ -460,8 +484,9 @@ export function deriveIndicators(b: IndicatorInput): ExtIndicator[] {
 
 export const EXT_INDICATOR_LABELS: Record<ExtIndicator, string> = {
   source_exception: 'Needs review in Rebirth',
+  collection_paused: 'Collection paused in Rebirth (refund needs a decision)',
   overdue: 'Balance overdue',
-  refund_with_balance: 'Refund recorded; source still shows a balance',
+  refund_with_balance: 'Partly refunded; a balance is still owed',
   balance_untracked: 'Balance not tracked by the source',
   identity_review: 'Person not linked',
   unmapped_event: 'Event not linked',
@@ -518,6 +543,9 @@ export interface CurrencyReport {
   creditMinor: number;
   /** Only bookings whose balance the source tracks; untracked/unavailable are counted, never guessed. */
   owedTrackedMinor: number;
+  /** The part of owedTrackedMinor whose collection the source has paused (open refund review): owed, not chased. */
+  owedCollectionPausedMinor: number;
+  collectionPausedBookings: number;
   owedUntrackedBookings: number;
   amountsUnavailableBookings: number;
 }
@@ -625,6 +653,8 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
         refundedMinor: 0,
         creditMinor: 0,
         owedTrackedMinor: 0,
+        owedCollectionPausedMinor: 0,
+        collectionPausedBookings: 0,
         owedUntrackedBookings: 0,
         amountsUnavailableBookings: 0,
       };
@@ -638,6 +668,10 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
         cur.creditMinor += r.money.creditMinor ?? 0;
         if (r.money.balanceState === 'tracked' && typeof r.money.owedMinor === 'number') {
           cur.owedTrackedMinor += Math.max(0, r.money.owedMinor);
+          if (r.indicators.includes('collection_paused')) {
+            cur.owedCollectionPausedMinor += Math.max(0, r.money.owedMinor);
+            cur.collectionPausedBookings += 1;
+          }
         } else {
           cur.owedUntrackedBookings += 1;
         }
@@ -780,6 +814,18 @@ export interface ExtReportCompleteness {
   heldBookings: number;
 }
 
+/** Plain explanation for each reason a report is partial (CRM report and the Workspace Event panel). */
+export const EXT_COMPLETENESS_LABELS: Record<ExtReportCompleteness['reasons'][number], string> = {
+  bookings_over_limit: 'More bookings than one report can include; totals cover the first 2,000.',
+  payments_over_limit: 'More payments than one report can include; payment totals are incomplete.',
+  transfers_over_limit: 'More bank transfers than one report can include; transfer totals are incomplete.',
+  restricted_bookings_withheld: 'Some bookings are left out because you cannot open their person or event.',
+  amounts_unavailable: 'Some bookings arrived without amounts; their money is not in these totals.',
+  amounts_stale: 'Some amounts are from an earlier source update, or a recorded payment is missing from the latest one; check them in Rebirth.',
+  balance_untracked: 'Some balances are not tracked by the source (original Payment Page advances); outstanding excludes them.',
+  newer_update_held: 'A newer update for some bookings is held for review; their figures may be out of date.',
+};
+
 export interface ExtReportFreshness {
   sourceState: 'active' | 'paused' | 'unknown';
   lastReceivedAt: number | null;
@@ -804,8 +850,18 @@ export interface ExtEventReportResponse {
   maxRevision: number | null;
 }
 
+/** How much of one review list the reader is shown: `truncated` when the source list is longer than one read. */
+export interface ExtReviewListCoverage {
+  limit: number;
+  truncated: boolean;
+  /** Items left out because the reader may not see their linked Person or Event. Counts only. */
+  withheld: number;
+}
+
 export interface ExtReviewsResponse {
   identity: { source: string; environment: string; externalId: string; leadName: string | null; leadEmail: string | null; matchState: ExtMatchState; revision: number }[];
   unmappedEvents: { source: string; environment: string; sourceEventId: string; rev: number }[];
   quarantine: { id: string; source: string; environment: string; externalId: string; revision: number; reason: string; receivedAt: number; payload?: string | null }[];
+  /** Additive (P5A-R). Older Workers omit it; clients then treat every list as possibly incomplete. */
+  coverage?: { identity: ExtReviewListCoverage; unmappedEvents: ExtReviewListCoverage; quarantine: ExtReviewListCoverage };
 }

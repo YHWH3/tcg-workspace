@@ -14,6 +14,7 @@ import { useStore } from '../../core/store';
 import { onlineStore } from '../../core/sync/engine';
 import {
   EXT_ARRIVAL_LABELS,
+  EXT_COMPLETENESS_LABELS,
   EXT_INDICATOR_LABELS,
   EXT_SOURCES,
   type ExtBookingDto,
@@ -33,6 +34,8 @@ interface Loaded {
   environment: ExtEnvironment;
   sourceEventId: string;
   bookings: ExtBookingDto[];
+  withheld: number;
+  truncated: boolean;
   report: ExtEventReportResponse;
 }
 
@@ -56,7 +59,12 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
         `/api/crm/read/external-bookings/report?source=${SOURCE}&environment=${environment}&event=${encodeURIComponent(event.sourceEventId)}`,
       ).catch(() => null);
       if (!report) continue;
-      setData({ environment, sourceEventId: event.sourceEventId, bookings: list.bookings.filter((b) => b.sourceEventId === event.sourceEventId), report });
+      // This event's bookings only, so the list limit applies to them rather than to every event's bookings.
+      const own = await api<ExtBookingsListResponse>(
+        `/api/crm/read/external-bookings?source=${SOURCE}&environment=${environment}&event=${encodeURIComponent(event.sourceEventId)}`,
+      ).catch(() => null);
+      if (!own) continue;
+      setData({ environment, sourceEventId: event.sourceEventId, bookings: own.bookings, withheld: own.withheld, truncated: own.truncated, report });
       return;
     }
     setData(null);
@@ -116,6 +124,13 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
         Bookings, places and payments come from the {EXT_SOURCES[SOURCE].label} booking system and cannot be edited here.
         {data.environment === 'test' ? ' Test data.' : ''}
       </p>
+      <p className={sub} data-testid="ext-event-freshness">
+        {report.freshness.sourceState === 'paused'
+          ? 'Updates from the source are paused and not applied.'
+          : report.freshness.lastReceivedAt
+            ? `Last update from the source ${new Date(report.freshness.lastReceivedAt).toLocaleString()}; the source sends changes about once an hour.`
+            : 'No update received from the source yet.'}
+      </p>
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className={box}>
           <dt className={sub}>Registrations</dt>
@@ -138,6 +153,22 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
           <dd className={sub}>{due} follow-up{due === 1 ? '' : 's'} due · accommodation not provided by the booking system</dd>
         </div>
       </dl>
+      {(data.withheld > 0 || data.truncated || report.completeness.state === 'partial') && (
+        <div role="status" className={box} data-testid="ext-event-coverage">
+          <p className="text-sm font-semibold">{report.completeness.state === 'partial' ? 'Figures are partial' : 'Some bookings are not listed'}</p>
+          <ul className={`mt-1 list-disc pl-5 ${sub}`}>
+            {data.withheld > 0 && (
+              <li>
+                {data.withheld} {data.withheld === 1 ? 'booking is' : 'bookings are'} not listed because you cannot open the linked person or event.
+              </li>
+            )}
+            {data.truncated && <li>Only the newest 500 bookings are listed below; the counts above cover the whole event.</li>}
+            {report.completeness.reasons.map((r) => (
+              <li key={r}>{EXT_COMPLETENESS_LABELS[r]}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {message && <p role="status" className="text-sm">{message}</p>}
       {actions.length > 0 && (
         <div className={box}>
