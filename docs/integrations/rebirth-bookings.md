@@ -31,14 +31,13 @@ Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md
 
 Rules both sides keep:
 
-- The booking Worker accepts and processes payments when Workspace is offline. Sync has dedicated invocation slots
-  outside capture, refund, balance-link and delivery recovery. The released rotation at `a388245` gives one sync slot
-  every 65 ticks. The P6 website candidate keeps that rotation with sync disabled. With valid sync bindings and
-  sender migration `0011`, it interleaves seven sync slots per 71 ticks with an 11-minute maximum gap on a
-  verified one-minute trigger. Each sync slot sends at most one pending revision, rechecks the event row and scans
-  up to three synced rows for drift. Queue age survives retries and superseding revisions. Failed sends stay durable
-  and are reported in booking schedule health. Hosted CPU, competing payment work and the accepted queue age remain
-  activation checks. There is no new Cloudflare cron trigger.
+- The booking Worker accepts and processes payments when Workspace is offline. The P6 release candidate keeps the
+  existing one-minute payment rotation and uses a separate Workspace-only trigger (`1-59/2 * * * *` UTC) with valid
+  sync bindings and sender migration `0011`. Each delivery turn freezes one pending revision or sends its frozen
+  bytes. Eleven delivery turns every 30 minutes leave at most four scheduled minutes between delivery turns.
+  Four other turns reserve time for event changes, native and legacy backfill, and drift checks even during a backlog.
+  Queue age survives retries and superseding revisions. Failed sends stay durable and are reported in booking schedule
+  health. Hosted CPU, competing payment work and queue age under a representative backlog remain activation checks.
 - Workspace never creates native bookings, seat allocations or ledger entries for imported records, and a Workspace
   Event mapped to an external source cannot become a CRM edition (and vice versa).
 - Consequential actions (refunds, transfers, balance links, manual bookings, capacity) stay in the Rebirth admin at
@@ -92,7 +91,8 @@ to the live Worker) switches sync off and shows a warning to leaders in the book
 - A drift pass re-hashes current state for synced rows (bounded per run) and bumps the revision when it differs. This
   catches every state change the booking engine makes without a `bump()` (hold expiry, payments on confirmed bookings,
   overdue flags, partial-payment exceptions), without changing the payment engine.
-- Backfill: each run enqueues bookings that have no outbox row and every legacy hosted Payment Page booking.
+- Backfill: scheduled maintenance pages through native bookings and legacy hosted Payment Page bookings in separate
+  turns. The full resync can explicitly enqueue both classes.
 - Same revision with a different `payload_hash` → `409 revision_conflict` and a quarantine row in Workspace.
 - After restoring `tcg-bookings-live` from a backup, revisions may restart lower than Workspace's. Run the sender's
   full resync with a revision floor above Workspace's highest stored revision (runbook §5).
@@ -107,8 +107,8 @@ to the live Worker) switches sync off and shows a warning to leaders in the book
 ## 3a. Event messages
 
 Capacity, places used and sales state change without any booking changing (a leader sets capacity or pauses sales,
-or no booking exists yet). The sender keeps an outbox row `event:{event id}` with its own revision, re-hashes the
-event state every run, and sends:
+or no booking exists yet). The sender keeps an outbox row `event:{event id}` with its own revision, checks for event
+changes in its reserved maintenance turn and may check sooner on idle delivery turns. It sends:
 
 ```jsonc
 PUT …/api/integrations/bookings          Idempotency-Key: event:rebirth-2026-27:4
