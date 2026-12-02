@@ -37,6 +37,8 @@ const EVENT_LEASE_MS = 60_000;
 /** A capture without local linkage is re-tried this many times (with backoff) before it becomes an unmatched review. */
 export const CAPTURE_LINKAGE_DEFERRALS = 4;
 const MAX_EVENT_ATTEMPTS_BEFORE_REVIEW = 12;
+/** A creation intent with no provider attempt after this long is surfaced as a stale link for a person. */
+export const ABANDONED_INTENT_MS = 15 * 60_000;
 
 export function backoffMs(attempts: number): number {
   return Math.min(60, 2 ** Math.max(0, attempts)) * 60_000;
@@ -376,9 +378,12 @@ export async function executeLinkCreate(
          WHERE id = ? AND rev = ? AND state IN ('creating', 'cancelling')`,
       )
       .bind(provider.id, provider.orderId, provider.shortUrl, now, link.id, link.rev),
+    changesOneFence(db),
     resolveReviewsStmt(db, [unknownKey], 'Provider link confirmed', now),
-  ]);
-  return 'issued';
+  ]).catch(() => null);
+  // A concurrent capture or closure changed the row: nothing was resolved; the lease expires and recovery re-reads.
+  const after = await loadLink(db, link.id);
+  return after && after.provider_link_id === provider.id ? 'issued' : 'busy';
 }
 
 /** Completes an authorised cancellation. A refusal (a payment may have won the race) keeps the link `cancelling`. */
@@ -434,27 +439,51 @@ export async function executeLinkCancel(
     }
   }
 
+  // The provider's own status decides how the link settles: a refused or "already closed" cancellation is followed by
+  // a read-only lookup, so a link that was paid or expired meanwhile never stays `cancelling` forever.
+  let finalState: 'cancelled' | 'expired' | 'paid' = 'cancelled';
   if (providerId) {
     const res = await transport.cancelLink(providerId);
-    if (!res.ok) {
-      return conflict(res.definite ? 'link_cancel_conflict' : 'link_outcome_unknown', `cancel_${res.errorClass}`);
+    let status: string | null = res.ok ? res.value.status : null;
+    if (status !== 'cancelled') {
+      const found = await transport.findLinksByReference(link.id, { amountMinor: link.amount_minor, currency: link.currency });
+      const match = found.ok ? found.value.find((p) => p.id === providerId) : undefined;
+      status = match?.status ?? status;
     }
-    if (res.value.status !== 'cancelled') return conflict('link_cancel_conflict', `provider_status_${res.value.status}`);
+    if (status === 'cancelled' || status === 'expired') {
+      finalState = status;
+    } else if (status === 'paid') {
+      const received = await db
+        .prepare(`SELECT COALESCE(SUM(amount_minor), 0) AS r FROM crm_provider_payments WHERE link_id = ? AND disposition = 'ledger'`)
+        .bind(link.id)
+        .first<{ r: number }>();
+      // Paid at the provider: settle as paid once verified captures cover it; until then the capture event settles it.
+      if (Number(received?.r ?? 0) < link.amount_minor) return conflict('link_cancel_conflict', 'provider_reports_paid_awaiting_capture');
+      finalState = 'paid';
+    } else if (!res.ok) {
+      return conflict(res.definite ? 'link_cancel_conflict' : 'link_outcome_unknown', `cancel_${res.errorClass}`);
+    } else {
+      return conflict('link_cancel_conflict', `provider_status_${status ?? 'unknown'}`);
+    }
   }
 
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE crm_payment_links
-         SET state = 'cancelled', provider_link_id = COALESCE(provider_link_id, ?), lease_until = NULL, next_check_at = NULL,
-             closed_at = ?, rev = rev + 1, updated_at = ?
-         WHERE id = ? AND rev = ? AND state = 'cancelling'`,
-      )
-      .bind(providerId, now, now, link.id, link.rev),
-    closeRequestIfUnpaidStmt(db, link, 'cancelled', now),
-    resolveReviewsStmt(db, [conflictKey, `link_outcome_unknown:${link.id}`, `stale_link:${link.id}`], 'Link closed at the provider', now),
-  ]);
-  return 'cancelled';
+  const closed = await db
+    .batch([
+      db
+        .prepare(
+          `UPDATE crm_payment_links
+           SET state = ?, provider_link_id = COALESCE(provider_link_id, ?), lease_until = NULL, next_check_at = NULL,
+               closed_at = ?, rev = rev + 1, updated_at = ?
+           WHERE id = ? AND rev = ? AND state = 'cancelling'`,
+        )
+        .bind(finalState, providerId, now, now, link.id, link.rev),
+      changesOneFence(db),
+      ...(finalState === 'paid' ? [] : [closeRequestIfUnpaidStmt(db, link, finalState, now)]),
+      resolveReviewsStmt(db, [conflictKey, `link_outcome_unknown:${link.id}`, `stale_link:${link.id}`], `Link ${finalState} at the provider`, now),
+    ])
+    .then(() => true)
+    .catch(() => false);
+  return closed ? 'cancelled' : 'busy';
 }
 
 /* ---------- Verified provider events ---------- */
@@ -540,22 +569,28 @@ async function applyCapture(
       ]);
       return { state: 'review', outcome: 'payment_identity_conflict' };
     }
-    return { state: 'applied', outcome: 'duplicate_payment' };
+    // A payment held as unmatched (its linkage arrived late) is upgraded once native link evidence appears.
+    const upgradable = existing.disposition === 'review' && existing.link_id === null && existing.ledger_entry_id === null;
+    if (!upgradable || !(facts.link?.referenceId || p.notesLinkId)) return { state: 'applied', outcome: 'duplicate_payment' };
   }
+  const upgrade = existing ?? null;
 
-  // Links this CRM issued carry the `cpl_` reference prefix. Another system's link on the same provider account is not
-  // native evidence and is left to that system (Rebirth/Patron isolation; account reuse is unapproved, O-11).
-  if (facts.link && !(facts.link.referenceId ?? '').startsWith(NATIVE_LINK_PREFIX) && !p.notesLinkId) {
-    return { state: 'ignored', outcome: 'link_not_native' };
-  }
+  // Links this CRM issued carry the `cpl_` reference prefix (in the link and in the payment notes). Payments without
+  // that marker belong to another system on the same provider account and are left to it (A-29 Rebirth/Patron
+  // isolation; account reuse is unapproved, O-11). They never become CRM reviews or ledger entries.
+  const nativeMarked =
+    (facts.link?.referenceId ?? '').startsWith(NATIVE_LINK_PREFIX) || (p.notesLinkId ?? '').startsWith(NATIVE_LINK_PREFIX);
+  if (facts.link && !nativeMarked) return { state: 'ignored', outcome: 'link_not_native' };
   const { link, identityConflict } = await findLinkForCapture(db, account, facts);
   const target = link ? await resolveFinancialTargetForService(env, link.object_type, link.object_id) : null;
 
   if (!link || !target) {
+    if (upgrade) return { state: 'applied', outcome: 'duplicate_payment' };
     // Evidence can arrive before local linkage (e.g. `payment.captured` before `payment_link.paid`): defer first.
     if (!identityConflict && !facts.link && event.attempts <= CAPTURE_LINKAGE_DEFERRALS) {
       return { state: 'defer', outcome: 'awaiting_linkage' };
     }
+    if (!identityConflict && !nativeMarked) return { state: 'ignored', outcome: 'payment_not_native' };
     const kind: PaymentReviewKind = identityConflict ? 'payment_identity_conflict' : 'unmatched_payment';
     await db.batch([
       db
@@ -634,7 +669,19 @@ async function applyCapture(
     fences.push(...effects.fences);
     stmts.push(...effects.rows);
   }
-  stmts.unshift(
+  const ppRowId = upgrade?.id ?? ppId;
+  if (upgrade) {
+    stmts.unshift(
+      db
+        .prepare(
+          `UPDATE crm_provider_payments SET link_id = ?, object_type = ?, object_id = ?, disposition = ?, rev = rev + 1, updated_at = ?
+           WHERE id = ? AND rev = ? AND ledger_entry_id IS NULL AND link_id IS NULL`,
+        )
+        .bind(link.id, link.object_type, link.object_id, cls.disposition, now, upgrade.id, upgrade.rev),
+      changesOneFence(db),
+      resolveReviewsStmt(db, [`unmatched_payment:${p.id}`], 'Payment linked by later provider evidence', now),
+    );
+  } else stmts.unshift(
     db
       .prepare(
         `INSERT INTO crm_provider_payments
@@ -649,13 +696,16 @@ async function applyCapture(
   );
   if (ledgerEntryId) {
     // Link the ledger entry after it exists (FK), within the same batch.
-    stmts.push(db.prepare(`UPDATE crm_provider_payments SET ledger_entry_id = ? WHERE id = ?`).bind(ledgerEntryId, ppId));
+    stmts.push(db.prepare(`UPDATE crm_provider_payments SET ledger_entry_id = ? WHERE id = ?`).bind(ledgerEntryId, ppRowId));
   }
   const receivedAfter = Number(prior?.received ?? 0) + (cls.disposition === 'ledger' ? p.amountMinor : 0);
-  const nextLinkState =
-    cls.disposition === 'ledger' && (link.state === 'issued' || link.state === 'partially_paid' || link.state === 'creating')
-      ? linkStateAfterCapture(link.amount_minor, receivedAfter)
-      : link.state;
+  let nextLinkState: PaymentLinkState = link.state;
+  if (cls.disposition === 'ledger') {
+    const covered = linkStateAfterCapture(link.amount_minor, receivedAfter);
+    if (link.state === 'issued' || link.state === 'partially_paid' || link.state === 'creating') nextLinkState = covered;
+    // A cancellation that lost the race to a full payment settles as paid (nothing left to collect or cancel).
+    else if (link.state === 'cancelling' && covered === 'paid') nextLinkState = 'paid';
+  }
   stmts.push(
     db
       .prepare(
@@ -697,6 +747,9 @@ async function applyCapture(
   stmts.push(markEventStmt(db, event, cls.disposition === 'ledger' ? 'applied' : 'review', outcome, now));
   if (link.state === 'creating') {
     stmts.push(resolveReviewsStmt(db, [`link_outcome_unknown:${link.id}`], 'Provider payment proves the link exists', now));
+  }
+  if (link.state === 'cancelling' && nextLinkState === 'paid') {
+    stmts.push(resolveReviewsStmt(db, [`link_cancel_conflict:${link.id}`], 'The link was paid in full before it could be cancelled', now));
   }
   await db.batch([...fences, ...stmts]);
   return { state: cls.disposition === 'ledger' ? 'applied' : 'review', outcome };
@@ -976,15 +1029,18 @@ export async function recoverNativePayments(env: Env, now: number, maxItems: num
         `SELECT l.id, l.account_id, l.object_type, l.object_id, l.amount_minor, l.currency FROM crm_payment_links l
          LEFT JOIN crm_bookings b ON l.object_type = 'booking' AND b.id = l.object_id
          LEFT JOIN crm_memberships m ON l.object_type = 'membership' AND m.id = l.object_id
-         WHERE l.state IN ('issued', 'partially_paid')
-           AND (b.state IN ('cancelled', 'expired', 'completed', 'paid_without_seat') OR m.state IN ('cancelled', 'declined')
-                OR b.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
-                OR m.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
-                OR l.expires_at <= ?)
+         WHERE ((l.state IN ('issued', 'partially_paid')
+                 AND (b.state IN ('cancelled', 'expired', 'completed', 'paid_without_seat') OR m.state IN ('cancelled', 'declined')
+                      OR b.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
+                      OR m.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
+                      OR l.expires_at <= ?))
+                -- An intent whose creation never reached the provider (interrupted, or authority changed) blocks
+                -- collection until a person retries or cancels it.
+                OR (l.state = 'creating' AND l.attempts = 0 AND l.created_at <= ?))
            AND NOT EXISTS (SELECT 1 FROM crm_payment_reviews r WHERE r.dedupe_key = 'stale_link:' || l.id)
          LIMIT ?`,
       )
-      .bind(now, maxItems),
+      .bind(now, now - ABANDONED_INTENT_MS, maxItems),
   ]);
   const events = due[0]!.results as { id: string }[];
   const links = due[1]!.results as { id: string; state: PaymentLinkState }[];
@@ -1031,9 +1087,10 @@ export async function nativePaymentRecoveryPending(db: D1Database, now: number):
       `SELECT
          EXISTS (SELECT 1 FROM crm_payment_events WHERE state = 'received' AND COALESCE(next_attempt_at, 0) <= ?)
          OR EXISTS (SELECT 1 FROM crm_payment_links WHERE ((state = 'creating' AND attempts > 0) OR state = 'cancelling') AND COALESCE(next_check_at, 0) <= ?)
-         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE state IN ('issued', 'partially_paid')) AS pending`,
+         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE state IN ('issued', 'partially_paid'))
+         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE state = 'creating' AND attempts = 0 AND created_at <= ?) AS pending`,
     )
-    .bind(now, now)
+    .bind(now, now, now - ABANDONED_INTENT_MS)
     .first<{ pending: number }>();
   return Number(row?.pending ?? 0) === 1;
 }

@@ -205,8 +205,12 @@ describe('P5B native payment links (simulated provider)', () => {
 
     // Redirects, callbacks and client claims are never evidence: an unsigned or wrongly signed body is refused unstored.
     expect((await post(acc, body, { secret: 'wrong-secret' })).status).toBe(401);
-    expect((await post(acc, { ...body, account_id: 'acc_otherMerchant1' }, { eventId: 'evt_mismatch01' })).status).toBe(403);
+    // A correctly signed body for another merchant account is answered 200 (so the provider never disables the
+    // webhook) but is not stored as an event; it is surfaced for review.
+    const mismatch = await post(acc, { ...body, account_id: 'acc_otherMerchant1' }, { eventId: 'evt_mismatch01' });
+    expect(mismatch).toMatchObject({ status: 200, json: { accepted: false, error: 'account_mismatch' } });
     expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_events`)).toBe(0);
+    expect(await openReviews('payment_identity_conflict')).toBe(1);
 
     const [a, b] = await Promise.all([post(acc, body, { eventId: 'evt_paid_000001' }), post(acc, body, { eventId: 'evt_paid_000001' })]);
     expect([a.status, b.status]).toEqual([200, 200]);
@@ -232,7 +236,7 @@ describe('P5B native payment links (simulated provider)', () => {
     expect(await openReviews('conflicting_event')).toBe(1);
     // Conflicting payment identity under a new event id.
     expect((await post(acc, altered, { eventId: 'evt_paid_000099' })).json).toMatchObject({ ok: true });
-    expect(await openReviews('payment_identity_conflict')).toBe(1);
+    expect(await openReviews('payment_identity_conflict')).toBe(2);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE object_id = ?`, bk)).toBe(1);
   });
 
@@ -295,16 +299,22 @@ describe('P5B native payment links (simulated provider)', () => {
     expect(await openReviews('residency_unverified')).toBe(2);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries`)).toBe(0);
 
-    // Capture with no linkage at all: deferred while linkage may still arrive, then an unmatched review.
-    const orphan = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: null, payId: 'pay_FixtureORPH01', amount: 100000 });
+    // A capture without any CRM marker belongs to another system on the account (A-29 isolation): it is deferred while
+    // linkage may still arrive, then ignored. It never becomes a CRM review or ledger entry.
+    const foreignSystem = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: null, payId: 'pay_FixtureOTHR01', amount: 100000 });
+    expect((await post(acc, foreignSystem, { eventId: 'evt_othr_000001' })).json.outcome).toBe('awaiting_linkage');
+    const evOther = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_othr_000001'`).first<{ id: string }>();
+    let t = Date.now();
+    for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, evOther!.id, (t += 3 * 60 * 60 * 1000));
+    expect((await fx!.db.prepare(`SELECT state, outcome FROM crm_payment_events WHERE id = ?`).bind(evOther!.id).first())).toEqual({ state: 'ignored', outcome: 'payment_not_native' });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_payments WHERE provider_payment_id = 'pay_FixtureOTHR01'`)).toBe(0);
+
+    // A capture carrying a CRM reference that matches no link: deferred, then an unmatched review for a person.
+    const orphan = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: 'cpl_unknownReference0001', payId: 'pay_FixtureORPH01', amount: 100000 });
     const r = await post(acc, orphan, { eventId: 'evt_orph_000001' });
     expect(r.json.outcome).toBe('awaiting_linkage');
     const ev = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_orph_000001'`).first<{ id: string }>();
-    let t = Date.now();
-    for (let i = 0; i < 6; i++) {
-      t += 3 * 60 * 60 * 1000;
-      await processPaymentEvent(fx!.env, ev!.id, t);
-    }
+    for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, ev!.id, (t += 3 * 60 * 60 * 1000));
     expect(await openReviews('unmatched_payment')).toBe(1);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries`)).toBe(0);
 
@@ -316,9 +326,43 @@ describe('P5B native payment links (simulated provider)', () => {
     const again = await cmd('payment_review.apply_unmatched', 'fin1', { reviewId: review!.id, objectType: 'booking', objectId: bk, note: 'again' });
     expect(again.json).toMatchObject({ ok: false });
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE idempotency_key = 'provider:simulated:pay_FixtureORPH01'`)).toBe(1);
-    // International money cannot be applied by hand either.
-    const intl = await fx!.db.prepare(`SELECT id FROM crm_payment_reviews WHERE provider_payment_id = 'pay_FixtureINTL01'`).first<{ id: string }>();
-    expect(intl).toBeTruthy();
+    // Refund evidence for held (never recorded) international money can never reduce the ledger.
+    await post(acc, refundBody({ event: 'refund.processed', refundId: 'rfnd_FixtureINTL1', payId: 'pay_FixtureINTL01', amount: 100000, status: 'processed' }), { eventId: 'evt_rf_intl_0001' });
+    const rq = (await cmd('refund.request', 'fin1', { objectType: 'booking', objectId: bk, amountMinor: 100000, currency: 'INR', reason: 'Refunding the international payment (fictional)' })).json.result.refundRequest.id;
+    await cmd('refund.decide', 'approver1', { refundRequestId: rq, decision: 'approve', note: 'ok' });
+    expect((await cmd('refund.issue', 'fin1', { refundRequestId: rq, providerRefundId: 'rfnd_FixtureINTL1', evidenceRef: 'provider' })).json)
+      .toMatchObject({ ok: false, detail: { reason: 'provider_refund_unknown_or_payment_not_recorded' } });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE kind = 'refund'`)).toBe(0);
+  });
+
+  it('records a capture whose link event arrives after the bare capture event, once, and settles the link', async () => {
+    await open();
+    const acc = await account();
+    const bk = await heldBooking(await edition());
+    const link = (await createLink(acc, bk)).json.result.link;
+    const bare = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: null, payId: 'pay_FixtureLAGG01', amount: 100000 });
+    await post(acc, bare, { eventId: 'evt_lag_bare001' });
+    const ev = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_lag_bare001'`).first<{ id: string }>();
+    let t = Date.now();
+    for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, ev!.id, (t += 3 * 60 * 60 * 1000));
+    await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureLAGG01', amount: 100000 }), { eventId: 'evt_lag_link001' });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE object_id = ?`, bk)).toBe(1);
+    expect((await fx!.db.prepare(`SELECT state FROM crm_payment_links WHERE id = ?`).bind(link.id).first<{ state: string }>())!.state).toBe('paid');
+  });
+
+  it('surfaces an intent that never reached the provider for a person instead of leaving it silent', async () => {
+    await open();
+    const acc = await account();
+    const bk = await heldBooking(await edition());
+    await fx!.db
+      .prepare(`CREATE TRIGGER revoke_fin1b AFTER INSERT ON crm_payment_links BEGIN DELETE FROM crm_capability_grants WHERE user_id = 'fin1' AND capability = 'crm.finance.record'; END`)
+      .run();
+    await createLink(acc, bk);
+    await recoverNativePayments(fx!.env, Date.now() + 20 * 60_000, 3);
+    expect(await openReviews('stale_link')).toBe(1);
+    // A second finance user cancels it locally (it never reached the provider).
+    const linkId = (await fx!.db.prepare(`SELECT id FROM crm_payment_links WHERE object_id = ?`).bind(bk).first<{ id: string }>())!.id;
+    expect((await cmd('payment_link.cancel', 'fin2', { linkId })).json).toMatchObject({ ok: true, result: { link: { state: 'cancelled' } } });
   });
 
   it('reconciles interrupted and ambiguous link creation instead of repeating it', async () => {
@@ -379,9 +423,13 @@ describe('P5B native payment links (simulated provider)', () => {
     expect(await openReviews('link_cancel_conflict')).toBe(1);
     // No replacement while the old link may still collect.
     expect((await createLink(acc, bk)).json).toMatchObject({ ok: false, detail: { reason: 'open_link_exists' } });
-    // The capture that won the race arrives and is recorded once against the link.
+    // The capture that won the race arrives, is recorded once and settles the link as paid (never stuck closing).
     await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureRACE01', amount: 100000 }), { eventId: 'evt_race_000001' });
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE object_id = ?`, bk)).toBe(1);
+    expect((await fx!.db.prepare(`SELECT state FROM crm_payment_links WHERE id = ?`).bind(link.id).first<{ state: string }>())!.state).toBe('paid');
+    expect(await openReviews('link_cancel_conflict')).toBe(0);
+    // Manual receipts are possible again (no open link), and a recovery pass has nothing left to cancel.
+    expect(await recoverNativePayments(fx!.env, Date.now() + 2 * 60 * 60 * 1000, 3)).toMatchObject({ links: 0 });
   });
 
   it('refuses provider execution when authority is revoked after the intent commits, and on replay', async () => {

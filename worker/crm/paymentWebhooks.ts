@@ -71,12 +71,27 @@ crmPaymentWebhooksApi.post('/:accountId', async (c) => {
     } catch {
       return c.json({ error: 'invalid_json' }, 400);
     }
-    const facts = normalizeProviderEvent(body);
-    if (!facts) return c.json({ error: 'invalid_event' }, 400);
-    // Account and environment ownership: the signed body must name this account's provider merchant account.
-    if (facts.accountId !== account.provider_account_id) return c.json({ error: 'account_mismatch' }, 403);
-
     const bodyHash = await sha256Hex(new TextDecoder().decode(raw));
+    const facts = normalizeProviderEvent(body);
+    // Account and environment ownership: the signed body must name this account's provider merchant account.
+    // A correctly signed but unusable body is answered 200 (a non-2xx would make the provider retry for 24 hours and
+    // then disable the webhook for every event); it is never stored as an event, only surfaced for review.
+    if (!facts || facts.accountId !== account.provider_account_id) {
+      await env.DB.batch([
+        openReviewStmt(
+          env.DB,
+          {
+            kind: 'payment_identity_conflict',
+            dedupeKey: `unusable_event:${account.id}:${bodyHash.slice(0, 24)}`,
+            accountId: account.id,
+            detail: { reason: facts ? 'account_mismatch' : 'invalid_event' },
+          },
+          Date.now(),
+        ),
+      ]);
+      return c.json({ ok: false, accepted: false, error: facts ? 'account_mismatch' : 'invalid_event' }, 200);
+    }
+
     const headerId = c.req.header('x-razorpay-event-id') ?? '';
     const eventKey = EVENT_ID_RE.test(headerId) ? headerId : `sha256:${bodyHash}`;
     const now = Date.now();
@@ -127,7 +142,11 @@ crmPaymentWebhooksApi.post('/:accountId', async (c) => {
         else outcome = 'retry';
       }
     }
-    pokeLive(env, c.executionCtx);
+    try {
+      pokeLive(env, c.executionCtx);
+    } catch {
+      /* live refresh is best effort; the event is stored */
+    }
     return c.json({ ok: true, outcome: outcome.slice(0, 40) }, 200);
   } catch (err) {
     // Nothing stored yet (or storage failed): a retryable failure lets the provider redeliver.

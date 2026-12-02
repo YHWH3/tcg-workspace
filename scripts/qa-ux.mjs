@@ -14,10 +14,11 @@ import {coverage} from './ux-lab/coverage.mjs';
 import {ensureLabTls} from './ux-lab/tls.mjs';
 const root=resolve(import.meta.dirname,'..'),output=resolve(process.env.UX_OUTPUT??join(root,'.artifacts/ux-lab',new Date().toISOString().replaceAll(':','-')));
 mkdirSync(output,{recursive:true});
-const args=process.argv.slice(2),record=args.includes('--record'),skipBuild=args.includes('--skip-build'),crmP4Mode=args.includes('--crm-p4'),crmP5aMode=args.includes('--crm-p5a'),crmMode=crmP4Mode||crmP5aMode||args.includes('--crm');
+const args=process.argv.slice(2),record=args.includes('--record'),skipBuild=args.includes('--skip-build'),crmP4Mode=args.includes('--crm-p4'),crmP5aMode=args.includes('--crm-p5a'),crmP5bMode=args.includes('--crm-p5b'),crmMode=crmP4Mode||crmP5aMode||crmP5bMode||args.includes('--crm');
 // P5A: the external booking integration is switched on only in its own isolated mode, so the certified P4 and
 // core CRM suites (and their pixel baselines) keep running with it off.
 const UX_EXT_TOKEN='ux-lab-disposable-rebirth-test-token-0000000000';
+const UX_PAY_WEBHOOK_SECRET='ux-lab-disposable-simulated-payment-webhook';
 if(args.some(a=>/^--(?:update-snapshots|ui|headed|debug|reporter|config|output)/.test(a)))throw new Error('Use --record for explicit local baseline capture; interactive/alternate config flags are not supported by this fixture owner');
 if(Boolean(process.env.UX_TLS_CERT)!==Boolean(process.env.UX_TLS_KEY))throw new Error('Set both UX_TLS_CERT and UX_TLS_KEY, or neither');
 const tls={cert:resolve(process.env.UX_TLS_CERT??join(root,'.artifacts/ux-lab/tls/cert.pem')),key:resolve(process.env.UX_TLS_KEY??join(root,'.artifacts/ux-lab/tls/key.pem'))};
@@ -37,7 +38,7 @@ if(projectPlan.projects.length>1){
 let owned,child,exitCode=1;
 const cleanup=()=>{child?.kill('SIGTERM');void owned?.stop();};process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);
 try{
-  owned=await startFixture({port:await freePort(),build:!skipBuild,tls,artifactDirectory:join(output,'fixture'),vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'ux-lab-disposable',...(crmMode?{CRM_ENABLED:'true',WORKSPACE_ENV:'local-test'}:{}),...(crmP5aMode?{EXT_BOOKINGS_ENABLED:'true',EXT_BOOKINGS_REBIRTH_TEST_TOKEN:UX_EXT_TOKEN}:{})}});
+  owned=await startFixture({port:await freePort(),build:!skipBuild,tls,artifactDirectory:join(output,'fixture'),vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'ux-lab-disposable',...(crmMode?{CRM_ENABLED:'true',WORKSPACE_ENV:'local-test'}:{}),...(crmP5aMode?{EXT_BOOKINGS_ENABLED:'true',EXT_BOOKINGS_REBIRTH_TEST_TOKEN:UX_EXT_TOKEN}:{}),...(crmP5bMode?{CRM_PAY_SIM_WEBHOOK:UX_PAY_WEBHOOK_SECRET}:{})}});
   const req=async(path,body,token)=>{
     const r=await fetch(owned.base+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(`Fixture setup ${path}: ${r.status}`);return j;
   };
@@ -76,10 +77,10 @@ try{
   const authFile=join(output,'fixture-session.json');writeFileSync(authFile,JSON.stringify({base:owned.base,admin,disposable:true,owner:{config:owned.config,state:owned.state,directory:owned.directory,fixtureId:owned.fixtureId}}),{mode:0o600});
   // These ignored local reports can contain disposable session credentials in
   // traces. Never attach raw reports/traces to a public PR.
-  const env={...fixtureEnvironment(),UX_OUTPUT:output,UX_FIXTURE:authFile,NODE_EXTRA_CA_CERTS:tls.cert,PLAYWRIGHT_HTML_OPEN:'never',...(crmMode?{UX_CRM:'1'}:{}),...(crmP4Mode?{UX_CRM_P4:'1'}:{}),...(crmP5aMode?{UX_CRM_P5A:'1',UX_EXT_TOKEN}:{})};
+  const env={...fixtureEnvironment(),UX_OUTPUT:output,UX_FIXTURE:authFile,NODE_EXTRA_CA_CERTS:tls.cert,PLAYWRIGHT_HTML_OPEN:'never',...(crmMode?{UX_CRM:'1'}:{}),...(crmP4Mode?{UX_CRM_P4:'1'}:{}),...(crmP5aMode?{UX_CRM_P5A:'1',UX_EXT_TOKEN}:{}),...(crmP5bMode?{UX_CRM_P5B:'1',UX_PAY_WEBHOOK_SECRET}:{})};
   const pwArgs=[];
   for(let i=0;i<args.length;i++){
-    if(['--record','--skip-build','--crm','--crm-p4','--crm-p5a','--serial'].includes(args[i]))continue;
+    if(['--record','--skip-build','--crm','--crm-p4','--crm-p5a','--crm-p5b','--serial'].includes(args[i]))continue;
     if(args[i].startsWith('--concurrency='))continue;
     if(args[i]==='--concurrency'){i+=1;continue;}
     pwArgs.push(args[i]);

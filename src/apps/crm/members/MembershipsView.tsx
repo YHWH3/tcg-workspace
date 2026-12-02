@@ -35,6 +35,7 @@ import {
   renewMembership,
   upsertMembershipScheme,
 } from '../api';
+import { ObjectPaymentLinks } from '../money/NativePaymentsPanel';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
 
 function membershipBadgeStyle(state: MembershipState): { bg: string; fg: string } {
@@ -72,6 +73,9 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
   const [data, setData] = useState<MembershipsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [paymentLinkFor, setPaymentLinkFor] = useState<{ id: string; currency: string | null; label: string } | null>(null);
+  const canReadPayments =
+    status.owner || status.capabilities.some((c) => c.capability === 'crm.finance.read' || c.capability === 'crm.finance.record');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -446,7 +450,17 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                       )}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {m.effectiveState === 'applied' && (
+                      {canReadPayments && ['approved', 'awaiting_contribution', 'renewal_due', 'active'].includes(m.effectiveState) && (
+                              <button
+                                type="button"
+                                disabled={isOffline}
+                                onClick={() => setPaymentLinkFor({ id: m.id, currency: data?.schemes.find((sc) => sc.id === m.schemeId)?.currency ?? null, label: m.personName ?? m.personId })}
+                                className="crm-btn-secondary min-h-11"
+                              >
+                                Payment link
+                              </button>
+                            )}
+                            {m.effectiveState === 'applied' && (
                         <button
                           type="button"
                           disabled={busy || isOffline}
@@ -566,6 +580,16 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                         </td>
                         <td>
                           <div className="flex flex-wrap gap-1.5">
+                            {canReadPayments && ['approved', 'awaiting_contribution', 'renewal_due', 'active'].includes(m.effectiveState) && (
+                              <button
+                                type="button"
+                                disabled={isOffline}
+                                onClick={() => setPaymentLinkFor({ id: m.id, currency: data?.schemes.find((sc) => sc.id === m.schemeId)?.currency ?? null, label: m.personName ?? m.personId })}
+                                className="crm-btn-secondary !min-h-11 !text-xs"
+                              >
+                                Payment link
+                              </button>
+                            )}
                             {m.effectiveState === 'applied' && (
                               <button
                                 type="button"
@@ -823,6 +847,17 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
       )}
 
       {/* Review / Cancel Membership Modal */}
+      {paymentLinkFor && (
+        <AdaptiveDialog title={`Payment link · ${paymentLinkFor.label}`} onClose={() => setPaymentLinkFor(null)}>
+          <div data-app="crm" className="p-1">
+            <ObjectPaymentLinks status={status} objectType="membership" objectId={paymentLinkFor.id} currency={paymentLinkFor.currency} />
+            <p className="mt-2 text-[11px] text-[var(--crm-text-muted)]">
+              A payment never activates or renews a membership by itself; activation stays a separate decision.
+            </p>
+          </div>
+        </AdaptiveDialog>
+      )}
+
       {actionMembership && (
         <AdaptiveDialog
           title={

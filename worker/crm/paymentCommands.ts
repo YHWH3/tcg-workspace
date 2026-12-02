@@ -580,9 +580,12 @@ function applyUnmatchedPaymentCommand(): CommandDefinition<
       }
       // Residency must be provider-verified domestic (O-14 / C-03); otherwise the money stays held.
       if (pay.international !== 0) return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'residency_unverified' } };
+      if (isForeignCurrencyBlocked(pay.currency)) {
+        return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'foreign_contribution_blocked_pending_policy', currency: pay.currency } };
+      }
       const target = await resolveFinancialTarget(env, actor.id, input.objectType, input.objectId);
       if (!target) return { kind: 'refuse', error: 'not_found' };
-      if (target.expectedCurrency && target.expectedCurrency !== pay.currency) {
+      if (target.expectedCurrency !== pay.currency) {
         return { kind: 'refuse', error: 'currency_mismatch', detail: { expected: target.expectedCurrency, provided: pay.currency } };
       }
       const snap = await computeObjectFinancialSnapshot(env.DB, target, pay.currency);

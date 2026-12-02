@@ -62,6 +62,7 @@ import {
   upsertScreening,
   type OfflineBookingRequestIntent,
 } from '../api';
+import { ObjectPaymentLinks } from '../money/NativePaymentsPanel';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
 import { BookingSourceTabs } from './ExternalBookingsView';
 
@@ -1321,6 +1322,15 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                     </Link>
                   )}
                 </div>
+
+                {bookingDetail.canReadMoney && (
+                  <ObjectPaymentLinks
+                    status={status}
+                    objectType="booking"
+                    objectId={bookingDetail.booking.id}
+                    currency={bookingDetail.booking.currency}
+                  />
+                )}
 
                 {bookingDetail.booking.effectiveState === 'paid_without_seat' && (
                   <div

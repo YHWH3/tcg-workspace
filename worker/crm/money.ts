@@ -1647,11 +1647,17 @@ function issueRefundCommand(): CommandDefinition<
       }
       if (input.providerRefundId) {
         const pr = await env.DB
-          .prepare(`SELECT id, rev, provider_refund_id, object_type, object_id, amount_minor, currency, status, refund_request_id, ledger_entry_id
-                    FROM crm_provider_refunds WHERE provider_refund_id = ?`)
+          // The refunded payment must itself be recorded in the ledger for this same object: a refund of money that
+          // was held for review (international, unmatched) never reduces the ledger.
+          .prepare(`SELECT r.id, r.rev, r.provider_refund_id, r.object_type, r.object_id, r.amount_minor, r.currency, r.status,
+                           r.refund_request_id, r.ledger_entry_id
+                    FROM crm_provider_refunds r
+                    JOIN crm_provider_payments p ON p.provider = r.provider AND p.provider_payment_id = r.provider_payment_id
+                    WHERE r.provider_refund_id = ? AND p.disposition = 'ledger' AND p.ledger_entry_id IS NOT NULL
+                      AND p.object_type = r.object_type AND p.object_id = r.object_id`)
           .bind(input.providerRefundId)
           .first<{ id: string; rev: number; provider_refund_id: string; object_type: string | null; object_id: string | null; amount_minor: number; currency: string; status: string; refund_request_id: string | null; ledger_entry_id: string | null }>();
-        if (!pr) return { kind: 'refuse', error: 'not_found', detail: { reason: 'provider_refund_unknown' } };
+        if (!pr) return { kind: 'refuse', error: 'not_found', detail: { reason: 'provider_refund_unknown_or_payment_not_recorded' } };
         if (pr.status !== 'processed') return { kind: 'refuse', error: 'stale', detail: { reason: 'provider_refund_not_processed', status: pr.status } };
         if (pr.refund_request_id || pr.ledger_entry_id) return { kind: 'refuse', error: 'stale', detail: { reason: 'provider_refund_already_recorded' } };
         if (pr.object_type !== req.object_type || pr.object_id !== req.object_id || pr.currency !== req.currency || pr.amount_minor !== req.amount_minor) {
@@ -1769,7 +1775,10 @@ function issueRefundCommand(): CommandDefinition<
           env.DB
             .prepare(
               `UPDATE crm_provider_refunds SET refund_request_id = ?, ledger_entry_id = ?, rev = rev + 1, updated_at = ?
-               WHERE id = ? AND rev = ? AND status = 'processed' AND refund_request_id IS NULL AND ledger_entry_id IS NULL`,
+               WHERE id = ? AND rev = ? AND status = 'processed' AND refund_request_id IS NULL AND ledger_entry_id IS NULL
+                 AND EXISTS (SELECT 1 FROM crm_provider_payments p
+                             WHERE p.provider = crm_provider_refunds.provider AND p.provider_payment_id = crm_provider_refunds.provider_payment_id
+                               AND p.disposition = 'ledger' AND p.ledger_entry_id IS NOT NULL)`,
             )
             .bind(req.id, entryId, now, providerRefund.id, providerRefund.rev),
           changesOneFence(env.DB),

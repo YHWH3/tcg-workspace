@@ -181,6 +181,18 @@ import type {
   ExtReviewsResponse,
   ExtSourceStateInput,
 } from '../../../shared/crm/externalBookings';
+import {
+  CrmPaymentAccountDtoSchema,
+  CrmPaymentLinkDtoSchema,
+  CrmPaymentReviewDtoSchema,
+  NativePaymentsResponseSchema,
+  type ApplyUnmatchedPaymentInput,
+  type ConfigurePaymentAccountInput,
+  type CreatePaymentLinkInput,
+  type NativePaymentsResponse,
+  type PaymentLinkRefInput,
+  type ResolvePaymentReviewInput,
+} from '../../../shared/crm/payments';
 import { api, ApiError, getToken } from '../../core/api';
 import {
   currentCrmIdentityKey,
@@ -1874,4 +1886,81 @@ export function setExternalSourceState(input: ExtSourceStateInput, opts?: RunCrm
 
 export function resolveExternalQuarantine(input: ExtQuarantineResolveInput, opts?: RunCrmCommandOptions) {
   return runCrmCommand('ext_quarantine.resolve', input as unknown as Record<string, unknown>, LooseObject, opts);
+}
+
+// P5B native payments (crm-p5b-v1). Command results describe intent; callers re-read /read/payments for outcomes.
+export function fetchNativePayments(opts?: { objectType?: 'booking' | 'membership'; objectId?: string }): Promise<NativePaymentsResponse> {
+  const qs = new URLSearchParams();
+  if (opts?.objectType && opts.objectId) {
+    qs.set('objectType', opts.objectType);
+    qs.set('objectId', opts.objectId);
+  }
+  const q = qs.toString();
+  return fetchCrmRead(`/api/crm/read/payments${q ? `?${q}` : ''}`, NativePaymentsResponseSchema);
+}
+
+const LinkResultSchema = z.object({ link: CrmPaymentLinkDtoSchema }).strict();
+
+export function createPaymentLink(input: CreatePaymentLinkInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('payment_link.create', { ...input }, LinkResultSchema, { maxTransientRetries: 0, ...opts });
+}
+export function cancelPaymentLink(input: PaymentLinkRefInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('payment_link.cancel', { ...input }, LinkResultSchema, { maxTransientRetries: 0, ...opts });
+}
+export function recoverPaymentLink(input: PaymentLinkRefInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('payment_link.recover', { ...input }, LinkResultSchema, { maxTransientRetries: 0, ...opts });
+}
+export function processPaymentsNow(opts?: RunCrmCommandOptions) {
+  return runCrmCommand(
+    'payments.process_now',
+    { maxItems: 3 },
+    z.object({ events: z.number().int(), links: z.number().int(), staleLinks: z.number().int() }).strict(),
+    opts,
+  );
+}
+export function resolvePaymentReview(input: ResolvePaymentReviewInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('payment_review.resolve', { ...input }, z.object({ review: CrmPaymentReviewDtoSchema }).strict(), opts);
+}
+export function applyUnmatchedPayment(input: ApplyUnmatchedPaymentInput, opts?: RunCrmCommandOptions) {
+  return runCrmCommand(
+    'payment_review.apply_unmatched',
+    { ...input },
+    z.object({ review: CrmPaymentReviewDtoSchema, ledgerEntryId: z.string(), paymentStatus: z.string() }).strict(),
+    opts,
+  );
+}
+export function configurePaymentAccount(input: Partial<ConfigurePaymentAccountInput> & Pick<ConfigurePaymentAccountInput, 'provider' | 'label' | 'mode' | 'providerAccountId'>, opts?: RunCrmCommandOptions) {
+  return runCrmCommand('payment_account.configure', { ...input }, z.object({ account: CrmPaymentAccountDtoSchema }).strict(), opts);
+}
+
+const PAYMENT_REASON_TEXT: Record<string, string> = {
+  provider_disabled: 'This payment account is not active here. Provider transport stays off until the owner approves activation.',
+  open_link_exists: 'A payment link is already open for this item. Cancel it before creating another.',
+  open_provider_link: 'A payment link is still open for this item. Cancel it (or wait for it to close) before recording a manual payment.',
+  provider_payment_reference: 'Provider payment identifiers are recorded only from verified provider events. Use the reconciliation queue instead.',
+  provider_refund_must_be_cited: 'Choose the processed provider refund as evidence instead of typing its identifier.',
+  collection_paused_for_review: 'Collection is paused until the open payment review for this item is resolved.',
+  refund_pending: 'Collection is paused while a refund is pending.',
+  nothing_outstanding: 'Nothing is outstanding for this item.',
+  no_authoritative_amount: 'This item has no agreed price yet, so no payment link can be created.',
+  exceeds_outstanding: 'The amount is more than what is outstanding.',
+  partial_collection_not_permitted: 'Partial collection is not permitted for this payment account.',
+  first_min_partial_required: 'Set a minimum first payment for partial collection.',
+  link_window_too_short: 'The place is held for too short a time to issue a link. Extend the hold first.',
+  not_collectible: 'This booking or membership cannot be collected in its current state.',
+  provider_operation_in_progress: 'A provider operation is in progress for this link. Try again in a minute.',
+  authority_changed_before_provider_call: 'Your access changed before the provider was contacted. Nothing was sent.',
+  residency_unverified: 'International or unverified payments stay on hold pending the foreign-contribution policy.',
+  payment_already_applied: 'This payment has already been recorded.',
+  provider_refund_already_recorded: 'That provider refund already backs another refund.',
+  provider_refund_not_processed: 'The provider has not reported this refund as processed yet.',
+  provider_refund_mismatch: 'The provider refund does not match this refund request.',
+};
+
+export function describePaymentError(err: unknown): string {
+  if (err && typeof err === 'object' && 'ok' in err && (err as CommandError).ok === false) {
+    const reason = (err as CommandError).detail?.reason;
+    if (typeof reason === 'string' && PAYMENT_REASON_TEXT[reason]) return PAYMENT_REASON_TEXT[reason]!;
+  }
+  return describeCommandError(err);
 }

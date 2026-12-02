@@ -23,11 +23,12 @@ import { useLayoutMode } from '../../../core/mobile';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { AdaptiveDialog } from '../../../core/ui';
+import { NativePaymentsPanel } from './NativePaymentsPanel';
 import {
   configureRefundPolicy,
   createPaymentRequest,
   decideRefund,
-  describeCommandError,
+  describePaymentError,
   fetchMoneyOverview,
   isIdentityChangedError,
   issueRefund,
@@ -36,7 +37,7 @@ import {
   reverseLedgerEntry,
 } from '../api';
 
-type MoneyTab = 'requests' | 'ledger' | 'refunds' | 'policy';
+type MoneyTab = 'requests' | 'links' | 'ledger' | 'refunds' | 'policy';
 
 export function MoneyView({ status }: { status: CrmStatus }) {
   const layout = useLayoutMode();
@@ -84,6 +85,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
   const [refDecision, setRefDecision] = useState<'approve' | 'reject'>('approve');
   const [refDecisionNote, setRefDecisionNote] = useState('');
   const [refIssueRef, setRefIssueRef] = useState('');
+  const [refProviderRefundId, setRefProviderRefundId] = useState('');
   const [policyThresholdMajor, setPolicyThresholdMajor] = useState('');
 
   // Clear financial state when signed-in account or capability set changes
@@ -107,7 +109,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
           : '',
       );
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setLoading(false);
     }
@@ -153,14 +155,14 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         label: reqLabel.trim() || undefined,
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setReqModalOpen(false);
       setNotice(`Created payment request ${res.result.paymentRequest.id}.`);
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -189,7 +191,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         contributorResidency: rcptResidency,
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setReceiptModalOpen(false);
@@ -202,7 +204,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       );
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -219,7 +221,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         reason: revReason.trim(),
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setReversingEntry(null);
@@ -227,7 +229,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       setNotice(`Recorded compensating reversal entry ${res.result.reversalEntry.id}.`);
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -252,7 +254,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         reason: refReason.trim(),
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setRefundModalOpen(false);
@@ -264,7 +266,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       );
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -283,7 +285,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         expectedRev: decidingRefund.rev,
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setDecidingRefund(null);
@@ -291,7 +293,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       setNotice(`Refund ${res.result.refundRequest.state}.`);
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -306,10 +308,11 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       const res = await issueRefund({
         refundRequestId: issuingRefund.id,
         evidenceRef: refIssueRef.trim(),
+        ...(refProviderRefundId.trim() ? { providerRefundId: refProviderRefundId.trim() } : {}),
         expectedRev: issuingRefund.rev,
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setIssuingRefund(null);
@@ -317,7 +320,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       setNotice(`Refund issued and appended to ledger (${res.result.entry.id}).`);
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -337,13 +340,13 @@ export function MoneyView({ status }: { status: CrmStatus }) {
         dualApprovalThresholdMinor: thresholdMinor,
       });
       if (!res.ok) {
-        setError(describeCommandError(res));
+        setError(describePaymentError(res));
         return;
       }
       setNotice('Saved refund approval policy for INR.');
       await loadMoney();
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (!isIdentityChangedError(err)) setError(describePaymentError(err));
     } finally {
       setBusy(false);
     }
@@ -488,6 +491,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
             ['ledger', `Append-only ledger (${data?.ledgerEntries.length ?? 0})`],
             ['refunds', `Refunds (${data?.refundRequests.length ?? 0})`],
             ['policy', 'Refund policy (O-09)'],
+            ['links', 'Payment links & review'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -757,6 +761,8 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       )}
 
       {/* Tab 4: Refund Dual-Approval Policy (O-09) */}
+      {tab === 'links' && <NativePaymentsPanel status={status} />}
+
       {tab === 'policy' && (
         <section aria-label="Refund approval policy" className="crm-panel space-y-3 p-5 text-xs">
           <h2 className="text-sm font-semibold">Refund dual-approval threshold (O-09)</h2>
@@ -1142,6 +1148,20 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                 onChange={(e) => setRefIssueRef(e.target.value)}
                 placeholder="NEFT / UPI refund ref"
               />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-medium">Processed provider refund (optional)</span>
+              <input
+                type="text"
+                className="crm-input min-h-11 font-mono"
+                value={refProviderRefundId}
+                onChange={(e) => setRefProviderRefundId(e.target.value)}
+                placeholder="rfnd_… from Payment links & review"
+                pattern="rfnd_[A-Za-z0-9]{6,40}"
+              />
+              <span className="block text-[11px] text-[var(--crm-text-muted)]">
+                A processed provider refund can back exactly one recorded refund for the same item and amount.
+              </span>
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setIssuingRefund(null)} className="crm-btn-secondary min-h-11">

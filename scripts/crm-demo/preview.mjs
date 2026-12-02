@@ -29,6 +29,7 @@ const tls = { cert: join(scratch, 'tls/cert.pem'), key: join(scratch, 'tls/key.p
 const password = randomBytes(18).toString('base64url');
 const sourceFingerprint = fingerprint(root);
 const ingestSecret = 'demo-ingest-disposable';
+const paySimSecret = 'demo-simulated-payment-webhook-disposable';
 
 const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
@@ -63,6 +64,8 @@ try {
       WORKSPACE_ENV: 'local-test',
       WEBSITE_INGEST_ENABLED: 'true',
       WEBSITE_INGEST_SECRET: ingestSecret,
+      // P5B: disposable webhook secret for the simulated (local-test only) payment provider.
+      CRM_PAY_SIM_WEBHOOK: paySimSecret,
     },
   });
 
@@ -1582,6 +1585,145 @@ try {
   });
   await fixture.sql(`UPDATE crm_memberships SET valid_until = ${Date.now() + 10 * 86_400_000} WHERE id = '${crDue.result.membership.id}'`);
 
+  // =========================================================================
+  // Part G — P5B Native payment links (simulated provider, fictional data only)
+  // =========================================================================
+  {
+    const cmd = async (name, input, token = owner.token) =>
+      requestJson(`/api/crm/commands/${name}`, { token, body: { requestId: `demo_p5b_${name.replace(/\W/g, '')}_${randomUUID().slice(0, 8)}`, input } });
+    const SIM = 'acc_simCommons001';
+    const hook = async (body, { secret = paySimSecret, eventId } = {}) => {
+      const raw = JSON.stringify(body);
+      const res = await fetch(`${fixture.base}/api/crm/payment-webhooks/${simId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', secret).update(raw).digest('hex'), ...(eventId ? { 'x-razorpay-event-id': eventId } : {}) },
+        body: raw,
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const captured = (linkRef, payId, amount, extra = {}) => ({
+      entity: 'event', account_id: SIM, event: 'payment.captured', created_at: Math.floor(Date.now() / 1000),
+      payload: { payment: { entity: { id: payId, amount, currency: 'INR', status: 'captured', method: 'upi', international: false, fee: 5900, tax: 900, created_at: Math.floor(Date.now() / 1000), notes: { crm_link: linkRef }, ...extra } } },
+    });
+    const refundEvt = (event, refundId, payId, amount, status) => ({
+      entity: 'event', account_id: SIM, event, created_at: Math.floor(Date.now() / 1000),
+      payload: { refund: { entity: { id: refundId, payment_id: payId, amount, currency: 'INR', status, notes: {} } } },
+    });
+
+    const simAcc = await cmd('payment_account.configure', {
+      provider: 'simulated', label: 'Commons simulated payments', mode: 'simulated', providerAccountId: SIM,
+      webhookSecretName: 'CRM_PAY_SIM_WEBHOOK', allowPartial: true,
+    });
+    const simId = simAcc.result.account.id;
+    const rzp = await cmd('payment_account.configure', { provider: 'razorpay', label: 'Razorpay (activation not approved)', mode: 'test', providerAccountId: 'acc_rzpCommons001' });
+    assert.equal(rzp.result.account.transportAvailable, false, 'Razorpay transport stays off without explicit activation');
+
+    const evPush = await requestJson('/api/sync/push', {
+      token: owner.token,
+      body: { changes: [{ id: 'demo_event_payments_lab', collection: 'tasks', ts: now + 40_000, patch: { boardId: boardByKey.events, title: 'Commons Payments Lab — Spring 2027', order: 'a2' } }] },
+    });
+    assert.ok(!evPush.rejected && !(evPush.rejectedItems?.length), 'Push payments lab event');
+    const labEd = (await cmd('edition.upsert', {
+      eventRecordId: 'demo_event_payments_lab', programmeSlug: 'tribal-habitat-workshop', title: 'Commons Payments Lab', capacity: 8, holdMinutes: 240,
+      maxGroupSize: 2, confirmBeforePayment: false, state: 'open', priceOptions: [{ id: 'std', label: 'Standard Seat', amountMinor: 250000, currency: 'INR', active: true }],
+    })).result.edition.id;
+    const book = async (personId, seats = 1) => {
+      const bk = (await cmd('booking.request', { editionId: labEd, bookerPersonId: personId, seats, priceOptionId: 'std' })).result.booking.id;
+      await cmd('booking.hold', { bookingId: bk });
+      return bk;
+    };
+    const link = async (bk, extra = {}, accountId = simId) =>
+      (await requestJson('/api/crm/commands/payment_link.create', { token: owner.token, body: { requestId: `demo_p5b_link_${randomUUID().slice(0, 8)}`, input: { accountId, objectType: 'booking', objectId: bk, currency: 'INR', ...extra } } }));
+
+    // Disabled provider: no link, no network.
+    const bkDisabled = await book('demo_person_9');
+    const disabledLink = await link(bkDisabled, {}, rzp.result.account.id);
+    assert.equal(disabledLink.ok, false, 'Disabled provider refuses link creation');
+
+    // 1. Successful simulated payment, with a duplicate delivery and an invalid signature.
+    const bkPaid = await book('demo_person_5');
+    const lPaid = (await link(bkPaid)).result.link;
+    assert.equal(lPaid.state, 'issued');
+    assert.equal((await hook(captured(lPaid.id, 'pay_DemoCommons0001', 250000), { secret: 'not-the-secret' })).status, 401, 'Invalid signature refused');
+    assert.equal((await hook(captured(lPaid.id, 'pay_DemoCommons0001', 250000), { eventId: 'evt_demo_paid_01' })).status, 200);
+    assert.equal((await hook(captured(lPaid.id, 'pay_DemoCommons0001', 250000), { eventId: 'evt_demo_paid_01' })).body.duplicate, true, 'Duplicate event deduplicated');
+    assert.equal((await hook(captured(lPaid.id, 'pay_DemoCommons0001', 250000), { eventId: 'evt_demo_paid_02' })).body.outcome, 'duplicate_payment', 'Same payment under a new event id');
+
+    // 2. Partial receipts on a partial-collection link (two seats).
+    const bkPart = await book('demo_person_6', 2);
+    const lPart = (await link(bkPart, { acceptPartial: true, firstMinPartialMinor: 100000 })).result.link;
+    assert.equal(lPart.amountMinor, 500000, 'Link for the authoritative outstanding amount (2 seats)');
+    await hook(captured(lPart.id, 'pay_DemoCommons0002', 200000), { eventId: 'evt_demo_part_01' });
+    const afterFirst = await requestJson(`/api/crm/read/payments?objectType=booking&objectId=${bkPart}`, { method: 'GET', token: owner.token });
+    assert.equal(afterFirst.links[0].state, 'partially_paid', 'First partial receipt');
+    await hook(captured(lPart.id, 'pay_DemoCommons0006', 300000), { eventId: 'evt_demo_part_02' });
+
+    // 3. Late capture after the hold expired: paid without seat, review opened, no seat allocated.
+    const bkLate = await book('demo_person_7');
+    const lLate = (await link(bkLate)).result.link;
+    await fixture.sql(`UPDATE crm_bookings SET hold_expires_at = ${Date.now() - 1000} WHERE id = '${bkLate}'`);
+    await fixture.sql(`UPDATE crm_allocations SET expires_at = ${Date.now() - 1000} WHERE booking_id = '${bkLate}'`);
+    await hook(captured(lLate.id, 'pay_DemoCommons0003', 250000), { eventId: 'evt_demo_late_01' });
+
+    // 4. Unmatched payment (CRM reference that matches no link): deferred, then held for review.
+    await hook(captured('cpl_demoUnknownReference01', 'pay_DemoCommons0004', 250000), { eventId: 'evt_demo_unm_01' });
+    await fixture.sql(`UPDATE crm_payment_events SET attempts = 5, next_attempt_at = 0 WHERE event_key = 'evt_demo_unm_01'`);
+    await cmd('payments.process_now', { maxItems: 3 });
+
+    // 5. International payment held without ledger effect (O-14).
+    const bkIntl = await book('demo_person_8');
+    const lIntl = (await link(bkIntl)).result.link;
+    await hook(captured(lIntl.id, 'pay_DemoCommons0005', 250000, { international: true }), { eventId: 'evt_demo_intl_01' });
+
+    // 6. Refund recovery: created → processed (reordered stale created ignored) → dual-controlled refund cites it once.
+    await hook(refundEvt('refund.created', 'rfnd_DemoCommons001', 'pay_DemoCommons0001', 50000, 'pending'), { eventId: 'evt_demo_rf_01' });
+    await hook(refundEvt('refund.processed', 'rfnd_DemoCommons001', 'pay_DemoCommons0001', 50000, 'processed'), { eventId: 'evt_demo_rf_02' });
+    await hook(refundEvt('refund.created', 'rfnd_DemoCommons001', 'pay_DemoCommons0001', 50000, 'pending'), { eventId: 'evt_demo_rf_03' });
+    const rq = (await cmd('refund.request', { objectType: 'booking', objectId: bkPaid, amountMinor: 50000, currency: 'INR', reason: 'Partial withdrawal (fictional)' })).result.refundRequest.id;
+    await cmd('refund.decide', { refundRequestId: rq, decision: 'approve', note: 'Independent approval (fictional)' }, createdUsers.arun.token);
+    const issued = await cmd('refund.issue', { refundRequestId: rq, providerRefundId: 'rfnd_DemoCommons001', evidenceRef: 'provider refund' });
+    assert.equal(issued.ok, true, 'Refund recorded once against processed provider evidence');
+
+    // 7. Ambiguous creation outcome: provider timed out after creating; recovery finds it by reference.
+    await cmd('payment_account.configure', {
+      accountId: simId, provider: 'simulated', label: 'Commons simulated payments', mode: 'simulated', providerAccountId: SIM,
+      webhookSecretName: 'CRM_PAY_SIM_WEBHOOK', allowPartial: true, simulatedBehavior: 'timeout_after_create',
+    });
+    const bkAmb = await book('demo_person_10');
+    const lAmb = (await link(bkAmb)).result.link;
+    assert.equal(lAmb.state, 'creating', 'Ambiguous creation stays creating');
+    await fixture.sql(`UPDATE crm_payment_links SET next_check_at = 0 WHERE id = '${lAmb.id}'`);
+    await cmd('payments.process_now', { maxItems: 3 });
+    await cmd('payment_account.configure', {
+      accountId: simId, provider: 'simulated', label: 'Commons simulated payments', mode: 'simulated', providerAccountId: SIM,
+      webhookSecretName: 'CRM_PAY_SIM_WEBHOOK', allowPartial: true, simulatedBehavior: 'ok',
+    });
+
+    const pay = await requestJson('/api/crm/read/payments', { method: 'GET', token: owner.token });
+    const kinds = pay.reviews.filter((r) => r.status === 'open').map((r) => r.kind);
+    for (const k of ['late_payment', 'unmatched_payment', 'residency_unverified']) assert.ok(kinds.includes(k), `Open review ${k}`);
+    assert.equal(pay.links.find((l) => l.id === lAmb.id).state, 'issued', 'Ambiguous link recovered by reference');
+    assert.equal(pay.links.find((l) => l.id === lPart.id).state, 'paid', 'Partial link fully collected');
+    assert.equal(pay.providerPayments.filter((p) => p.providerPaymentId === 'pay_DemoCommons0001').length, 1, 'One identity per payment');
+    assert.equal(pay.settlementsRecorded, false);
+
+    const { context: p5bCtx, page: p5b } = await openAuthedPage(browser, owner, { viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+    await p5b.goto(fixture.base + '/crm/money');
+    await p5b.getByRole('tab', { name: 'Payment links & review' }).click();
+    await expect(p5b.getByTestId('payment-review-queue')).toBeVisible({ timeout: 15_000 });
+    await expect(p5b.getByText('Payment arrived after the place or membership closed').first()).toBeVisible();
+    assert.equal(await p5b.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Desktop payments panel overflow');
+    shots.paymentsDesktopLight = await capture(p5b, 'payments-desktop-light.png');
+    await p5bCtx.close();
+    const { context: p5bMobCtx, page: p5bMob } = await openAuthedPage(mobileBrowser, owner, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+    await p5bMob.goto(fixture.base + '/crm/money');
+    await p5bMob.getByRole('tab', { name: 'Payment links & review' }).click();
+    await expect(p5bMob.getByTestId('payment-links')).toBeVisible({ timeout: 15_000 });
+    assert.equal(await p5bMob.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Mobile payments panel overflow');
+    shots.paymentsMobileDark = await capture(p5bMob, 'payments-mobile-dark.png');
+    await p5bMobCtx.close();
+  }
+
   // Desktop & Mobile WebKit UI Walkthrough + Screenshots for Bookings, Money & Memberships
   const { context: p4DeskCtx, page: p4Desk } = await openAuthedPage(browser, owner, {
     viewport: { width: 1440, height: 900 },
@@ -1650,6 +1792,7 @@ try {
     p2MergeVerified: true,
     p3CommunicationsVerified: true,
     p4OperationsVerified: true,
+    p5bNativePaymentsVerified: true,
     shots,
   };
   writeFileSync(join(artifacts, 'ready.json'), JSON.stringify(evidence, null, 2));
