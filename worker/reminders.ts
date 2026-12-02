@@ -289,6 +289,8 @@ async function runRetention(env: { DB: D1Database }, now: number): Promise<void>
  * 2) due_soon + overdue reminders via date_index + reminder_sent dedupe,
  * 3) date_offset automation triggers,
  * 4) retention sweeps (rate_limits, stale submissions, old runs/notifs). */
+/** P5B: native payment recovery items per scheduled run (each gated by `hasD1Budget`). */
+const SCHEDULED_PAYMENT_RECOVERY_ITEMS=3;
 export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date.now()): Promise<void> {
   env=withWorkspaceContext(env);
   const events=async()=>{
@@ -339,11 +341,12 @@ export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date
         const {runCrmScheduledSweep}=await import('./crm/channels');
         await runCrmScheduledSweep(env as Env,Date.now());
       }
-      // P5B native payment recovery: one bounded item inside this existing phase (no new cron, phase or rotation
-      // change). A single existence probe when idle; never creates provider links.
+      // P5B native payment recovery: up to three bounded items inside this existing phase (no new cron, phase or
+      // rotation change); each item re-checks the remaining D1 budget. A single existence probe when idle; never
+      // creates provider links.
       if(isCrmEnabled(env as Env)&&hasD1Budget(env.DB,16)){
         const {nativePaymentRecoveryPending,recoverNativePayments}=await import('./crm/payments');
-        if(await nativePaymentRecoveryPending(env.DB,Date.now()))await recoverNativePayments(env as Env,Date.now(),1);
+        if(await nativePaymentRecoveryPending(env.DB,Date.now()))await recoverNativePayments(env as Env,Date.now(),SCHEDULED_PAYMENT_RECOVERY_ITEMS);
       }
     }},
   ];

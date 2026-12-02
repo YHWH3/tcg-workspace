@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../worker/auth';
 import { crmApi } from '../worker/crm';
 import { crmPaymentWebhooksApi } from '../worker/crm/paymentWebhooks';
-import { executeLinkCreate, processPaymentEvent, recoverNativePayments } from '../worker/crm/payments';
+import { executeLinkCreate, nativePaymentRecoveryPending, processPaymentEvent, recoverNativePayments } from '../worker/crm/payments';
+import { D1BudgetExhausted, d1BudgetRemaining, withD1Budget } from '../worker/d1budget';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { openAuditFixture, ctx, type AuditFixture } from './audit-fixture';
+import { normalizeProviderEvent as normalize } from '../shared/crm/payments';
 
 /*
  * P5B (crm-p5b-v1) native payments against real D1 (Miniflare) with the simulated, local-test-only provider.
@@ -132,7 +135,9 @@ function captureBody(o: {
         id: o.payId, amount: o.amount, currency: o.currency ?? 'INR', status: 'captured', method: 'upi',
         ...(o.international === null ? {} : { international: o.international ?? false }),
         fee: 2360, tax: 360, created_at: 1764660000, order_id: null,
-        notes: o.notesLink === null ? {} : { crm_link: o.notesLink ?? o.linkRef },
+        // Razorpay's documented standard-link payload carries `notes: []` on the payment (notes are not reliably
+        // copied from the link); notes are set only where a test exercises that path explicitly.
+        notes: o.notesLink ? { crm_link: o.notesLink } : [],
       },
     },
   };
@@ -605,5 +610,127 @@ describe('P5B transport activation and read service', () => {
     await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureMEM001', amount: 50000 }), { eventId: 'evt_mem_000001' });
     const row = await fx!.db.prepare(`SELECT state, payment_status, member_identifier FROM crm_memberships WHERE id = ?`).bind(mem).first();
     expect(row).toEqual({ state: 'awaiting_contribution', payment_status: 'paid', member_identifier: null });
+  });
+});
+
+describe('P5B concurrency, membership periods and resource budgets', () => {
+  it('lets exactly one of two concurrent link creations for the same booking win', async () => {
+    await open();
+    const acc = await account();
+    const bk = await heldBooking(await edition());
+    const [a, b] = await Promise.all([createLink(acc, bk), createLink(acc, bk)]);
+    const results = [a.json, b.json];
+    expect(results.filter((r) => r.ok === true)).toHaveLength(1);
+    expect(results.find((r) => r.ok === false)).toMatchObject({ error: 'stale' });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_links WHERE object_id = ? AND state IN ('creating','issued','partially_paid','cancelling')`, bk)).toBe(1);
+  });
+
+  it('collects a renewal through a link without touching frozen membership periods or renewing by itself', async () => {
+    await open();
+    const acc = await account();
+    const scheme = (await cmd('membership_scheme.upsert', 'owner1', {
+      slug: 'roots-p5b-renew', name: 'Common Roots (fictional)', contributionAmountMinor: 50000, currency: 'INR', validityDays: 365,
+      renewalNoticeDays: 30, identifierPrefix: 'CR', identifierDigits: 4, active: true,
+    })).json.result.scheme.id;
+    const mem = (await cmd('membership.apply', 'owner1', { schemeId: scheme, personId: 'p_mem' })).json.result.membership.id;
+    await cmd('membership.decide', 'owner1', { membershipId: mem, decision: 'approve', reason: 'Fictional approval' });
+    await cmd('membership.issue_request', 'fin1', { membershipId: mem });
+    await cmd('ledger.record_receipt', 'fin1', { objectType: 'membership', objectId: mem, amountMinor: 50000, currency: 'INR', evidenceKind: 'bank_reference', evidenceRef: 'UTR-ROOTS-P1' });
+    expect((await cmd('membership.activate', 'owner1', { membershipId: mem })).json).toMatchObject({ ok: true });
+    await fx!.db.prepare(`UPDATE crm_memberships SET valid_until = ? WHERE id = ?`).bind(Date.now() + 5 * 86_400_000, mem).run();
+    const periodsBefore = await fx!.db.prepare(`SELECT id, period_number, required_amount_minor, valid_from, valid_until, status FROM crm_membership_periods WHERE membership_id = ? ORDER BY period_number`).bind(mem).all();
+    expect(periodsBefore.results).toHaveLength(1);
+    const memBefore = await fx!.db.prepare(`SELECT state, valid_until, period_count FROM crm_memberships WHERE id = ?`).bind(mem).first();
+
+    expect((await cmd('membership.issue_request', 'fin1', { membershipId: mem })).json).toMatchObject({ ok: true });
+    const link = (await cmd('payment_link.create', 'fin1', { accountId: acc, objectType: 'membership', objectId: mem, currency: 'INR' })).json.result.link;
+    expect(link).toMatchObject({ state: 'issued', amountMinor: 50000 });
+    await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureRENEW1', amount: 50000 }), { eventId: 'evt_renew_00001' });
+
+    const periodsAfter = await fx!.db.prepare(`SELECT id, period_number, required_amount_minor, valid_from, valid_until, status FROM crm_membership_periods WHERE membership_id = ? ORDER BY period_number`).bind(mem).all();
+    expect(periodsAfter.results).toEqual(periodsBefore.results);
+    const memAfter = await fx!.db.prepare(`SELECT state, valid_until, period_count, payment_status FROM crm_memberships WHERE id = ?`).bind(mem).first<Record<string, unknown>>();
+    expect({ state: memAfter!.state, valid_until: memAfter!.valid_until, period_count: memAfter!.period_count }).toEqual(memBefore);
+    expect(memAfter!.payment_status).toBe('paid');
+    // Renewal stays a separate human decision, now backed by the recorded contribution.
+    expect((await cmd('membership.renew', 'owner1', { membershipId: mem })).json).toMatchObject({ ok: true });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_membership_periods WHERE membership_id = ? AND status = 'active'`, mem)).toBe(2);
+  });
+
+  it('processes a capture webhook and drains a realistic backlog inside the 45-call D1 budget', async () => {
+    await open();
+    const acc = await account();
+    const ed = await edition(30, 600);
+    const links: { id: string; bk: string }[] = [];
+    for (let i = 0; i < 12; i++) {
+      const bk = await heldBooking(ed, i % 2 ? 'p_ravi' : 'p_asha');
+      links.push({ id: (await createLink(acc, bk)).json.result.link.id, bk });
+    }
+    // One signed capture end to end under the per-request budget.
+    const env = withD1Budget({ ...fx!.env });
+    const before = d1BudgetRemaining(env.DB);
+    const first = captureBody({ linkRef: links[0]!.id, plink: await plinkOf(links[0]!.id), payId: 'pay_FixtureBUDG00', amount: 100000 });
+    const raw = JSON.stringify(first);
+    const res = await crmPaymentWebhooksApi.request(`/${acc}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', WH_SECRET).update(raw).digest('hex'), 'x-razorpay-event-id': 'evt_budget_00000' },
+      body: raw,
+    }, env, ctx);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Record<string, unknown>).outcome).toBe('recorded');
+    const webhookCalls = before - d1BudgetRemaining(env.DB);
+
+    // Backlog: 11 native captures, 20 events from another system's links, 20 bare captures without CRM markers.
+    const t0 = Date.now();
+    const stmts: D1PreparedStatement[] = [];
+    const queue = (key: string, body: unknown) => {
+      const facts = JSON.stringify(normalize(body));
+      stmts.push(fx!.db.prepare(`INSERT INTO crm_payment_events (id, account_id, event_key, body_sha256, event_type, facts_json, state, attempts, received_at) VALUES (?, ?, ?, ?, ?, ?, 'received', 0, ?)`)
+        .bind(`pev_bk${key}`, acc, key, key, (body as { event: string }).event, facts, t0));
+    };
+    for (let i = 1; i < 12; i++) queue(`evt_bl_nat_${i}`, captureBody({ linkRef: links[i]!.id, plink: await plinkOf(links[i]!.id), payId: `pay_FixtureBL${String(i).padStart(4, '0')}`, amount: 100000 }));
+    for (let i = 0; i < 20; i++) queue(`evt_bl_oth_${i}`, captureBody({ linkRef: `RG-other-${i}`, plink: `plink_Other${String(i).padStart(6, '0')}`, payId: `pay_FixtureOT${String(i).padStart(4, '0')}`, amount: 7500 }));
+    for (let i = 0; i < 20; i++) queue(`evt_bl_bare_${i}`, captureBody({ event: 'payment.captured', linkRef: null, plink: null, payId: `pay_FixtureBR${String(i).padStart(4, '0')}`, amount: 7500 }));
+    await fx!.db.batch(stmts);
+
+    // Scheduled path: up to three items per 15-minute tick (each budget-gated), a fresh 45-call budget per invocation.
+    let t = t0;
+    let ticks = 0;
+    let maxCalls = 0;
+    while (ticks < 400) {
+      const tick = withD1Budget({ ...fx!.env });
+      const b0 = d1BudgetRemaining(tick.DB);
+      t += 15 * 60_000;
+      try {
+        if (!(await nativePaymentRecoveryPending(tick.DB, t))) break;
+        await recoverNativePayments(tick, t, 3);
+      } catch (err) {
+        if (err instanceof D1BudgetExhausted) throw new Error(`budget exhausted on tick ${ticks}`);
+        throw err;
+      }
+      maxCalls = Math.max(maxCalls, b0 - d1BudgetRemaining(tick.DB));
+      ticks++;
+      if ((await count(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE state = 'received'`)) === 0) break;
+    }
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE state = 'received'`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE evidence_kind = 'provider_event'`)).toBe(12);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_payments`)).toBe(12); // other systems' payments never stored
+    expect(maxCalls).toBeLessThanOrEqual(43);
+
+    // "Process waiting events" with up to five items fits one request budget.
+    for (let i = 0; i < 5; i++) {
+      await fx!.db.prepare(`INSERT INTO crm_payment_events (id, account_id, event_key, body_sha256, event_type, facts_json, state, attempts, received_at) VALUES (?, ?, ?, ?, 'payment_link.paid', ?, 'received', 0, ?)`)
+        .bind(`pev_pn${i}`, acc, `evt_pn_${i}`, `h${i}`, JSON.stringify(normalize(captureBody({ linkRef: `RG-pn-${i}`, plink: `plink_Pnow${String(i).padStart(6, '0')}`, payId: `pay_FixturePN${String(i).padStart(4, '0')}`, amount: 1 }))), t).run();
+    }
+    const pn = withD1Budget({ ...fx!.env });
+    const p0 = d1BudgetRemaining(pn.DB);
+    const pnSummary = await recoverNativePayments(pn, t + 1, 5);
+    const processNowCalls = p0 - d1BudgetRemaining(pn.DB);
+    expect(pnSummary.events).toBe(5);
+
+    const dir = '.artifacts/crm-p5b';
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(`${dir}/budget.json`, JSON.stringify({ budget: 45, webhookCaptureCalls: webhookCalls, backlogEvents: 51, scheduledTicks: ticks, maxCallsPerScheduledTick: maxCalls, processNowFiveEventsCalls: processNowCalls }, null, 2));
+    expect(webhookCalls).toBeLessThanOrEqual(40);
   });
 });

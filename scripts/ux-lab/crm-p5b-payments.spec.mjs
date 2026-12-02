@@ -2,7 +2,7 @@
 // provider events (capture, international hold, invalid signature), review resolution, disabled-provider state,
 // 320px reflow, 200% text and WCAG 2.2 AA via health(). Runs only in `npm run qa:ux -- --crm-p5b` (simulated provider,
 // local-test only, disposable fixture). Functional and accessibility evidence only: no pixel baselines (A-28).
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { test, expect, health, request, fixture } from './support.mjs';
 import { navigateReady } from '../navigation-ready.mjs';
 
@@ -57,11 +57,14 @@ async function webhook(accountId, body, { secret = WEBHOOK_SECRET, eventId } = {
   });
   return res.status;
 }
-// `payment.captured` carrying the CRM link reference in its notes (as the provider echoes them).
+// Documented `payment_link.paid` shape (payment_link entity with reference_id; payment notes []). The simulated
+// provider's link id is deterministic: plink_sim + sha256('sim-link:' + reference)[0..16].
+const simPlink = (ref) => `plink_sim${createHash('sha256').update(`sim-link:${ref}`).digest('hex').slice(0, 16)}`;
 const capture = (linkId, payId, amount, international = false) => ({
-  entity: 'event', account_id: SIM_ACCOUNT, event: 'payment.captured', created_at: 1764660001,
+  entity: 'event', account_id: SIM_ACCOUNT, event: 'payment_link.paid', contains: ['payment_link', 'order', 'payment'], created_at: 1764660001,
   payload: {
-    payment: { entity: { id: payId, amount, currency: 'INR', status: 'captured', method: 'upi', international, fee: 2360, tax: 360, created_at: 1764660000, notes: { crm_link: linkId } } },
+    payment_link: { entity: { id: simPlink(linkId), reference_id: linkId, status: 'paid', amount, currency: 'INR' } },
+    payment: { entity: { id: payId, amount, currency: 'INR', status: 'captured', method: 'upi', international, fee: 2360, tax: 360, created_at: 1764660000, notes: [] } },
   },
 });
 

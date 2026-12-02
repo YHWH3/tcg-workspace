@@ -50,15 +50,35 @@ whichever path records it.
   - Responses MUST be validated (link id format, reference, amount, currency, short URL host `rzp.io`/`rzp.in`).
   - A 4xx mentioning the reference/duplicate, any 429/5xx, timeouts and network failures are **unknown** outcomes.
 
-Official documentation verified on 2 Dec 2026 (fetched pages: Payment Links create and fetch-all, webhook
-validation, webhook best practices; the fetcher was served the `/docs/us/` variant, so India-specific INR fields must
-be re-read before activation, see §11):
-`reference_id` is unique per link and at most 40 characters; links are valid for at most six months; `accept_partial`
-defaults to false and requires `first_min_partial_amount`; links can be fetched by `reference_id`;
-`X-Razorpay-Signature` is the HMAC-SHA256 of the raw body with the webhook secret and the body must not be parsed
-first; `x-razorpay-event-id` is unique per event; delivery is at-least-once and unordered; any non-2xx is retried with
-exponential backoff for 24 hours after which the webhook is disabled; a delivery not answered within 5 seconds is
-treated as failed; retries of older events may be signed with the previous secret.
+Official Razorpay documentation checked on 2 Dec 2026:
+
+**Verified** (India pages unless noted):
+- Payment Links create and fetch-all (served as the `/docs/us/` variant): `reference_id` is unique per link, ≤ 40
+  characters; links valid ≤ six months; `accept_partial` defaults to false and needs `first_min_partial_amount`; links
+  can be fetched by `reference_id`.
+- Cancel: `POST /v1/payment_links/:id/cancel` returns the link with `status: cancelled`; cancelling a paid, partially
+  paid, expired or cancelled link is a 400, as is a concurrent update ("an update is already in progress"). Link
+  statuses are `created`, `partially_paid`, `expired`, `cancelled`, `paid`.
+- Payment Links webhooks: `payment_link.paid` and `payment_link.partially_paid` contain the `payment_link` entity
+  (with `id`, `reference_id`, `order_id`), the `order` and the `payment` entity (`id`, `amount`, `currency`,
+  `status: captured`, `international`, `fee`, `tax`, `order_id`, `method`); `payment_link.expired|cancelled` contain the
+  link only. In the documented standard-link example the payment's `notes` is `[]`: link notes are **not** reliably
+  copied to the payment, so captures are matched by the link `reference_id`.
+- Refund webhooks: `refund.created|processed|failed` carry the refund entity (`id`, `payment_id`, `amount`, `currency`,
+  `status`); the documented `refund.created` example already has `status: processed` (instant refunds), which is
+  treated as processed.
+- Webhook validation and best practices: `X-Razorpay-Signature` is HMAC-SHA256 of the raw body with the webhook secret
+  and the body must not be parsed first; retries of older events may be signed with the previous secret;
+  `x-razorpay-event-id` is unique per event; delivery is at-least-once and unordered; any non-2xx is retried with
+  exponential backoff for 24 hours, after which the webhook is disabled; deliveries not answered within 5 seconds count
+  as failed.
+
+**Not verified** (taken from Rebirth's released client or assumed; activation checks under O-32):
+- whether the create response includes `order_id` (needed only to match a bare `payment.captured`; without it such an
+  event is deferred and then ignored, and the `payment_link.paid` event records the payment);
+- error `reason`/`description` wording used to classify a 4xx as definite;
+- `payment.captured` payloads for link payments (assumed to lack the `payment_link` entity);
+- rate limits (429 is treated as an unknown outcome).
 
 ## 4. Native payment links
 
@@ -122,7 +142,7 @@ Processing (lease per event, attempt recorded before work, exponential backoff, 
 Only `status = captured` payment entities from verified events count. Redirects, callbacks, screenshots, customer claims
 and cumulative link totals are never evidence.
 
-Matching order: link reference, provider link id, payment notes `crm_link`, provider order id. A link belonging to
+Matching order: link reference, provider link id, payment notes `crm_link` (when present; not reliable per the documentation), provider order id. A link belonging to
 another account, or a reference/provider-id disagreement, is a `payment_identity_conflict`.
 
 Classification (`classifyCapture`, pure):
@@ -200,5 +220,8 @@ Approval, execution, refunds and link creation stay human-only.
 | O-22 | Rebirth synchronisation stays disabled | Unchanged (P5A-R) |
 | O-31 | Read service prepared; no AI exposure | Owner approval |
 
-Recovery runs inside the existing last scheduler phase (one item per run, guarded by a single existence probe), plus
-the human "process now" command. No new cron, queue, Worker or paid service.
+Recovery runs inside the existing last scheduler phase (up to three items per run, each gated by the remaining D1
+budget, behind a single existence probe), plus the human "process now" command (up to five items). Measured
+(`tests/crm-p5b-native-payments-d1.test.ts`, `.artifacts/crm-p5b/budget.json`): a signed capture webhook end to end
+uses 15 of 45 binding calls; a scheduled run stays at or below the budget; five events through "process now" fit one
+request. Normal events are applied inline when received; scheduled recovery only matters after failures or outages. No new cron, queue, Worker or paid service.

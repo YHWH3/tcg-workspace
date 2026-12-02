@@ -1601,9 +1601,15 @@ try {
       });
       return { status: res.status, body: await res.json() };
     };
+    // Documented `payment_link.paid` shape: payment_link entity (reference_id) + payment entity (notes: []).
+    // The simulated provider's link id is deterministic: plink_sim + sha256('sim-link:' + reference)[0..16].
+    const simPlink = (ref) => `plink_sim${createHash('sha256').update(`sim-link:${ref}`).digest('hex').slice(0, 16)}`;
     const captured = (linkRef, payId, amount, extra = {}) => ({
-      entity: 'event', account_id: SIM, event: 'payment.captured', created_at: Math.floor(Date.now() / 1000),
-      payload: { payment: { entity: { id: payId, amount, currency: 'INR', status: 'captured', method: 'upi', international: false, fee: 5900, tax: 900, created_at: Math.floor(Date.now() / 1000), notes: { crm_link: linkRef }, ...extra } } },
+      entity: 'event', account_id: SIM, event: 'payment_link.paid', contains: ['payment_link', 'order', 'payment'], created_at: Math.floor(Date.now() / 1000),
+      payload: {
+        payment_link: { entity: { id: simPlink(linkRef), reference_id: linkRef, status: 'paid', amount, currency: 'INR' } },
+        payment: { entity: { id: payId, amount, currency: 'INR', status: 'captured', method: 'upi', international: false, fee: 5900, tax: 900, created_at: Math.floor(Date.now() / 1000), notes: [], ...extra } },
+      },
     });
     const refundEvt = (event, refundId, payId, amount, status) => ({
       entity: 'event', account_id: SIM, event, created_at: Math.floor(Date.now() / 1000),
