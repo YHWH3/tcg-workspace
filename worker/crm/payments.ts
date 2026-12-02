@@ -25,9 +25,8 @@ import {
 
 /*
  * P5B native payment service (crm-p5b-v1 §4–§7). No function here is reachable by an unauthenticated caller except
- * through the signature-verified webhook route; provider effects commit only to server-only CRM tables. The Person
- * record's `_crm_payment_status` projection is NOT written from provider evidence (no human actor): it catches up at
- * the next human money command. Authoritative state is always the CRM tables.
+ * through the signature-verified webhook route. Provider effects commit only to server-only CRM tables, which
+ * supply current payment status to the Person overview and other finance reads.
  */
 
 export const LINK_LEASE_MS = 60_000;
@@ -543,6 +542,9 @@ async function applyCapture(
   const db = env.DB;
   const p = facts.payment!;
   if (p.status !== 'captured') return { state: 'ignored', outcome: `payment_${p.status}` };
+  // A bare capture with no correlation key cannot gain linkage on retry. The separate link event,
+  // which contains the necessary evidence, can record the payment when it arrives.
+  if (!facts.link && !p.notesLinkId && !p.orderId) return { state: 'ignored', outcome: 'payment_not_native' };
 
   const existing = await db
     .prepare(`SELECT * FROM crm_provider_payments WHERE provider = ? AND provider_payment_id = ?`)
@@ -551,6 +553,8 @@ async function applyCapture(
   if (existing) {
     if (existing.amount_minor !== p.amountMinor || existing.currency !== p.currency || existing.account_id !== account.id) {
       await db.batch([
+        markEventStmt(db, event, 'review', 'payment_identity_conflict', now),
+        changesOneFence(db),
         openReviewStmt(
           db,
           {
@@ -593,6 +597,8 @@ async function applyCapture(
     if (!identityConflict && !nativeMarked) return { state: 'ignored', outcome: 'payment_not_native' };
     const kind: PaymentReviewKind = identityConflict ? 'payment_identity_conflict' : 'unmatched_payment';
     await db.batch([
+      markEventStmt(db, event, 'review', kind, now),
+      changesOneFence(db),
       db
         .prepare(
           `INSERT INTO crm_provider_payments
@@ -617,7 +623,6 @@ async function applyCapture(
         },
         now,
       ),
-      markEventStmt(db, event, 'review', kind, now),
     ]);
     return { state: 'review', outcome: kind };
   }
@@ -744,14 +749,18 @@ async function applyCapture(
     );
   }
   const outcome = cls.disposition === 'ledger' ? (cls.reviews.length ? 'recorded_with_review' : 'recorded') : cls.reviews[0]!;
-  stmts.push(markEventStmt(db, event, cls.disposition === 'ledger' ? 'applied' : 'review', outcome, now));
   if (link.state === 'creating') {
     stmts.push(resolveReviewsStmt(db, [`link_outcome_unknown:${link.id}`], 'Provider payment proves the link exists', now));
   }
   if (link.state === 'cancelling' && nextLinkState === 'paid') {
     stmts.push(resolveReviewsStmt(db, [`link_cancel_conflict:${link.id}`], 'The link was paid in full before it could be cancelled', now));
   }
-  await db.batch([...fences, ...stmts]);
+  await db.batch([
+    markEventStmt(db, event, cls.disposition === 'ledger' ? 'applied' : 'review', outcome, now),
+    changesOneFence(db),
+    ...fences,
+    ...stmts,
+  ]);
   return { state: cls.disposition === 'ledger' ? 'applied' : 'review', outcome };
 }
 
@@ -765,9 +774,9 @@ function markEventStmt(
   return db
     .prepare(
       `UPDATE crm_payment_events SET state = ?, outcome = ?, processed_at = ?, lease_until = NULL, next_attempt_at = NULL
-       WHERE id = ? AND state = 'received'`,
+       WHERE id = ? AND state = 'received' AND attempts = ?`,
     )
-    .bind(state, outcome.slice(0, 80), now, event.id);
+    .bind(state, outcome.slice(0, 80), now, event.id, event.attempts);
 }
 
 async function applyLinkClosure(
@@ -784,6 +793,8 @@ async function applyLinkClosure(
   if (!link || link.account_id !== account.id) return { state: 'ignored', outcome: 'link_not_native' };
   if (facts.link?.id && link.provider_link_id && link.provider_link_id !== facts.link.id) {
     await db.batch([
+      markEventStmt(db, event, 'review', 'provider_link_id_differs', now),
+      changesOneFence(db),
       openReviewStmt(
         db,
         { kind: 'payment_identity_conflict', dedupeKey: `payment_identity_conflict:link:${link.id}:${event.id}`, accountId: account.id, linkId: link.id, objectType: link.object_type, objectId: link.object_id },
@@ -797,6 +808,8 @@ async function applyLinkClosure(
     return { state: 'applied', outcome: `already_${link.state}` };
   }
   await db.batch([
+    markEventStmt(db, event, 'applied', `link_${closed}`, now),
+    changesOneFence(db),
     db
       .prepare(
         `UPDATE crm_payment_links
@@ -813,7 +826,6 @@ async function applyLinkClosure(
       `Provider reported the link ${closed}`,
       now,
     ),
-    markEventStmt(db, event, 'applied', `link_${closed}`, now),
   ]);
   return { state: 'applied', outcome: `link_${closed}` };
 }
@@ -859,8 +871,7 @@ async function applyRefundEvidence(
   const stmts: D1PreparedStatement[] = [];
   if (existing && (existing.amount_minor !== r.amountMinor || existing.provider_payment_id !== r.paymentId || existing.currency !== r.currency)) {
     stmts.push(openReviewStmt(db, { ...base, kind: 'payment_identity_conflict', dedupeKey: `payment_identity_conflict:${r.id}:${event.id}` }, now));
-    stmts.push(markEventStmt(db, event, 'review', 'refund_identity_conflict', now));
-    await db.batch(stmts);
+    await db.batch([markEventStmt(db, event, 'review', 'refund_identity_conflict', now), changesOneFence(db), ...stmts]);
     return { state: 'review', outcome: 'refund_identity_conflict' };
   }
   if (r.currency !== pay.currency) {
@@ -913,8 +924,7 @@ async function applyRefundEvidence(
     stmts.push(openReviewStmt(db, { ...base, kind: 'refund_terminal_conflict', dedupeKey: `refund_exceeds_payment:${r.id}`, detail: { paymentAmountMinor: pay.amount_minor } }, now));
   }
   const outcome = merged.conflict ? 'refund_terminal_conflict' : `refund_${merged.status}`;
-  stmts.push(markEventStmt(db, event, merged.conflict ? 'review' : 'applied', outcome, now));
-  await db.batch(stmts);
+  await db.batch([markEventStmt(db, event, merged.conflict ? 'review' : 'applied', outcome, now), changesOneFence(db), ...stmts]);
   return { state: merged.conflict ? 'review' : 'applied', outcome };
 }
 
@@ -930,13 +940,14 @@ export async function processPaymentEvent(env: Env, eventId: string, now: number
   const db = env.DB;
   const event = await db.prepare(`SELECT * FROM crm_payment_events WHERE id = ?`).bind(eventId).first<PaymentEventRow>();
   if (!event || event.state !== 'received') return null;
-  if (event.lease_until !== null && event.lease_until > now) return null;
+  if ((event.lease_until ?? 0) > now || (event.next_attempt_at ?? 0) > now) return null;
   const claimed = await db
     .prepare(
       `UPDATE crm_payment_events SET attempts = attempts + 1, lease_until = ?, next_attempt_at = ?
-       WHERE id = ? AND state = 'received' AND attempts = ? AND COALESCE(lease_until, 0) <= ?`,
+       WHERE id = ? AND state = 'received' AND attempts = ?
+         AND COALESCE(lease_until, 0) <= ? AND COALESCE(next_attempt_at, 0) <= ?`,
     )
-    .bind(now + EVENT_LEASE_MS, now + backoffMs(event.attempts), event.id, event.attempts, now)
+    .bind(now + EVENT_LEASE_MS, now + backoffMs(event.attempts), event.id, event.attempts, now, now)
     .run();
   if (!claimed.meta.changes) return null;
   const leased: PaymentEventRow = { ...event, attempts: event.attempts + 1, lease_until: now + EVENT_LEASE_MS };
@@ -964,8 +975,9 @@ export async function processPaymentEvent(env: Env, eventId: string, now: number
     let result: EventApplyOutcome;
     if (facts.invalid.length > 0) {
       await db.batch([
-        openReviewStmt(db, { kind: 'payment_identity_conflict', dedupeKey: `malformed:${event.id}`, accountId: account.id, detail: { invalid: facts.invalid.join(',') } }, now),
         markEventStmt(db, leased, 'review', 'malformed_entity', now),
+        changesOneFence(db),
+        openReviewStmt(db, { kind: 'payment_identity_conflict', dedupeKey: `malformed:${event.id}`, accountId: account.id, detail: { invalid: facts.invalid.join(',') } }, now),
       ]);
       return { state: 'review', outcome: 'malformed_entity' };
     }
@@ -1000,6 +1012,22 @@ export interface PaymentRecoverySummary {
   staleLinks: number;
 }
 
+const DUE_EVENTS = `FROM crm_payment_events
+  WHERE state = 'received' AND COALESCE(next_attempt_at, received_at) <= ? AND COALESCE(lease_until, 0) <= ?`;
+const DUE_LINKS = `FROM crm_payment_links
+  WHERE ((state = 'creating' AND attempts > 0) OR state = 'cancelling')
+    AND COALESCE(next_check_at, created_at) <= ? AND COALESCE(lease_until, 0) <= ?`;
+const STALE_LINKS = `FROM crm_payment_links l
+  LEFT JOIN crm_bookings b ON l.object_type = 'booking' AND b.id = l.object_id
+  LEFT JOIN crm_memberships m ON l.object_type = 'membership' AND m.id = l.object_id
+  WHERE ((l.state IN ('issued', 'partially_paid')
+          AND (b.state IN ('cancelled', 'expired', 'completed', 'paid_without_seat') OR m.state IN ('cancelled', 'declined')
+               OR b.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
+               OR m.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
+               OR l.expires_at <= ?))
+         OR (l.state = 'creating' AND l.attempts = 0 AND l.created_at <= ?))
+    AND NOT EXISTS (SELECT 1 FROM crm_payment_reviews r WHERE r.dedupe_key = 'stale_link:' || l.id)`;
+
 /**
  * One bounded recovery pass. Scheduled recovery reconciles only: it never creates a provider link (creation needs a
  * human; ambiguous creations are looked up by reference) and completes only already-authorised cancellations.
@@ -1010,52 +1038,27 @@ export async function recoverNativePayments(env: Env, now: number, maxItems: num
   const due = await db.batch([
     db
       .prepare(
-        `SELECT id FROM crm_payment_events
-         WHERE state = 'received' AND COALESCE(next_attempt_at, 0) <= ? AND COALESCE(lease_until, 0) <= ?
-         ORDER BY received_at ASC, id ASC LIMIT ?`,
+        `SELECT id, COALESCE(next_attempt_at, received_at) AS ready_at ${DUE_EVENTS}
+         ORDER BY ready_at, id LIMIT ?`,
       )
       .bind(now, now, maxItems),
     db
       .prepare(
-        `SELECT id, state FROM crm_payment_links
-         WHERE ((state = 'creating' AND attempts > 0) OR state = 'cancelling')
-           AND COALESCE(next_check_at, 0) <= ? AND COALESCE(lease_until, 0) <= ?
-         ORDER BY COALESCE(next_check_at, 0) ASC, id ASC LIMIT ?`,
+        `SELECT id, state, COALESCE(next_check_at, created_at) AS ready_at ${DUE_LINKS}
+         ORDER BY ready_at, id LIMIT ?`,
       )
       .bind(now, now, maxItems),
     // Open links whose obligation closed or is already covered: surfaced for a person, never auto-cancelled.
     db
       .prepare(
-        `SELECT l.id, l.account_id, l.object_type, l.object_id, l.amount_minor, l.currency FROM crm_payment_links l
-         LEFT JOIN crm_bookings b ON l.object_type = 'booking' AND b.id = l.object_id
-         LEFT JOIN crm_memberships m ON l.object_type = 'membership' AND m.id = l.object_id
-         WHERE ((l.state IN ('issued', 'partially_paid')
-                 AND (b.state IN ('cancelled', 'expired', 'completed', 'paid_without_seat') OR m.state IN ('cancelled', 'declined')
-                      OR b.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
-                      OR m.payment_status IN ('paid', 'overpaid', 'refund_pending', 'refunded')
-                      OR l.expires_at <= ?))
-                -- An intent whose creation never reached the provider (interrupted, or authority changed) blocks
-                -- collection until a person retries or cancels it.
-                OR (l.state = 'creating' AND l.attempts = 0 AND l.created_at <= ?))
-           AND NOT EXISTS (SELECT 1 FROM crm_payment_reviews r WHERE r.dedupe_key = 'stale_link:' || l.id)
-         LIMIT ?`,
+        `SELECT l.id, l.account_id, l.object_type, l.object_id, l.amount_minor, l.currency ${STALE_LINKS}
+         ORDER BY l.created_at, l.id LIMIT ?`,
       )
       .bind(now, now - ABANDONED_INTENT_MS, maxItems),
   ]);
-  const events = due[0]!.results as { id: string }[];
-  const links = due[1]!.results as { id: string; state: PaymentLinkState }[];
+  const events = due[0]!.results as { id: string; ready_at: number }[];
+  const links = due[1]!.results as { id: string; state: PaymentLinkState; ready_at: number }[];
   const stale = due[2]!.results as { id: string; account_id: string; object_type: 'booking' | 'membership'; object_id: string; amount_minor: number; currency: string }[];
-  for (const e of events) {
-    if (!hasD1Budget(db, 14)) return summary;
-    await processPaymentEvent(env, e.id, now);
-    summary.events += 1;
-  }
-  for (const l of links) {
-    if (!hasD1Budget(db, 10)) return summary;
-    if (l.state === 'creating') await executeLinkCreate(env, l.id, now, { allowCreate: false });
-    else await executeLinkCancel(env, l.id, now);
-    summary.links += 1;
-  }
   if (stale.length > 0 && hasD1Budget(db, 2)) {
     await db.batch(
       stale.map((s) =>
@@ -1077,6 +1080,22 @@ export async function recoverNativePayments(env: Env, now: number, maxItems: num
     );
     summary.staleLinks = stale.length;
   }
+  // Oldest-ready work wins across queues. A failed item backs off, while new events cannot displace a
+  // ready link indefinitely. Reserve enough binding calls before entering each individual operation.
+  const work = [...events, ...links].sort((a, b) => a.ready_at - b.ready_at || a.id.localeCompare(b.id));
+  for (const item of work) {
+    if (summary.events + summary.links >= maxItems) break;
+    if ('state' in item) {
+      if (!hasD1Budget(db, 10)) continue;
+      const outcome = item.state === 'creating'
+        ? await executeLinkCreate(env, item.id, now, { allowCreate: false })
+        : await executeLinkCancel(env, item.id, now);
+      if (outcome !== 'busy' && outcome !== 'not_applicable') summary.links += 1;
+    } else {
+      if (!hasD1Budget(db, 14)) continue;
+      if (await processPaymentEvent(env, item.id, now)) summary.events += 1;
+    }
+  }
   return summary;
 }
 
@@ -1085,12 +1104,11 @@ export async function nativePaymentRecoveryPending(db: D1Database, now: number):
   const row = await db
     .prepare(
       `SELECT
-         EXISTS (SELECT 1 FROM crm_payment_events WHERE state = 'received' AND COALESCE(next_attempt_at, 0) <= ?)
-         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE ((state = 'creating' AND attempts > 0) OR state = 'cancelling') AND COALESCE(next_check_at, 0) <= ?)
-         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE state IN ('issued', 'partially_paid'))
-         OR EXISTS (SELECT 1 FROM crm_payment_links WHERE state = 'creating' AND attempts = 0 AND created_at <= ?) AS pending`,
+         EXISTS (SELECT 1 ${DUE_EVENTS})
+         OR EXISTS (SELECT 1 ${DUE_LINKS})
+         OR EXISTS (SELECT 1 ${STALE_LINKS}) AS pending`,
     )
-    .bind(now, now, now - ABANDONED_INTENT_MS)
+    .bind(now, now, now, now, now, now - ABANDONED_INTENT_MS)
     .first<{ pending: number }>();
   return Number(row?.pending ?? 0) === 1;
 }

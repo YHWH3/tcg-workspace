@@ -1,10 +1,11 @@
 // P5A: bookings managed by an external source (Rebirth). Contract: docs/integrations/rebirth-bookings.md.
 // Read-only import of the source's bookings, participants and money; the team edits only coordination fields.
 // Consequential actions (refunds, transfers, balance links, capacity) stay in the source admin, linked from here.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, NavLink } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, useSearchParams } from 'react-router';
 import { AlertTriangle, CheckCircle2, CloudOff, ExternalLink, Link2, PauseCircle, PlayCircle, RefreshCw, Ticket, Users } from 'lucide-react';
 import type { CrmStatus } from '../../../../shared/crm/contracts';
+import { currencyMinorExponent } from '../../../../shared/crm/operations';
 import {
   EXT_ARRIVAL_LABELS,
   EXT_ARRIVAL_STATES,
@@ -24,6 +25,7 @@ import {
   EXT_COMPLETENESS_LABELS,
 } from '../../../../shared/crm/externalBookings';
 import { recordTitle } from '../../../core/records';
+import { useCrmStatus } from '../../../core/crmStatus';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { AdaptiveDialog } from '../../../core/ui';
@@ -136,10 +138,20 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export function ExternalBookingsView({ status }: { status: CrmStatus }) {
-  const isOffline = !useStore(onlineStore);
-  const [environment, setEnvironment] = useState<ExtEnvironment>('live');
+  const { revision } = useCrmStatus();
+  const online = useStore(onlineStore);
+  return <ExternalBookingsPage key={`${revision}:${online}`} status={status} isOffline={!online} />;
+}
+
+function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffline: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const requestedEnvironment = params.get('environment');
+  const requestedBooking = params.get('booking');
+  const linkedEnvironment = requestedEnvironment === 'test' || requestedEnvironment === 'live' ? requestedEnvironment : null;
+  const [chosenEnvironment, setEnvironment] = useState<ExtEnvironment>('live');
+  const environment = linkedEnvironment ?? chosenEnvironment;
   const [list, setList] = useState<ExtBookingsListResponse | null>(null);
-  const [eventId, setEventId] = useState<string>('');
+  const [eventId, setEventId] = useState(params.get('event') ?? '');
   const [report, setReport] = useState<ExtEventReportResponse | null>(null);
   const [reviews, setReviews] = useState<ExtReviewsResponse | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -150,32 +162,37 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const enabled = !!status.externalBookings;
+  const loadGeneration = useRef(0);
 
   const load = useCallback(async () => {
-    if (!enabled) return;
+    if (!enabled || isOffline) return;
+    const generation = ++loadGeneration.current;
     setLoading(true);
     setError(null);
     try {
       const l = await fetchExternalBookings({ source: SOURCE, environment });
-      setList(l);
-      const ev = eventId || l.events[0]?.sourceEventId || '';
-      if (ev !== eventId) setEventId(ev);
+      if (generation !== loadGeneration.current) return;
+      const ev = l.events.some((event) => event.sourceEventId === eventId) ? eventId : l.events[0]?.sourceEventId ?? '';
       const [r, rv] = await Promise.all([
         ev ? fetchExternalEventReport({ source: SOURCE, environment, event: ev }) : Promise.resolve(null),
         fetchExternalReviews(),
       ]);
+      if (generation !== loadGeneration.current) return;
+      setList(l);
       setReport(r);
       setReviews(rv);
-      if (!l.sources.some((s) => s.environment === environment) && l.sources[0]) setEnvironment(l.sources[0].environment);
+      if (ev !== eventId) setEventId(ev);
+      if (!linkedEnvironment && !l.sources.some((s) => s.environment === environment) && l.sources[0]) setEnvironment(l.sources[0].environment);
     } catch (e) {
-      if (!isIdentityChangedError(e)) setError(describeCommandError(e));
+      if (generation === loadGeneration.current && !isIdentityChangedError(e)) setError(describeCommandError(e));
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [enabled, environment, eventId]);
+  }, [enabled, environment, eventId, isOffline, linkedEnvironment]);
 
   useEffect(() => {
     void load();
+    return () => { loadGeneration.current += 1; };
   }, [load]);
 
   const bookings = useMemo(() => {
@@ -264,7 +281,13 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
           {(list?.sources.length ?? 0) > 1 && (
             <label className="flex items-center gap-2 text-sm">
               <span>Environment</span>
-              <select className="crm-select" value={environment} onChange={(e) => setEnvironment(e.target.value as ExtEnvironment)}>
+              <select className="crm-select" value={environment} onChange={(e) => {
+                setEnvironment(e.target.value as ExtEnvironment);
+                setEventId('');
+                setList(null);
+                setReport(null);
+                if (linkedEnvironment) setParams({}, { replace: true });
+              }}>
                 {list!.sources.map((s) => (
                   <option key={s.environment} value={s.environment}>{s.environment === 'live' ? 'Live' : 'Test'}</option>
                 ))}
@@ -416,11 +439,18 @@ export function ExternalBookingsView({ status }: { status: CrmStatus }) {
 
       {reviews && <ReviewsPanel reviews={reviews} canConfigure={!!list?.canConfigure} onChanged={(m) => { setNotice(m); void load(); }} onError={setError} />}
 
-      {selected && (
+      {!isOffline && (selected || requestedBooking) && (
         <ExternalBookingDialog
+          key={`${environment}:${selected ?? requestedBooking}`}
           environment={environment}
-          externalId={selected}
-          onClose={() => setSelected(null)}
+          externalId={(selected ?? requestedBooking)!}
+          onClose={() => {
+            setSelected(null);
+            if (requestedBooking) {
+              setEnvironment(environment);
+              setParams({}, { replace: true });
+            }
+          }}
           onChanged={() => void load()}
         />
       )}
@@ -545,7 +575,7 @@ function ReportCompleteness({ report }: { report: ExtEventReportResponse }) {
       <p className={`text-xs ${muted}`}>
         Source {freshness.sourceState === 'paused' ? 'paused: updates are kept by the source and not applied' : freshness.sourceState === 'active' ? 'receiving' : 'not yet heard from'}
         {' · '}last update {fmtTime(freshness.lastReceivedAt)} · places as of {fmtTime(freshness.eventObservedAt)}
-        {' · '}bank settlements {freshness.settlementsRecorded ? 'partly recorded' : 'not recorded by the source'}
+        {report.finance && <> · bank settlements {freshness.settlementsRecorded ? 'partly recorded' : 'not recorded by the source'}</>}
       </p>
     </section>
   );
@@ -553,6 +583,7 @@ function ReportCompleteness({ report }: { report: ExtEventReportResponse }) {
 
 function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
   const r = report.report;
+  const sourceMoney = (minor: number, currency: string) => money(minor, currency, report.currencyExponents[currency] ?? currencyMinorExponent(currency));
   return (
     <section aria-labelledby="ext-money" className={`${card} flex flex-col gap-3`}>
       <h2 id="ext-money" className="text-base font-semibold">Money (read-only, from the source)</h2>
@@ -576,15 +607,15 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
             {r.byCurrency.map((c) => (
               <tr key={c.currency} className="border-t border-[var(--crm-border)]">
                 <th scope="row" className="py-1.5 pr-3 font-medium">{c.currency}</th>
-                <td className="py-1.5 pr-3 tabular-nums">{money(c.agreedMinor, c.currency)}</td>
-                <td className="py-1.5 pr-3 tabular-nums">{money(c.capturedMinor, c.currency)}</td>
-                <td className="py-1.5 pr-3 tabular-nums">{money(c.refundedMinor, c.currency)}</td>
-                <td className="py-1.5 pr-3 tabular-nums">{money(c.creditMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{sourceMoney(c.agreedMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{sourceMoney(c.capturedMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{sourceMoney(c.refundedMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{sourceMoney(c.creditMinor, c.currency)}</td>
                 <td className="py-1.5 pr-3 tabular-nums">
-                  {money(c.owedTrackedMinor, c.currency)}
+                  {sourceMoney(c.owedTrackedMinor, c.currency)}
                   {c.collectionPausedBookings > 0 && (
                     <span className={`block text-xs ${muted}`}>
-                      of which {money(c.owedCollectionPausedMinor, c.currency)} paused in Rebirth ({c.collectionPausedBookings} {c.collectionPausedBookings === 1 ? 'booking' : 'bookings'}, refund needs a decision)
+                      of which {sourceMoney(c.owedCollectionPausedMinor, c.currency)} paused in Rebirth ({c.collectionPausedBookings} {c.collectionPausedBookings === 1 ? 'booking' : 'bookings'}, refund needs a decision)
                     </span>
                   )}
                   {c.owedUntrackedBookings > 0 && <span className={`block text-xs ${muted}`}>+ {c.owedUntrackedBookings} not tracked by the source</span>}
@@ -615,20 +646,20 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
               <tr key={c.currency} className="border-t border-[var(--crm-border)]">
                 <th scope="row" className="py-1.5 pr-3 font-medium">{c.currency}</th>
                 <td className="py-1.5 pr-3 tabular-nums">
-                  {money(c.onlineCapturedMinor, c.currency)}
+                  {sourceMoney(c.onlineCapturedMinor, c.currency)}
                   <span className={`block text-xs ${muted}`}>{c.onlinePayments} payments</span>
                 </td>
                 <td className="py-1.5 pr-3 tabular-nums">
-                  {money(c.bankRecordedMinor, c.currency)}
+                  {sourceMoney(c.bankRecordedMinor, c.currency)}
                   <span className={`block text-xs ${muted}`}>
                     {c.bankReceipts} receipts
-                    {c.bankDeductionsMinor.counted > 0 && ` · includes ${money(c.bankDeductionsMinor.minor, c.currency)} bank deductions absorbed`}
+                    {c.bankDeductionsMinor.counted > 0 && ` · includes ${sourceMoney(c.bankDeductionsMinor.minor, c.currency)} bank deductions absorbed`}
                     {c.bankDeductionsMinor.missing > 0 && ` · ${c.bankDeductionsMinor.missing} without deduction figures`}
                   </span>
                 </td>
-                <td className="py-1.5 pr-3 tabular-nums">{money(c.refundedMinor, c.currency)}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{sourceMoney(c.refundedMinor, c.currency)}</td>
                 <td className="py-1.5 pr-3 tabular-nums">
-                  {money(c.creditMinor, c.currency)}
+                  {sourceMoney(c.creditMinor, c.currency)}
                   {c.amountsUnavailableBookings > 0 && <span className={`block text-xs ${muted}`}>{c.amountsUnavailableBookings} bookings without amounts</span>}
                 </td>
               </tr>
@@ -639,6 +670,21 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
           </tbody>
         </table>
       </div>
+      {r.retainedByCurrency.length > 0 && (
+        <section aria-labelledby="ext-retained" className="space-y-1">
+          <h3 id="ext-retained" className="text-sm font-semibold">Retained funds from cancelled bookings</h3>
+          <p className={`text-xs ${muted}`}>Reviewed allocations from money already recorded by Rebirth.</p>
+          <dl className="grid gap-2 sm:grid-cols-2">
+            {r.retainedByCurrency.map(({ currency, retainedMinor }) => (
+              <div key={currency} className="text-sm">
+                <dt className={muted}>{currency}</dt>
+                <dd className="tabular-nums">{retainedMinor.counted ? sourceMoney(retainedMinor.minor, currency) : 'Not available'}</dd>
+                {retainedMinor.missing > 0 && <dd className={`text-xs ${muted}`}>{retainedMinor.missing} bookings without a current figure</dd>}
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
       <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
         <div>
           <dt className={`text-xs ${muted}`}>Razorpay's INR conversion of online payments (before settlement; not revenue)</dt>
@@ -656,7 +702,7 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
           <dt className={`text-xs ${muted}`}>Bank transfers received in another currency</dt>
           <dd>
             {r.transfersOtherCurrency.length
-              ? r.transfersOtherCurrency.map((t) => `${money(t.receivedMinor, t.currency)} (${t.count})`).join(' · ')
+              ? r.transfersOtherCurrency.map((t) => `${sourceMoney(t.receivedMinor, t.currency)} (${t.count})`).join(' · ')
               : 'None'}
           </dd>
         </div>
@@ -885,6 +931,7 @@ function ExternalBookingDialog({
                       ['Captured', b.money.capturedMinor],
                       ['Refunded', b.money.refundedMinor],
                       ['Credits', b.money.creditMinor],
+                      ...(b.status === 'cancelled' ? [['Retained funds', b.money.retainedMinor] as const] : []),
                     ] as const).map(([label, v]) => (
                       <div key={label}>
                         <dt className={`text-xs ${muted}`}>{label}</dt>

@@ -22,9 +22,8 @@ Systems:
   old branches `fix/rebirth-refund-integrity` (`3b5a0a2`) and local-only `b79fcc4` are superseded (website
   `docs/shared-ground/CORRECTIVE-RELEASE.md` §2; P5A-R checked each behaviour against `main`). The no-code workaround
   is no longer needed once the deployment is confirmed (§1.1).
-- **Webhook subscriptions (O-28).** The preflight found the live Razorpay webhook without `refund.created` and
-  `refund.failed`. Without them a refund pauses collection only once processed. Confirm both are subscribed before
-  relying on "collection paused" in Workspace.
+- **Webhook subscriptions (O-28).** The owner records that the release added `refund.created` and `refund.failed`.
+  Verify both signed outcomes in the isolated shadow before relying on collection-paused reports.
 - **Website-intake divergence (O-30)** is unrelated to bookings and does not block this integration.
 
 ## 0. Guarantees to re-check before each step
@@ -166,16 +165,21 @@ and appears in Workspace after the switch is released.
   previous code ignores the new columns).
 - Nothing in Razorpay, Resend, Cloudflare Access or DNS changes in either direction.
 
-## 7a. Activation blockers (P5A-R)
+## 7a. P6 shadow and activation checklist
 
-1. Owner decision O-22 (activation, finance access) and the read-only inventory in §1.
-2. Confirm the release deployment and migrations `0008`–`0010` (§1.1, §1.2).
-3. O-28: `refund.created` and `refund.failed` webhook subscriptions.
-4. Record the deployed trigger (§1.1). Accept the resulting cadence (about 65 minutes per change and N × 65 minutes
-   for a backfill under `* * * * *`; double under `*/2`) or decide, as a
-   separate website change with its own review and budget evidence, to give the Workspace slot more of the existing
-   rotation. Nothing here adds a schedule, frequency or cost.
-5. Workspace deployment of `0051`/`0052` and the receiver (§3.1) with the P5B acceptance suite.
+1. Apply sender `0011`/ `0012` and receiver migrations through `0055` only to approved isolated copies. Verify
+   the local shadow against each source system and confirm paused, unreachable and replay behavior.
+2. Confirm the hosted one-minute trigger before enabling the candidate's revised rotation. Keep sync off if the
+   trigger differs. Record queue age, pending revisions, competing payment workload and hosted Worker CPU. The
+   candidate adds no trigger and uses seven sync slots per 71 ticks with a maximum 11-minute gap on the
+   one-minute trigger and one revision per slot.
+3. The controlled 50-refund outage run drained refunds at simulated minute 782 (721 with sync off) and all
+   Workspace revisions by minute 1,193 after three injected Workspace failures. Other fixture orderings finished
+   in 1,138–1,149 minutes. Peak combined work was 19 calls. The measured 7.378 ms peak was local Node CPU for
+   Workspace slots. Verify hosted headroom and accept observed recovery time before live sync.
+4. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
+   deployment evidence and reconcile against a protected export and initial real settlements. Retention actions
+   stay in the Rebirth admin, require distinct approval, and need their own production release.
 
 ## 8. Not covered here
 

@@ -210,5 +210,13 @@
   {
     "name": "0053_crm_native_payments.sql",
     "sha256": "68f1c2a93988cda2cbba1fe110ade44d5cb9703a10fb797aa4cf8f704a421676"
+  },
+  {
+    "name": "0054_crm_payment_recovery_indexes.sql",
+    "sha256": "e23556d98117ae63e3d087a76d3b8a12e959809b747932e2116cef8f2534bafa"
+  },
+  {
+    "name": "0055_crm_rebirth_retained_funds.sql",
+    "sha256": "c5482a4ac84c538a7920a484ebe37a7bfcabe5e27ca1d0dabdd01ff7576d9513"
   }
 ]

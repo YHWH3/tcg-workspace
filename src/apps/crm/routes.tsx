@@ -15,6 +15,7 @@ import { OrganisationsView } from './organisations/OrganisationsView';
 import { PeopleView } from './people/PeopleView';
 import { PipelineView } from './pipeline/PipelineView';
 import { ProgrammesView } from './programmes/ProgrammesView';
+import { ReportsView } from './reports/ReportsView';
 import { AccessSettings } from './settings/AccessSettings';
 import { AutomationsSettings } from './settings/AutomationsSettings';
 import { ChannelsSettings } from './settings/ChannelsSettings';
@@ -58,6 +59,8 @@ export function CrmRoutes({ status }: { status: CrmStatus }) {
       document.title = 'Common Roots Memberships — TCG CRM';
     } else if (pathname.startsWith('/crm/patrons')) {
       document.title = 'Patrons — TCG CRM';
+    } else if (pathname.startsWith('/crm/reports')) {
+      document.title = 'Reports — TCG CRM';
     } else {
       document.title = 'Home — TCG CRM';
     }
@@ -85,6 +88,7 @@ export function CrmRoutes({ status }: { status: CrmStatus }) {
       <Route path="conversations/:conversationId" element={<ConversationsView status={status} />} />
       <Route path="pipelines" element={<PipelineView status={status} />} />
       <Route path="pipelines/:opportunityId" element={<PipelineView status={status} />} />
+      <Route path="reports" element={<ReportsView status={status} />} />
       <Route path="patrons" element={<PatronsView status={status} />} />
       <Route path="settings" element={<Navigate to={canManage ? '/crm/settings/access' : '/crm/settings/programmes'} replace />} />
       <Route

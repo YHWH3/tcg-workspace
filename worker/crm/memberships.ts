@@ -567,11 +567,37 @@ function issueMembershipContributionRequestCommand(): CommandDefinition<
         return { kind: 'refuse', error: 'stale', detail: { reason: 'membership_not_eligible_for_request', state: eff } };
       }
 
+      const currency = scheme.currency!;
+      const [ledger, request] = await Promise.all([
+        loadMembershipLedgerSummary(env.DB, mem.id, currency),
+        env.DB.prepare(
+          `SELECT id FROM crm_payment_requests
+           WHERE object_type = 'membership' AND object_id = ? AND currency = ? AND state IN ('draft', 'issued', 'part_paid')
+           LIMIT 1`,
+        ).bind(mem.id, currency).first<{ id: string }>(),
+      ]);
+      if (request) {
+        return { kind: 'refuse', error: 'stale', detail: { reason: 'open_contribution_request_exists' } };
+      }
+      const historicalRequiredMinor = ledger.activePeriods.length
+        ? ledger.activePeriods.reduce((total, period) => total + period.required_amount_minor, 0)
+        : scheme.contribution_amount_minor! * mem.period_count;
+      const dueMinor = historicalRequiredMinor + scheme.contribution_amount_minor!;
+      if (ledger.netPaidMinor - ledger.pendingRefundMinor >= dueMinor) {
+        return { kind: 'refuse', error: 'stale', detail: { reason: 'contribution_already_funded' } };
+      }
+      const nextPaymentStatus = derivePaymentStatus({
+        dueMinor,
+        netPaidMinor: ledger.netPaidMinor,
+        hasPendingRefund: ledger.pendingRefundMinor > 0,
+        hasIssuedRefund: ledger.issuedRefundCount > 0,
+      });
       const prId = `pr_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
       const nextState: MembershipState = eff === 'approved' ? 'awaiting_contribution' : mem.state;
       const updated: MembershipRow = {
         ...mem,
         state: nextState,
+        payment_status: nextPaymentStatus,
         rev: mem.rev + 1,
         updated_at: now,
       };
@@ -586,6 +612,12 @@ function issueMembershipContributionRequestCommand(): CommandDefinition<
         fences: [
           () => crmActorFence(env.DB, actor, tokenHash, 'crm.finance.record', '*'),
           schemeRevFence(env.DB, scheme.id, scheme.rev),
+          env.DB.prepare(
+            `SELECT CASE WHEN NOT EXISTS (
+               SELECT 1 FROM crm_payment_requests
+               WHERE object_type = 'membership' AND object_id = ? AND currency = ? AND state IN ('draft', 'issued', 'part_paid')
+             ) THEN 1 ELSE json_extract('{', '$') END`,
+          ).bind(mem.id, currency),
         ],
         rows: [
           env.DB
@@ -600,15 +632,15 @@ function issueMembershipContributionRequestCommand(): CommandDefinition<
               mem.person_id,
               scheme.programme_slug,
               scheme.contribution_amount_minor!,
-              scheme.currency!,
+              currency,
               eff === 'approved' ? `${scheme.name} contribution` : `${scheme.name} renewal contribution`,
               actor.id,
               now,
               now,
             ),
           env.DB
-            .prepare(`UPDATE crm_memberships SET state = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?`)
-            .bind(nextState, now, mem.id, mem.rev),
+            .prepare(`UPDATE crm_memberships SET state = ?, payment_status = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?`)
+            .bind(nextState, nextPaymentStatus, now, mem.id, mem.rev),
           changesOneFence(env.DB),
         ],
         records: [
@@ -655,7 +687,7 @@ function activateMembershipCommand(): CommandDefinition<
       if (input.expectedRev !== undefined && mem.rev !== input.expectedRev) {
         return { kind: 'refuse', error: 'stale' };
       }
-      if (mem.state !== 'awaiting_contribution') {
+      if (mem.state !== 'awaiting_contribution' && mem.state !== 'approved') {
         return { kind: 'refuse', error: 'stale', detail: { reason: 'membership_not_awaiting_contribution', state: mem.state } };
       }
       const [scheme, personRec] = await Promise.all([
@@ -747,7 +779,7 @@ function activateMembershipCommand(): CommandDefinition<
           .prepare(
             `UPDATE crm_memberships
              SET state = 'active', member_identifier = ?, valid_from = ?, valid_until = ?, payment_status = ?, period_count = ?, rev = rev + 1, updated_at = ?
-             WHERE id = ? AND rev = ? AND state = 'awaiting_contribution'`,
+             WHERE id = ? AND rev = ? AND state IN ('awaiting_contribution', 'approved')`,
           )
           .bind(memberIdentifier, validFrom, validUntil, nextPaymentStatus, nextPeriodNumber, now, mem.id, mem.rev),
         changesOneFence(env.DB),

@@ -152,6 +152,31 @@ async function crm(path: string, actor: string, cmd?: Record<string, unknown>) {
 const count = async (sql: string) => ((await fx!.db.prepare(sql).first<{ n: number }>())?.n ?? 0);
 
 describe('P5A external bookings: secure, idempotent receiving endpoint', () => {
+  it('preserves retained funds as separate source evidence and withholds a stale figure until the sender confirms it', async () => {
+    await setup();
+    const reportPath = '/read/external-bookings/report?event=rebirth-2026-27';
+    const detailPath = '/read/external-booking/rebirth-booking/live/RG-GROUP001';
+    const initial = body(1, {}, { status: 'cancelled', cancelled_at: T0 });
+    expect(await put(initial)).toMatchObject({ status: 200 });
+    const retained = {
+      ...initial.booking.money.amounts,
+      charges_minor: 0, adjustments_minor: 0, refunded_minor: 0, credit_minor: 0,
+      captured_minor: 14750, retained_minor: 14750, owed_minor: 0,
+    };
+    expect(await put(body(2, {}, { status: 'cancelled', cancelled_at: T0 }, { amounts: retained }))).toMatchObject({ status: 200 });
+    const detail = await crm(detailPath, 'fin1');
+    expect(detail.json.booking.money).toMatchObject({ owedMinor: 0, retainedMinor: 14750, creditMinor: 0 });
+    const report = await crm(reportPath, 'fin1');
+    expect(report.json.report.retainedByCurrency).toEqual([{ currency: 'USD', retainedMinor: { minor: 14750, counted: 1, missing: 0 } }]);
+    expect((await crm(reportPath, 'coord1')).json.report.retainedByCurrency).toEqual([]);
+    expect((await crm(detailPath, 'coord1')).json.booking.money).toBeUndefined();
+    expect(await put(body(3, {}, { status: 'cancelled', cancelled_at: T0 }))).toMatchObject({ status: 200 });
+    expect((await crm(detailPath, 'fin1')).json.booking.money.retainedMinor).toBeNull();
+    expect((await crm(reportPath, 'fin1')).json.completeness.reasons).toContain('retained_unavailable');
+    expect(await fx!.db.prepare('SELECT retained_minor, retained_revision FROM crm_ext_booking_money').first()).toEqual({ retained_minor: 14750, retained_revision: 2 });
+    expect(await count('SELECT count(*) n FROM crm_ledger_entries')).toBe(0);
+  });
+
   it('is disabled by default, needs a configured per-environment token and validates strictly', async () => {
     await setup({ EXT_BOOKINGS_ENABLED: undefined });
     expect((await put(body(1))).status).toBe(404);

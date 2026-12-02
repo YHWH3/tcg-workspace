@@ -162,6 +162,7 @@ export interface TargetObjectContext {
     valid_until: number | null;
     period_count: number;
     rev: number;
+    programme_slug: string;
     contribution_amount_minor: number | null;
     currency: string | null;
     renewal_notice_days: number | null;
@@ -524,6 +525,18 @@ export function buildMembershipPeriodsFence(
     .bind(membershipId, activePeriods.length, membershipId, sum);
 }
 
+export function buildMembershipPaymentTermsFence(
+  db: D1Database,
+  membership: NonNullable<TargetObjectContext['membership']>,
+): D1PreparedStatement {
+  return db.prepare(
+    `SELECT CASE WHEN EXISTS (
+       SELECT 1 FROM crm_membership_schemes WHERE id = ? AND currency IS ?
+         AND contribution_amount_minor IS ? AND programme_slug = ?
+     ) THEN 1 ELSE json_extract('{', '$') END`,
+  ).bind(membership.scheme_id, membership.currency, membership.contribution_amount_minor, membership.programme_slug);
+}
+
 export function buildPerRequestAllocationUpdates(
   db: D1Database,
   openRequests: readonly PaymentRequestRow[],
@@ -828,7 +841,10 @@ export function buildReceiptLedgerEffects(args: {
       );
     }
   } else if (target.membership) {
-    fences.push(buildMembershipPeriodsFence(db, target.membership.id, target.membership.activePeriods));
+    fences.push(
+      buildMembershipPaymentTermsFence(db, target.membership),
+      buildMembershipPeriodsFence(db, target.membership.id, target.membership.activePeriods),
+    );
     rows.push(
       db
         .prepare(

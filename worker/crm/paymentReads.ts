@@ -19,10 +19,11 @@ import { paymentTransportAvailable, type PaymentAccountRow } from './adapters/pa
 import type { PaymentLinkRow, ProviderPaymentRow, ProviderRefundRow } from './payments';
 import {
   actorGrantsStmt,
+  crmReaderStmt,
   evaluateCrmReadAuthRows,
   finalizeCrmReadAuth,
   loadReadableTaskRecords,
-  sessionAuthStmt,
+  type CrmReadCredential,
   type CrmGrantRow,
   type CrmSessionRow,
 } from './read';
@@ -151,31 +152,42 @@ export async function loadLinkDto(env: Env, linkId: string, includeUrl: boolean)
 export interface NativePaymentsFilter {
   objectType?: 'booking' | 'membership';
   objectId?: string;
+  accountMode?: PaymentAccountMode;
 }
 
 export async function readNativePayments(
   env: Env,
   actorId: string,
-  tokenHash: string,
+  tokenHash: CrmReadCredential,
   filter: NativePaymentsFilter = {},
 ): Promise<{ status: 200; body: NativePaymentsResponse } | { status: 401 | 403 | 404; body: { error: string } }> {
   if (!isCrmEnabled(env)) return { status: 404, body: { error: 'not_found' } };
   const now = Date.now();
+  const mcp = typeof tokenHash !== 'string';
   const L = NATIVE_PAYMENT_LIST_LIMIT + 1;
-  const byObject = filter.objectType && filter.objectId;
-  const objWhere = byObject ? 'WHERE object_type = ? AND object_id = ?' : '';
-  const objArgs = byObject ? [filter.objectType!, filter.objectId!] : [];
+  const predicates: string[] = [];
+  const args: string[] = [];
+  if (filter.objectType && filter.objectId) {
+    predicates.push('object_type = ? AND object_id = ?');
+    args.push(filter.objectType, filter.objectId);
+  }
+  if (filter.accountMode) {
+    predicates.push('account_id IN (SELECT id FROM crm_payment_accounts WHERE mode = ?)');
+    args.push(filter.accountMode);
+  }
+  if (mcp) predicates.push('object_type IS NOT NULL AND object_id IS NOT NULL');
+  const where = predicates.length ? `WHERE ${predicates.join(' AND ')}` : '';
   const [sessionRes, grantsRes, accRes, linkRes, payRes, refRes, revRes, pendRes] = await env.DB.batch([
-    sessionAuthStmt(env.DB, actorId, tokenHash, now),
+    crmReaderStmt(env.DB, actorId, tokenHash, now),
     actorGrantsStmt(env.DB, actorId),
     env.DB.prepare(`SELECT * FROM crm_payment_accounts ORDER BY created_at ASC LIMIT 20`),
-    env.DB.prepare(`${LINK_SELECT} ${byObject ? 'WHERE l.object_type = ? AND l.object_id = ?' : ''} ORDER BY l.created_at DESC LIMIT ?`).bind(...objArgs, L),
-    env.DB.prepare(`SELECT * FROM crm_provider_payments ${objWhere} ORDER BY recorded_at DESC LIMIT ?`).bind(...objArgs, L),
-    env.DB.prepare(`SELECT * FROM crm_provider_refunds ${objWhere} ORDER BY updated_at DESC LIMIT ?`).bind(...objArgs, L),
+    env.DB.prepare(`${LINK_SELECT} ${where} ORDER BY l.created_at DESC, l.id DESC LIMIT ?`).bind(...args, L),
+    env.DB.prepare(`SELECT * FROM crm_provider_payments ${where} ORDER BY recorded_at DESC, id DESC LIMIT ?`).bind(...args, L),
+    env.DB.prepare(`SELECT * FROM crm_provider_refunds ${where} ORDER BY updated_at DESC, id DESC LIMIT ?`).bind(...args, L),
     env.DB
-      .prepare(`SELECT * FROM crm_payment_reviews ${objWhere} ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, opened_at DESC LIMIT ?`)
-      .bind(...objArgs, L),
-    env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE state = 'received'`),
+      .prepare(`SELECT * FROM crm_payment_reviews ${where} ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, opened_at DESC, id DESC LIMIT ?`)
+      .bind(...args, L),
+    env.DB.prepare(mcp ? 'SELECT 0 AS n, NULL AS oldest' : `SELECT COUNT(*) AS n, MIN(received_at) AS oldest FROM crm_payment_events WHERE state = 'received'`),
   ]);
   const batchAuth = evaluateCrmReadAuthRows(
     sessionRes!.results[0] as CrmSessionRow | undefined,
@@ -211,17 +223,17 @@ export async function readNativePayments(
   }
   for (const r of memRes!.results as { id: string; person_id: string }[]) objRecords.set(`membership:${r.id}`, [r.person_id]);
 
-  const gate = createReadGate(env.DB, actorId);
+  const gate = mcp ? env.READ_GATE ?? createReadGate(env.DB, actorId, env.CONNECTOR) : createReadGate(env.DB, actorId);
   const readable = await loadReadableTaskRecords(env, gate, [...objRecords.values()].flat());
   const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
   if (!evaluateCapability(finalAuth.actor, 'crm.finance.read', '*')) return { status: 403, body: { error: 'forbidden' } };
-  const canRecord = evaluateCapability(finalAuth.actor, 'crm.finance.record', '*');
+  const canRecord = !mcp && evaluateCapability(finalAuth.actor, 'crm.finance.record', '*');
   const canConfigure =
     (finalAuth.actor.role === 'owner' || finalAuth.actor.role === 'admin') && evaluateCapability(finalAuth.actor, 'crm.configure', '*');
 
   const visible = (r: { object_type: string | null; object_id: string | null }): boolean => {
-    if (!r.object_type || !r.object_id) return true; // unmatched evidence: no Person data attached
+    if (!r.object_type || !r.object_id) return !mcp; // Unmatched evidence has no approved record scope for MCP.
     const ids = objRecords.get(`${r.object_type}:${r.object_id}`);
     return !!ids && ids.every((id) => readable.has(id));
   };
@@ -235,6 +247,7 @@ export async function readNativePayments(
   const f = cover(refs, visible);
   const v = cover(revs, visible);
   const modeOf = new Map(accounts.map((a) => [a.id, a.mode]));
+  const queue = pendRes.results[0] as { n: number; oldest: number | null };
 
   return {
     status: 200,
@@ -280,7 +293,8 @@ export async function readNativePayments(
       ),
       reviews: v.kept.map(mapReviewDto),
       coverage: { links: l.coverage, providerPayments: p.coverage, providerRefunds: f.coverage, reviews: v.coverage },
-      pendingEvents: Number((pendRes!.results[0] as { n: number } | undefined)?.n ?? 0),
+      pendingEvents: Number(queue.n),
+      oldestPendingEventAt: queue.oldest,
       canRecordFinance: canRecord,
       canConfigure,
       settlementsRecorded: false,

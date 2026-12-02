@@ -20,6 +20,15 @@ All write proposals use the existing frozen-preview path: the assistant creates 
 - Connector scope intersects current membership with the approved spaces; CRM capabilities further restrict what a connector's user can see (finance, restricted).
 - Providers stay off by default; nothing in local tests calls a paid model (S-12).
 
+### P6 CRM reporting and drafts
+
+- `crm_operational_summary` uses the Home/My Work reader with a bounded scan and the authenticated caller's read gate. It returns only the six native My Work counts and coverage.
+- `crm_native_payments_summary` uses `readNativePayments`, checks `crm.finance.read` again after the source read, and returns a bounded count-by-state sample for one account mode. Only evidence tied to readable records contributes. Provider IDs, amounts, checkout URLs, unmatched evidence and account configuration stay in the human finance UI.
+- `crm_external_bookings_report` reuses the Rebirth event report for a single mapped event and environment. Both the Person and Event links must be readable canonical records for a booking to contribute. It returns status, places, arrival counts, completeness and freshness. Financial figures require `crm.finance.read` at the start and final boundary. They distinguish obligations, cash movements in each source currency, provider INR figures and source-recorded settlements. It exposes no guest identities, provider references, checkout links or unlinked bookings.
+- `crm_person_profile` adds visible Rebirth bookings, places and arrivals by status and environment. This part of the profile carries counts only. Rebirth reads require the existing external-bookings flag.
+- Embedded Assistant results from CRM tools retain their CRM access requirement in addition to Workspace record dependencies. Derived replies and pending calls inherit it. Retained finance results require current finance access, and retained Rebirth results require the external-bookings flag. Those contexts allow reads and deterministic pre-arrival proposals.
+- `crm_draft_message` accepts `purpose: pre_arrival` with a confirmed CRM-native or linked Rebirth booking and a conversation for the same booker and programme. It cites current, verified programme preparation facts and marks edition details for staff confirmation. Approval and execution recheck the booking, edition or event mapping, cited facts and linked record authority. Saving a draft leaves delivery under the existing human send workflow.
+
 ## 3. Side effects are not field edits
 
 Sending a message, confirming a booking, recording money, refunding and merging people are commands with external or irreversible consequences. They are:

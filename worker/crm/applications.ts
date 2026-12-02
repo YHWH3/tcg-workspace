@@ -24,11 +24,14 @@ import { listApprovals, readableTargets } from '../approvals';
 import { createReadGate } from '../readAccess';
 import { pokeLive } from '../sync';
 import { readWorkspaceSettings } from '../workspaceSettings';
+import { readRebirthTimeline } from './externalBookings';
+import { evaluateCapability } from './rules';
 import type { AnyCommandDefinition, CommandDefinition } from './commands';
 import { assertNotArchivedAlias, notArchivedAliasFence, resolveCanonicalPersonId } from './merge';
 import {
   actorGrantsStmt,
   crmActorFence,
+  crmReaderStmt,
   decodeTimeIdCursor,
   encodeTimeIdCursor,
   evaluateCrmReadAuthRows,
@@ -37,6 +40,7 @@ import {
   loadReadableTaskRecord,
   loadReadableTaskRecords,
   sessionAuthStmt,
+  type CrmReadCredential,
   type CrmGrantRow,
   type CrmSessionRow,
 } from './read';
@@ -561,7 +565,7 @@ export async function readTimeline(
   env: Env,
   actorId: string,
   tokenHash: string,
-  opts: { subjectId: string; cursor?: string; limit?: number },
+  opts: { subjectId: string; cursor?: string; limit?: number; includeRebirth?: boolean },
 ): Promise<
   | { status: 200; body: TimelineResponse }
   | { status: 400; body: { error: 'invalid_cursor' | 'invalid_input' } }
@@ -709,9 +713,6 @@ export async function readTimeline(
   ]);
   const allowedIds = new Set(keptRelated.map((r) => r.id));
 
-  const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
-  if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
-
   const entries: TimelineEntryDto[] = [];
 
   for (const rec of parsedRelated) {
@@ -845,6 +846,12 @@ export async function readTimeline(
       ? await loadReadableTaskRecords(env, gate, [...new Set(p4BkRows.map((b) => b.event_record_id))])
       : new Map();
 
+  const rebirth = opts.includeRebirth ? await readRebirthTimeline(env, gate, auth.actor, subject.id) : null;
+  if (rebirth) entries.push(...rebirth.entries);
+  const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
+  if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
+  const finance = evaluateCapability(finalAuth.actor, 'crm.finance.read', '*');
+
   for (const b of p4BkRows) {
     if (!readableEdEvents.has(b.event_record_id)) continue;
     entries.push({
@@ -852,7 +859,7 @@ export async function readTimeline(
       kind: 'booking',
       ts: b.updated_at,
       title: `Booking: ${b.edition_title}`,
-      subtitle: `${b.seats} seat(s) · ${b.state} · ${b.payment_status}`,
+      subtitle: `${b.seats} seat(s) · ${b.state}${finance ? ` · ${b.payment_status}` : ''}`,
       actorName: null,
       linkToRecordId: b.event_record_id,
     });
@@ -878,12 +885,12 @@ export async function readTimeline(
       kind: 'membership',
       ts: m.updated_at,
       title: `${m.scheme_name}${m.member_identifier ? ` (${m.member_identifier})` : ''}`,
-      subtitle: `Status: ${eff} · ${m.payment_status}`,
+      subtitle: `Status: ${eff}${finance ? ` · ${m.payment_status}` : ''}`,
       actorName: null,
     });
   }
 
-  entries.sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.id.localeCompare(a.id)));
+  entries.sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
   const filtered = parsedCursor
     ? entries.filter(
@@ -902,7 +909,7 @@ export async function readTimeline(
       subjectId: subject.id,
       items: page,
       next,
-      partial,
+      partial: partial || rebirth?.partial === true,
     },
   };
 }
@@ -923,7 +930,7 @@ function extractTitleSlugMap(): Map<string, string> {
 export async function readCrmHome(
   env: Env,
   actorId: string,
-  tokenHash: string,
+  tokenHash: CrmReadCredential,
 ): Promise<
   | { status: 200; body: HomeSummaryResponse }
   | { status: 401 | 403 | 404; body: { error: 'unauthenticated' | 'forbidden' | 'not_found' } }
@@ -939,17 +946,18 @@ export async function readCrmHome(
   }
 
   const now = Date.now();
+  const scanLimit = typeof tokenHash === 'string' ? HOME_SCAN_LIMIT : 300;
   const todayKey = workspaceToday(now, timeZone);
   const weekEndKey = addDays(todayKey, 7) ?? todayKey;
 
   const [batchRes, pendingApprovals] = await Promise.all([
     env.DB.batch([
-      sessionAuthStmt(env.DB, actorId, tokenHash, now),
+      crmReaderStmt(env.DB, actorId, tokenHash, now),
       actorGrantsStmt(env.DB, actorId),
       env.DB.prepare(`SELECT id, data FROM records WHERE collection = 'boards' LIMIT 200`),
       env.DB
         .prepare(`SELECT id, data, seq, updated_at FROM records WHERE collection = 'tasks' ORDER BY updated_at DESC LIMIT ?`)
-        .bind(HOME_SCAN_LIMIT + 1),
+        .bind(scanLimit + 1),
       env.DB.prepare(
         `SELECT id, data FROM records
          WHERE collection = 'links'
@@ -980,7 +988,7 @@ export async function readCrmHome(
   if (!batchAuth.ok) return { status: batchAuth.status, body: batchAuth.body };
 
   const taskRows = tasksRes.results as unknown as RawRow[];
-  let partial = taskRows.length > HOME_SCAN_LIMIT;
+  let partial = taskRows.length > scanLimit;
   const boardKeyById = new Map<string, string>();
   for (const b of boardsRes.results as unknown as { id: string; data: string }[]) {
     const pd = parseJsonSafe(b.data);
@@ -988,9 +996,9 @@ export async function readCrmHome(
     if (typeof pd.templateDbKey === 'string') boardKeyById.set(b.id, pd.templateDbKey);
   }
 
-  const gate = createReadGate(env.DB, actorId);
+  const gate = typeof tokenHash === 'string' ? createReadGate(env.DB, actorId) : env.READ_GATE ?? createReadGate(env.DB, actorId, env.CONNECTOR);
   const parsedTasks: { id: string; rev: number; updatedAt: number; boardKey?: string; boardId: string; data: Record<string, unknown> }[] = [];
-  for (const row of taskRows.slice(0, HOME_SCAN_LIMIT)) {
+  for (const row of taskRows.slice(0, scanLimit)) {
     const data = parseJsonSafe(row.data);
     if (!data || data.deleted === true || data.archived === true) continue;
     const bId = typeof data.boardId === 'string' ? data.boardId : '';
@@ -1031,6 +1039,8 @@ export async function readCrmHome(
     readableTargets(env.DB, actorId, pendingApprovals, gate),
   ]);
   const readableIds = new Set(keptTasks.map((t) => t.id));
+  partial ||= keptTasks.length < parsedTasks.length || convRows.length === 60 || pendingApprovals.length === 30 ||
+    boardsRes.results.length === 200 || progLinksRes.results.length === 1000;
 
   const targetDaysBySlug = new Map<string, number | null>();
   for (const p of CRM_PROGRAMMES) {
@@ -1051,7 +1061,7 @@ export async function readCrmHome(
   }
 
   for (const row of progProfilesRes.results as unknown as { slug: string; programme_record_id: string | null; profile_json: string }[]) {
-    if (row.programme_record_id && !slugByProgRecordId.has(row.programme_record_id) && CRM_PROGRAMME_BY_SLUG.has(row.slug)) {
+    if (row.programme_record_id && readableIds.has(row.programme_record_id) && !slugByProgRecordId.has(row.programme_record_id) && CRM_PROGRAMME_BY_SLUG.has(row.slug)) {
       slugByProgRecordId.set(row.programme_record_id, row.slug);
     }
     try {
@@ -1337,6 +1347,7 @@ export async function readCrmHome(
     scheme_name: string;
     renewal_notice_days: number | null;
   }[];
+  partial ||= p4HomeBookings.length === 25 || p4HomeMems.length === 40;
   const p4LinkedIds = [
     ...new Set([
       ...p4HomeBookings.flatMap((b) => [b.booker_person_id, b.event_record_id]),

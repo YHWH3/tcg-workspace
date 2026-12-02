@@ -22,7 +22,7 @@ Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md
 | Capacity, seat allocation, holds | Rebirth (`tcg-booking-live`, D1 `tcg-bookings-live`) | Read-only snapshot |
 | Bookings, attendees, attendee status | Rebirth | Read-only import keyed by booking reference |
 | Agreed prices, payment obligations | Rebirth | Read-only, integer minor units |
-| Payments, refunds, credits, bank receipts | Rebirth | Read-only, finance-gated |
+| Payments, refunds, credits, retained funds, bank receipts | Rebirth | Read-only, finance-gated |
 | Provider reconciliation, settlements | Rebirth (and Razorpay) | Read-only; settlements "unavailable" until the source records them |
 | Booking statements, invoices, private links | Rebirth | **Never synced.** Links go to the Rebirth admin only |
 | People, Programmes, Events | Workspace (canonical) | CRM links imported bookings to them; no parallel contact store |
@@ -31,19 +31,14 @@ Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md
 
 Rules both sides keep:
 
-- The booking Worker accepts and processes payments whether or not Workspace is reachable. Sync is its own slot in the
-  booking Worker's rotating schedule (released `main`: one of 65 workload groups per invocation, chosen by the minute,
-  `services/form-relay/src/booking/cron.js`), so it never shares an invocation or a call budget with capture, refund,
-  expiry, balance-link, reminder or delivery recovery. Under the committed `* * * * *` trigger the slot comes round
-  once every 65 minutes; under a `*/2` trigger (the preflight's description of the candidate) every 130 minutes. The
-  deployed trigger is recorded in runbook §1. Each slot
-  sends at most one pending revision (`limit: 1`, an 8-second request timeout), re-checks the event row and runs a bounded drift pass of up to ten
-  synced rows, all inside the scheduler's shared ceiling (32 work units; measured peak 32 D1 + network calls, 12 when
-  Workspace is failing). Its failures are recorded in `booking_schedule_health` and never raised into the schedule.
-  It only writes `booking_sync_outbox`. Consequences (one-minute trigger; double them for `*/2`): a single change
-  reaches Workspace in the next slot, up to about 65 minutes; a change found only by the drift pass, which re-checks 10
-  synced rows per slot, takes up to about N/10 + 1 slots for N synced rows (2–3 slots in the 53-row measurement); a
-  backfill of N outbox rows takes about N slots (N × 65 minutes). No extra schedule is added for Workspace.
+- The booking Worker accepts and processes payments when Workspace is offline. Sync has dedicated invocation slots
+  outside capture, refund, balance-link and delivery recovery. The released rotation at `a388245` gives one sync slot
+  every 65 ticks. The P6 website candidate keeps that rotation with sync disabled. With valid sync bindings and
+  sender migration `0011`, it interleaves seven sync slots per 71 ticks with an 11-minute maximum gap on a
+  verified one-minute trigger. Each sync slot sends at most one pending revision, rechecks the event row and scans
+  up to three synced rows for drift. Queue age survives retries and superseding revisions. Failed sends stay durable
+  and are reported in booking schedule health. Hosted CPU, competing payment work and the accepted queue age remain
+  activation checks. There is no new Cloudflare cron trigger.
 - Workspace never creates native bookings, seat allocations or ledger entries for imported records, and a Workspace
   Event mapped to an external source cannot become a CRM edition (and vice versa).
 - Consequential actions (refunds, transfers, balance links, manual bookings, capacity) stay in the Rebirth admin at
@@ -203,15 +198,28 @@ credentials are as for booking bodies.
   pauses collection while a verified refund notification waits in its inbox; that short state is not sent and shows
   up with the next revision. Other `exceptions` kinds are reviews that do not pause collection. A balance alone is never
   permission to collect: only Rebirth sends payment requests.
+- P6 adds optional `money.amounts.retained_minor` in the booking currency. It is the net of approved retained-funds
+  and release decisions on a cancelled booking. It is separate from ordinary adjustments, refunds, credits and new
+  income. Current Shared Ground snapshots send zero when no retention is recorded. Original Payment Page snapshots
+  send null because they have no operational ledger. A missing value from an older sender is unavailable. In a
+  complete tracked snapshot, owed is charges plus adjustments and retained funds, less captures, plus refunds
+  and credits. A cancellation does not start collection. CRM preserves an earlier received value for reconciliation
+  and reports it as unavailable until the sender confirms it in the current revision (receiver migration `0055`).
 - Payment references are unique across all imported bookings of a source and environment. A revision that claims a
   reference already held by another booking is acknowledged as `quarantined` and held for review, not applied.
 - The legacy `gathering_bookings` flow (form relay, `tcg-patrons`, `GATHERING_CHECKOUT=off`) is not a booking source.
 
 ## 5. What Workspace does with it
 
-- Server-only CRM tables (migrations `0051_crm_external_bookings.sql`, `0052_crm_external_bookings_integrity.sql`),
-  never synced collections, never searched, never in notifications or AI context. Financial columns are readable only
-  with `crm.finance.read`, decided again at the final authority check of every read.
+- Server-only CRM tables (migrations `0051_crm_external_bookings.sql`, `0052_crm_external_bookings_integrity.sql`).
+  Imports stay out of sync, search and notifications. Financial columns require `crm.finance.read` at the final
+  authority check of every read.
+- **Unified AI (O-31, approved 2 Dec 2026).** The shared MCP and embedded Assistant can read aggregate reports
+  for mapped Events and count bookings on a Person profile. These reads require readable canonical Person and
+  Event links and omit attendee and contact data, checkout and provider references, and raw payloads. Report money
+  is scoped to `crm.finance.read` and stays in the original currencies. A confirmed linked booking can ground
+  a pre-arrival draft proposal through the existing human approval flow. Sending and booking changes remain human
+  actions. Browser reconciliation still has its existing access rules for unmapped or unmatched rows.
 - **Who sees an import.** A booking is visible only when every Workspace record it is linked to (its Person, its
   source event's Event) is readable now and is a record on a People or Events database. With Workspace permissions on,
   imports without a linked Person (unmatched, ambiguous, unlinked) or whose event is not mapped are visible only to

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PaymentStatusSchema } from './operations';
 import { CRM_CURSOR_ID_PATTERN } from './contracts';
 
 export const CRM_ENDPOINT_KINDS = ['email', 'phone', 'whatsapp', 'instagram', 'facebook'] as const;
@@ -243,6 +244,12 @@ export const PersonDetailResponseSchema = z.object({
   latestConsents: z.array(CrmConsentDtoSchema),
   consentHistory: z.array(CrmConsentDtoSchema),
   duplicateCandidates: z.array(DuplicateCandidateDtoSchema),
+  recentPaymentStatuses: z.array(z.object({
+    id: z.string(),
+    kind: z.enum(['booking', 'membership']),
+    label: z.string(),
+    status: PaymentStatusSchema,
+  }).strict()).max(20).optional(),
 }).strict();
 export type PersonDetailResponse = z.infer<typeof PersonDetailResponseSchema>;
 

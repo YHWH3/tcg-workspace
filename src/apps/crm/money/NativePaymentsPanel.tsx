@@ -120,6 +120,7 @@ function CoverageNote({ data }: { data: NativePaymentsResponse }) {
     if (c.truncated) parts.push(`${name === 'providerPayments' ? 'payments' : name === 'providerRefunds' ? 'refunds' : name}: newest ${c.limit} shown`);
   }
   if (data.pendingEvents > 0) parts.push(`${data.pendingEvents} provider event${data.pendingEvents === 1 ? '' : 's'} waiting to be applied`);
+  if (data.oldestPendingEventAt != null) parts.push(`oldest received ${new Date(data.oldestPendingEventAt).toLocaleString()}`);
   if (parts.length === 0) return null;
   return (
     <p role="status" className="text-[11px] text-[var(--crm-text-muted)]" data-testid="native-payments-coverage">

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  ChartColumn,
   Briefcase,
   Building2,
   CalendarCheck2,
@@ -278,6 +279,7 @@ export default function CrmShell() {
     { to: '/crm/memberships', label: 'Memberships', icon: Sprout, end: false },
     { to: '/crm/activities', label: 'Activities', icon: CalendarCheck2, end: false },
     { to: '/crm/pipelines', label: 'Pipelines', icon: Briefcase, end: false },
+    { to: '/crm/reports', label: 'Reports', icon: ChartColumn, end: false },
     { to: '/crm/patrons', label: 'Patrons', icon: Award, end: false },
     ...(canManage
       ? [{ to: '/crm/settings/access', label: 'Settings', icon: Settings, end: false }]
@@ -327,7 +329,9 @@ export default function CrmShell() {
                             ? 'Activities'
                             : pathname.startsWith('/crm/pipelines')
                               ? 'Pipelines'
-                              : pathname.startsWith('/crm/patrons')
+                              : pathname.startsWith('/crm/reports')
+                                ? 'Reports'
+                                : pathname.startsWith('/crm/patrons')
                                 ? 'Patrons'
                                 : 'Home';
   const showSideRail = layout !== 'compact';

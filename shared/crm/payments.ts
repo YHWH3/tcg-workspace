@@ -204,8 +204,9 @@ export const NativePaymentsResponseSchema = z.object({
     providerRefunds: NativePaymentsCoverageSchema,
     reviews: NativePaymentsCoverageSchema,
   }).strict(),
-  /** Events accepted but not yet applied (recovery backlog); counts only. */
+  /** Events accepted but not yet applied (recovery backlog); aggregate metadata only. */
   pendingEvents: z.number().int().nonnegative(),
+  oldestPendingEventAt: z.number().int().nonnegative().nullable().optional(),
   canRecordFinance: z.boolean(),
   canConfigure: z.boolean(),
   /** Bank settlements are not recorded in P5B; reports must say so. */

@@ -170,6 +170,7 @@ import {
   type UpsertScreeningInput,
 } from '../../../shared/crm/operations';
 import type { PublicUser } from '../../../shared/types';
+import { RebirthFollowUpsResponseSchema, type RebirthFollowUpsResponse } from '../../../shared/crm/externalBookings';
 import type {
   ExtBookingDetailResponse,
   ExtBookingsListResponse,
@@ -181,6 +182,7 @@ import type {
   ExtReviewsResponse,
   ExtSourceStateInput,
 } from '../../../shared/crm/externalBookings';
+import { CrmReportsResponseSchema, type CrmReportQuery, type CrmReportsResponse } from '../../../shared/crm/reports';
 import {
   CrmPaymentAccountDtoSchema,
   CrmPaymentLinkDtoSchema,
@@ -1851,6 +1853,18 @@ function extQuery(params: ExtListParams): string {
 
 export function fetchExternalBookings(params: ExtListParams = {}): Promise<ExtBookingsListResponse> {
   return fetchCrmRead(`/api/crm/read/external-bookings?${extQuery(params)}`, LooseObject) as unknown as Promise<ExtBookingsListResponse>;
+}
+
+export function fetchRebirthFollowUps(): Promise<RebirthFollowUpsResponse> {
+  return fetchCrmRead('/api/crm/read/rebirth-follow-ups', RebirthFollowUpsResponseSchema);
+}
+
+export function fetchCrmReports(filters: CrmReportQuery = {}): Promise<CrmReportsResponse> {
+  const query = new URLSearchParams();
+  if (filters.from) query.set('from', filters.from);
+  if (filters.to) query.set('to', filters.to);
+  if (filters.renewalDays !== undefined) query.set('renewalDays', String(filters.renewalDays));
+  return fetchCrmRead(`/api/crm/read/reports?${query}`, CrmReportsResponseSchema);
 }
 
 export function fetchExternalBookingDetail(source: string, environment: string, externalId: string): Promise<ExtBookingDetailResponse> {

@@ -341,6 +341,7 @@ export const TIMELINE_ENTRY_KINDS = [
   'workspace_activity',
   'booking',
   'membership',
+  'rebirth_booking',
 ] as const;
 export type TimelineEntryKind = typeof TIMELINE_ENTRY_KINDS[number];
 
@@ -354,6 +355,7 @@ export const TimelineEntryDtoSchema = z.object({
   linkToRecordId: z.string().nullable().optional(),
   boardId: z.string().nullable().optional(),
   conversationId: z.string().nullable().optional(),
+  rebirthBooking: z.object({ environment: z.enum(['live', 'test']), externalId: z.string().min(1) }).optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type TimelineEntryDto = z.infer<typeof TimelineEntryDtoSchema>;

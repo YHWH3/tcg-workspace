@@ -13,10 +13,24 @@ import {createWorkspaceServer} from '../mcp';
 import {hasWritableSpace} from '../capability';
 import {withReadGate} from '../readAccess';
 import {capabilityOf,isEmbeddedAllowed} from '../../shared/aiCapabilities';
+import {loadCrmReadContext,MCP_CRM_READER} from '../crm/read';
+import {evaluateCapability} from '../crm/rules';
+import {extBookingsEnabled} from '../crm/externalBookings';
 
 export interface BridgeIdentity {userId:string;userRole:'admin'|'member';origin:string;provider:string;model:string}
 export interface ToolSpec {name:string;description:string;parameters:Record<string,unknown>}
 export interface ToolOutcome {ok:boolean;text:string;json:Record<string,unknown>|null;sourceIds:string[]}
+
+export type RetainedCrmAccess = 'crm.access' | 'crm.finance.read';
+export function crmAccessForTool(name:string,result?:Record<string,unknown>|null):RetainedCrmAccess|undefined {
+ if(name==='crm_native_payments_summary'||(name==='crm_external_bookings_report'&&result?.finance===true))return 'crm.finance.read';
+ return capabilityOf(name).module==='crm'?'crm.access':undefined;
+}
+
+export function readsRebirth(name:string,result:Record<string,unknown>|null):boolean {
+ return name==='crm_external_bookings_report'||(name==='crm_person_profile'&&Array.isArray(result?.rebirthBookings))||
+  (name==='crm_draft_message'&&result?.bookingSource==='Rebirth');
+}
 
 export interface Bridge {
  listTools():Promise<ToolSpec[]>;
@@ -36,8 +50,18 @@ export async function openBridge(env:Env,ectx:ExecutionContext,id:BridgeIdentity
  await client.connect(clientSide);
  return {
   async listTools(){
+   const crm=await loadCrmReadContext(env,id.userId,MCP_CRM_READER);
    const out:ToolSpec[]=[];let cursor:string|undefined;
-   do{const page=await client.listTools(cursor?{cursor}:undefined);for(const t of page.tools)if(isEmbeddedAllowed(t.name)&&(writable||capabilityOf(t.name).kind==='read'))out.push({name:t.name,description:(t.description??'').slice(0,600),parameters:(t.inputSchema??{type:'object'}) as Record<string,unknown>});cursor=page.nextCursor;}while(cursor);
+   do{
+    const page=await client.listTools(cursor?{cursor}:undefined);
+    for(const t of page.tools){
+     const required=crmAccessForTool(t.name);
+     if(required&&(!crm.ok||!evaluateCapability(crm.actor,required)))continue;
+     if(t.name==='crm_external_bookings_report'&&!extBookingsEnabled(env))continue;
+     if(isEmbeddedAllowed(t.name)&&(writable||capabilityOf(t.name).kind==='read'))out.push({name:t.name,description:(t.description??'').slice(0,600),parameters:(t.inputSchema??{type:'object'}) as Record<string,unknown>});
+    }
+    cursor=page.nextCursor;
+   }while(cursor);
    return out;
   },
   async call(name,args){
@@ -55,7 +79,8 @@ export async function openBridge(env:Env,ectx:ExecutionContext,id:BridgeIdentity
 
 /** Bounded tool selection: a stable core plus module-relevant capabilities, so
  * small models are not flooded and every listed tool is embedded-allowed. */
-const CORE=new Set(['search','get_page','get_record','get_board','get_task','query_records','neighbors','activity_for','recent_activity','list_attachments','list_comments','get_record_history','workspace_overview','dashboard_snapshot','attention_queue','operating_review_context','find_collaborators','list_automations','get_moodboard','list_approvals','propose_workflow','propose_suggestion','create_page','edit_page','create_tasks','update_tasks','create_records','update_records','edit_record_body','add_comment','link_items']);
+const CORE=new Set(['search','get_page','get_record','get_board','get_task','query_records','neighbors','activity_for','recent_activity','list_attachments','list_comments','get_record_history','workspace_overview','dashboard_snapshot','attention_queue','operating_review_context','find_collaborators','list_automations','get_moodboard','list_approvals','propose_workflow','propose_suggestion','create_page','edit_page','create_tasks','update_tasks','create_records','update_records','edit_record_body','add_comment','link_items',
+ 'crm_operational_summary','crm_native_payments_summary','crm_external_bookings_report','crm_person_profile','crm_conversations','crm_draft_message']);
 const MODULE_EXTRA:Record<string,string[]>={moodboards:['add_mood_items','update_mood_items','connect_items','layout_moodboard','add_frame'],databases:['add_view','update_view','add_field','update_field','add_stage'],projects:['create_project','add_dependency','set_parent'],tasks:['add_dependency','set_parent'],notes:['find_or_create_page']};
 export function selectTools(all:ToolSpec[],modules:string[]):ToolSpec[]{
  const wanted=new Set([...CORE,...modules.flatMap(m=>MODULE_EXTRA[m]??[])]);

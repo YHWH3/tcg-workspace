@@ -49,6 +49,8 @@ import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from '.
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
 import { createP5bPaymentCommandDefs } from './paymentCommands';
 import { readNativePayments } from './paymentReads';
+import { CrmReportQuerySchema } from '../../shared/crm/reports';
+import { readCrmReports } from './reports';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
 import { isCrmEnabled } from './rules';
 import {
@@ -57,6 +59,7 @@ import {
   readExternalBookings,
   readExternalEventReport,
   readExternalReviews,
+  readRebirthFollowUps,
 } from './externalBookings';
 
 export function createS0CommandRegistry(): CommandRegistry {
@@ -143,6 +146,12 @@ crmApi.get('/read/external-bookings/report', async (c) => {
   return c.json(outcome.body, outcome.status);
 });
 
+crmApi.get('/read/rebirth-follow-ups', async (c) => {
+  const user = c.get('user');
+  const outcome = await readRebirthFollowUps(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
 crmApi.get('/read/external-bookings/reviews', async (c) => {
   const user = c.get('user');
   const outcome = await readExternalReviews(c.env, user.id, user.tokenHash);
@@ -209,6 +218,7 @@ crmApi.get('/read/timeline', async (c) => {
     subjectId,
     cursor,
     limit: typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined,
+    includeRebirth: true,
   });
   return c.json(outcome.body, outcome.status);
 });
@@ -216,6 +226,14 @@ crmApi.get('/read/timeline', async (c) => {
 crmApi.get('/read/home', async (c) => {
   const user = c.get('user');
   const outcome = await readCrmHome(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/reports', async (c) => {
+  const query = CrmReportQuerySchema.safeParse(c.req.query());
+  if (!query.success) return c.json({ error: 'invalid_report_period' }, 400);
+  const user = c.get('user');
+  const outcome = await readCrmReports(c.env, user.id, user.tokenHash, query.data);
   return c.json(outcome.body, outcome.status);
 });
 

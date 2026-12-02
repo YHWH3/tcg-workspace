@@ -9,8 +9,9 @@ local tests and demos.
 - Link creation, cancellation, recovery and review resolution: CRM commands in the browser (session-authenticated,
   `crm.finance.record`; account setup needs owner/admin with `crm.configure`).
 - Provider events: `POST /api/crm/payment-webhooks/<account id>`, signature-verified, stored, answered 200.
-- Recovery: inside the existing last scheduler phase (every 15 minutes, one item per run, a single probe when idle), and
-  on demand with **Money → Payment links & review → Process waiting events**. No new cron, queue or Worker.
+- The 15-minute scheduler gives payment recovery its own turn in the shared rotation. Each pass attempts up to three
+  ready events and link checks together. Use **Money → Payment links & review → Process waiting events** for an
+  immediate pass of up to five. Both paths honour backoff and check the remaining database budget.
 
 ## 2. Daily handling
 
@@ -24,7 +25,7 @@ local tests and demos.
 | Review "More received than is owed" | Recorded overpayment | Request a refund (dual control) or keep as credit per policy |
 | Review "Processed provider refund not yet recorded" | Refund made at the provider | Create, approve and issue the refund request citing the `rfnd_…` id |
 | Review "Provider refund reported both processed and failed" | Conflicting provider evidence | Check the provider dashboard; resolve with a note |
-| "N provider events waiting" | Recovery backlog | Process waiting events; persistent backlog → check D1 health |
+| Provider events waiting and oldest receipt time | Recovery backlog | Process waiting events and check whether the oldest timestamp advances. If age keeps rising, check hosted CPU outcomes, D1 rows read and retry classes |
 
 A payment never confirms a booking, allocates a place or activates a membership. Those stay separate human steps.
 
@@ -36,27 +37,48 @@ A payment never confirms a booking, allocates a place or activates a membership.
 - **Webhook disabled by the provider:** only after 24 hours of non-2xx. Stored events are always answered 200, so this
   indicates the endpoint was unreachable or CRM was disabled; re-enable in the provider dashboard and use the provider's
   event replay, then **Process waiting events**.
-- **Person record shows an old payment status:** expected after provider captures until the next human money command;
-  the CRM views read the authoritative tables.
+- **Status on a Person:** the CRM Person overview shows recent booking and membership payment states to users with
+  finance access. Refresh the overview after an event backlog drains.
 
-## 4. Activation (owner only, O-32; not done)
+## 4. Test Mode assessment and live activation (O-32)
 
-1. Decide O-10 (confirmations only), O-11 (dedicated Razorpay account recommended) and O-14.
+1. Apply A-30. Use operational confirmations, native INR and the existing contribution restrictions. Start the
+   assessment with the existing merchant in Test Mode. Leave existing live payment and sign-in settings in place.
 2. Re-read the India Payment Links create/fetch/cancel pages and webhook payloads (the 2 Dec verification was served the
    `/docs/us/` variant).
 3. Bind secrets (never in records): `CRM_PAY_RZP_TEST_KEYS` = `<rzp_test_…>:<secret>`, `CRM_PAY_RZP_TEST_WEBHOOK`.
-4. Configure the account in CRM (mode `test`, binding names, partial collection off unless approved).
+4. Configure the account in an isolated CRM test Worker. Start with partial collection off, then validate enabled
+   behavior for a minimum first installment, two captures, duplicate replay, refund evidence and recovery.
 5. Set `CRM_PAYMENT_TRANSPORT=razorpay-test` (variable). Without it no request leaves the Worker and webhooks return 404.
 6. In the provider dashboard add the webhook URL `/api/crm/payment-webhooks/<account id>` with events `payment_link.paid`,
    `payment_link.partially_paid`, `payment_link.expired`, `payment_link.cancelled`, `payment.captured`, `refund.created`,
    `refund.processed`, `refund.failed`.
-7. Test with fictional bookings and the provider's test mode; compare **Payment links & review** with the provider
-   dashboard; only then consider `live` with a separate decision.
+7. Exercise CRM, Rebirth and Patron with fictional Test Mode payments and signed deliveries. Check source routing,
+   repeat and out-of-order delivery, local ledger effects, unresolved queues, shared provider rate limits and the
+   existing merchant-key rotation policy. Live activation remains a separate decision.
 
 Rollback: set the account mode to `disabled` (or remove `CRM_PAYMENT_TRANSPORT`). Open links stay payable at the
 provider until they expire; cancel them first while transport is still on.
 
+### Shared merchant evidence
+
+The signed-in Test Mode dashboard showed one existing Rebirth sandbox endpoint and no CRM or Patron Test Mode
+endpoints on 2 Dec 2026. The editor exposed event subscriptions without a visible per-product filter.
+Independent API secret availability was unconfirmed. Razorpay documents separate payment webhook URLs and
+signing secrets on a merchant, and documents additional independently revocable API secrets where the account
+supports that feature. Separate secrets do not scope a merchant-wide feed by product. See [webhook
+setup](https://razorpay.com/docs/webhooks/setup-edit-payments/), [webhook
+limits](https://razorpay.com/docs/webhooks/faqs/) and [API key secrets](https://razorpay.com/docs/payments/dashboard/account-settings/api-key-secrets/).
+
+The local shared-merchant fixture recorded two CRM partial captures on one obligation and kept Rebirth and Patron
+evidence out of the CRM ledger. Foreign refund envelopes still consumed bounded recovery work. Released Rebirth
+also persists signed refund arrivals before it can identify the booking. An isolated, reachable CRM and Patron
+test endpoint and secure Test Mode bindings are needed for real provider verification. Keep the existing merchant
+as the candidate while that evidence is open.
+
 ## 5. Isolation
 
 Rebirth bookings (`crm_ext_*`) never enter these tables or the CRM ledger. Provider evidence without the CRM `cpl_`
-reference (for example Rebirth or Patron payments on a shared account) is ignored after a short deferral window.
+reference (for example Rebirth or Patron payments on a shared account) requires a match to a known native order.
+Unmatched order captures defer briefly. Bare captures without a correlation identifier finish immediately, while a
+later native link event can record the payment using its verified linkage.

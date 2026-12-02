@@ -149,7 +149,7 @@ Classification (`classifyCapture`, pure):
 
 | Case | Ledger | Review |
 |---|---|---|
-| No native marker after the deferral window | no (ignored) | none (another system's payment) |
+| Bare capture without a reference or order identifier, or without native linkage after the deferral window | no (ignored) | none |
 | Native marker, no link/object | no | `unmatched_payment` |
 | Currency differs from the link | no | `currency_mismatch` |
 | `international` true or missing | no | `residency_unverified` (O-14 / C-03) |
@@ -166,9 +166,9 @@ object's financial snapshot fence. A concurrent manual receipt or capture aborts
 
 A capture never confirms a booking, allocates a seat, activates or renews a membership. Those remain human commands.
 
-The Person record projection `_crm_payment_status` is written only by human commands (it needs a session and a
-projection grant). After a provider capture it can lag until the next human money command on that object; every CRM
-view reads the authoritative server tables.
+P6 reads recent native payment states from each booking and membership for the CRM Person overview. The read requires
+`crm.finance.read` and current access to the linked Person and Event. CRM hides the legacy `_crm_payment_status`
+projection from this overview. Provider processing remains confined to server-only tables.
 
 Manual receipts (`ledger.record_receipt`) are refused while a link is open for the object and currency
 (`open_provider_link`, also fenced at commit) and when the evidence cites a provider payment id
@@ -199,16 +199,17 @@ link, pending refund or open review), refunds (ledger refund entries; provider r
 
 `GET /api/crm/read/payments[?objectType=&objectId=]` → `readNativePayments(env, actorId, tokenHash, filter)`:
 `crm.finance.read` required; object-bound rows shown only when their Person (and Event) pass the ReadGate; final
-authority re-check; per-list coverage (`limit` 100, `truncated`, `withheld`); `pendingEvents` count only. The same
+authority re-check; per-list coverage (`limit` 100, `truncated`, `withheld`); `pendingEvents` and the timestamp of
+the oldest waiting event. The same
 function is the only path any future AI/MCP read may use (§10).
 
 ## 10. Unified AI / MCP
 
-No new MCP tool, assistant capability or provider is added. Payment links, provider evidence, private URLs and raw
-payloads are not reachable through sync, search, notifications or AI context. Remaining O-31 extensions for P6 (design
-only): a counts-and-states payments read wrapping `readNativePayments` with the caller's identity, finance-gated
-amounts, no URLs; a reconciliation-queue summary for Home/My Work; review notes drafted through existing proposals.
-Approval, execution, refunds and link creation stay human-only.
+P5B introduced no MCP tools or providers. P6 adds `crm_native_payments_summary`, which wraps `readNativePayments`
+and returns a bounded count-by-state sample for one account mode and readable native CRM objects. The tool requires
+`crm.finance.read`, excludes unmatched records and exposes no payment amounts, provider IDs or private URLs. The
+separate Rebirth tools use only source-owned figures under O-31. See [CRM AI security](../10-AI-MCP-SECURITY.md#p6-crm-reporting-and-drafts)
+for the shared Assistant controls. Approval, execution, refunds and link creation stay human-only.
 
 ## 11. Development defaults (not owner decisions)
 
@@ -220,8 +221,10 @@ Approval, execution, refunds and link creation stay human-only.
 | O-22 | Rebirth synchronisation stays disabled | Unchanged (P5A-R) |
 | O-31 | Read service prepared; no AI exposure | Owner approval |
 
-Recovery runs inside the existing last scheduler phase (up to three items per run, each gated by the remaining D1
-budget, behind a single existence probe), plus the human "process now" command (up to five items). Measured
-(`tests/crm-p5b-native-payments-d1.test.ts`, `.artifacts/crm-p5b/budget.json`): a signed capture webhook end to end
-uses 15 of 45 binding calls; a scheduled run stays at or below the budget; five events through "process now" fit one
-request. Normal events are applied inline when received; scheduled recovery only matters after failures or outages. No new cron, queue, Worker or paid service.
+P6 gives native payment recovery a turn in the existing 15-minute scheduler rotation. Indexed event and link reads dispatch
+the oldest ready work first across both queues, up to three attempts per scheduled pass or five in a human "process now"
+pass. Backoff advances failed attempts' ready time. A separate small batch records stale links for human review. The lease
+generation fences transactional event effects, and duplicate webhook deliveries honour the scheduled backoff. Signed
+events are stored before applying inline. The local budget fixture records binding calls and rounds to drain a mixed
+51-event backlog in `.artifacts/crm-p5b/budget.json`. Hosted acceptance checks actual CPU, D1 rows, pending event age
+and recovery alongside other scheduled work under the [Workers Free CPU limit](https://developers.cloudflare.com/workers/platform/limits/#cpu-time).

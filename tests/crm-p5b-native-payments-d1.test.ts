@@ -5,6 +5,7 @@ import { crmApi } from '../worker/crm';
 import { crmPaymentWebhooksApi } from '../worker/crm/paymentWebhooks';
 import { executeLinkCreate, nativePaymentRecoveryPending, processPaymentEvent, recoverNativePayments } from '../worker/crm/payments';
 import { D1BudgetExhausted, d1BudgetRemaining, withD1Budget } from '../worker/d1budget';
+import { runScheduled, SCHEDULED_PHASE_COUNT } from '../worker/reminders';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { openAuditFixture, ctx, type AuditFixture } from './audit-fixture';
 import { normalizeProviderEvent as normalize } from '../shared/crm/payments';
@@ -230,6 +231,11 @@ describe('P5B native payment links (simulated provider)', () => {
     const bkRow = await fx!.db.prepare(`SELECT state, payment_status FROM crm_bookings WHERE id = ?`).bind(bk).first<{ state: string; payment_status: string }>();
     // Paid, but confirmation (and its seat) stays a human decision.
     expect(bkRow).toEqual({ state: 'awaiting_payment', payment_status: 'paid' });
+    expect((await call('/read/person/p_asha', 'fin1')).json.recentPaymentStatuses)
+      .toEqual([{ id: bk, kind: 'booking', label: 'Commons Lab', status: 'paid' }]);
+    expect((await call('/read/person/p_asha', 'coord1')).json).not.toHaveProperty('recentPaymentStatuses');
+    expect(await fx!.db.prepare(`SELECT json_extract(data, '$._crm_payment_status') AS status FROM records WHERE id = 'p_asha'`).first())
+      .toEqual({ status: null });
     const linkRow = await fx!.db.prepare(`SELECT state FROM crm_payment_links WHERE id = ?`).bind(link.id).first<{ state: string }>();
     expect(linkRow!.state).toBe('paid');
     const pp = await fx!.db.prepare(`SELECT fee_minor, tax_minor, international FROM crm_provider_payments`).first();
@@ -304,20 +310,22 @@ describe('P5B native payment links (simulated provider)', () => {
     expect(await openReviews('residency_unverified')).toBe(2);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries`)).toBe(0);
 
-    // A capture without any CRM marker belongs to another system on the account (A-29 isolation): it is deferred while
-    // linkage may still arrive, then ignored. It never becomes a CRM review or ledger entry.
+    // A bare capture without a correlation identifier cannot resolve to a CRM link. It finishes immediately and
+    // never becomes a CRM review or ledger entry.
     const foreignSystem = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: null, payId: 'pay_FixtureOTHR01', amount: 100000 });
-    expect((await post(acc, foreignSystem, { eventId: 'evt_othr_000001' })).json.outcome).toBe('awaiting_linkage');
-    const evOther = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_othr_000001'`).first<{ id: string }>();
+    expect((await post(acc, foreignSystem, { eventId: 'evt_othr_000001' })).json.outcome).toBe('payment_not_native');
     let t = Date.now();
-    for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, evOther!.id, (t += 3 * 60 * 60 * 1000));
-    expect((await fx!.db.prepare(`SELECT state, outcome FROM crm_payment_events WHERE id = ?`).bind(evOther!.id).first())).toEqual({ state: 'ignored', outcome: 'payment_not_native' });
+    expect(await fx!.db.prepare(`SELECT state, attempts FROM crm_payment_events WHERE event_key = 'evt_othr_000001'`).first())
+      .toEqual({ state: 'ignored', attempts: 1 });
     expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_payments WHERE provider_payment_id = 'pay_FixtureOTHR01'`)).toBe(0);
 
     // A capture carrying a CRM reference that matches no link: deferred, then an unmatched review for a person.
     const orphan = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: 'cpl_unknownReference0001', payId: 'pay_FixtureORPH01', amount: 100000 });
     const r = await post(acc, orphan, { eventId: 'evt_orph_000001' });
     expect(r.json.outcome).toBe('awaiting_linkage');
+    await post(acc, orphan, { eventId: 'evt_orph_000001' });
+    expect(await fx!.db.prepare(`SELECT attempts FROM crm_payment_events WHERE event_key = 'evt_orph_000001'`).first())
+      .toEqual({ attempts: 1 });
     const ev = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_orph_000001'`).first<{ id: string }>();
     for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, ev!.id, (t += 3 * 60 * 60 * 1000));
     expect(await openReviews('unmatched_payment')).toBe(1);
@@ -346,10 +354,7 @@ describe('P5B native payment links (simulated provider)', () => {
     const bk = await heldBooking(await edition());
     const link = (await createLink(acc, bk)).json.result.link;
     const bare = captureBody({ event: 'payment.captured', linkRef: null, plink: null, notesLink: null, payId: 'pay_FixtureLAGG01', amount: 100000 });
-    await post(acc, bare, { eventId: 'evt_lag_bare001' });
-    const ev = await fx!.db.prepare(`SELECT id FROM crm_payment_events WHERE event_key = 'evt_lag_bare001'`).first<{ id: string }>();
-    let t = Date.now();
-    for (let i = 0; i < 6; i++) await processPaymentEvent(fx!.env, ev!.id, (t += 3 * 60 * 60 * 1000));
+    expect((await post(acc, bare, { eventId: 'evt_lag_bare001' })).json.outcome).toBe('payment_not_native');
     await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureLAGG01', amount: 100000 }), { eventId: 'evt_lag_link001' });
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE object_id = ?`, bk)).toBe(1);
     expect((await fx!.db.prepare(`SELECT state FROM crm_payment_links WHERE id = ?`).bind(link.id).first<{ state: string }>())!.state).toBe('paid');
@@ -533,6 +538,47 @@ describe('P5B provider refund evidence and reconciliation', () => {
     expect(r.json.outcome).toBe('awaiting_payment');
     expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE state = 'received'`)).toBe(1);
   });
+
+  it('isolates foreign captures and refunds while a partially paid native obligation remains collectible', async () => {
+    await open();
+    const acc = await account('ok', true);
+    const bk = await heldBooking(await edition());
+    const link = (await createLink(acc, bk, { acceptPartial: true, firstMinPartialMinor: 40000 })).json.result.link;
+    const plink = await plinkOf(link.id);
+    const capture = (payId: string, amount: number, event: 'payment_link.partially_paid' | 'payment_link.paid') =>
+      captureBody({ event, linkRef: link.id, plink, payId, amount });
+    await post(acc, capture('pay_FixtureSharedNat1', 40000, 'payment_link.partially_paid'), { eventId: 'evt_shrn_00001' });
+    const afterFirst = await call(`/read/payments?objectType=booking&objectId=${bk}`, 'fin1');
+    expect(afterFirst.json.links[0]).toMatchObject({ state: 'partially_paid', receivedMinor: 40000 });
+    expect((await call('/read/person/p_asha', 'fin1')).json.recentPaymentStatuses[0]).toMatchObject({ status: 'part_paid' });
+    expect((await createLink(acc, bk)).json).toMatchObject({ ok: false, detail: { reason: 'open_link_exists' } });
+
+    for (const [index, ref] of ['RG-RebirthFixture', 'patron-fixture'].entries()) {
+      const payId = `pay_FixtureForeign${index}`;
+      const foreignCapture = await post(acc, captureBody({
+        linkRef: ref, plink: `plink_FixtureForeign${index}`, payId, amount: 20000,
+      }), { eventId: `evt_shrc_0000${index}` });
+      expect(foreignCapture.json.outcome).toBe('link_not_native');
+      const foreignRefund = await post(acc, refundBody({
+        event: 'refund.processed', refundId: `rfnd_FixtureForeign${index}`, payId, status: 'processed', amount: 20000,
+      }), { eventId: `evt_shrr_0000${index}` });
+      expect(foreignRefund.json.outcome).toBe('awaiting_payment');
+    }
+    expect((await call('/read/payments', 'fin1')).json.pendingEvents).toBe(2);
+
+    await post(acc, capture('pay_FixtureSharedNat2', 60000, 'payment_link.paid'), { eventId: 'evt_shrn_00002' });
+    let now = Date.now();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      now += 2 * 60 * 60_000;
+      await recoverNativePayments(fx!.env, now, 3);
+    }
+    expect((await call('/read/payments', 'fin1')).json).toMatchObject({ pendingEvents: 0, oldestPendingEventAt: null });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_payments`)).toBe(2);
+    expect(await count(`SELECT SUM(amount_minor) AS n FROM crm_ledger_entries WHERE object_id = ?`, bk)).toBe(100000);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_refunds`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_reviews`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE outcome = 'payment_not_native' AND attempts = 5`)).toBe(2);
+  });
 });
 
 describe('P5B transport activation and read service', () => {
@@ -555,7 +601,8 @@ describe('P5B transport activation and read service', () => {
   it('sends a bounded Razorpay request with notifications off when activated against a stubbed transport', async () => {
     await open({ CRM_PAY_RZP_KEYS: 'rzp_test_fixturekey:fixture-secret-123', CRM_PAYMENT_TRANSPORT: 'razorpay-test' } as Partial<Env>);
     const acc = (await cmd('payment_account.configure', 'owner1', {
-      provider: 'razorpay', label: 'Razorpay test (stub)', mode: 'test', providerAccountId: 'acc_rzpFixture01', keySecretName: 'CRM_PAY_RZP_KEYS',
+      provider: 'razorpay', label: 'Razorpay test (stub)', mode: 'test', providerAccountId: 'acc_rzpFixture01',
+      keySecretName: 'CRM_PAY_RZP_KEYS', allowPartial: true,
     })).json.result.account;
     const calls: { url: string; init: RequestInit }[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -564,13 +611,13 @@ describe('P5B transport activation and read service', () => {
       return Response.json({ id: 'plink_FixtureRZP01', reference_id: body.reference_id, status: 'created', amount: body.amount, currency: body.currency, short_url: 'https://rzp.io/rzp/FixtureRZP01' });
     });
     const bk = await heldBooking(await edition());
-    const res = await createLink(acc.id, bk);
+    const res = await createLink(acc.id, bk, { acceptPartial: true, firstMinPartialMinor: 40000 });
     expect(res.json).toMatchObject({ ok: true, result: { link: { state: 'issued', shortUrl: 'https://rzp.io/rzp/FixtureRZP01' } } });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://api.razorpay.com/v1/payment_links');
     expect(calls[0]!.init.redirect).toBe('error');
     const sent = JSON.parse(String(calls[0]!.init.body));
-    expect(sent).toMatchObject({ amount: 100000, currency: 'INR', accept_partial: false, notify: { sms: false, email: false }, reminder_enable: false });
+    expect(sent).toMatchObject({ amount: 100000, currency: 'INR', accept_partial: true, first_min_partial_amount: 40000, notify: { sms: false, email: false }, reminder_enable: false });
     expect(sent.reference_id).toMatch(/^cpl_/);
     expect(sent.reference_id.length).toBeLessThanOrEqual(40);
     expect(JSON.stringify(sent)).not.toMatch(/Asha|@/); // no contact details sent to the provider
@@ -604,12 +651,16 @@ describe('P5B transport activation and read service', () => {
     })).json.result.scheme.id;
     const mem = (await cmd('membership.apply', 'owner1', { schemeId: scheme, personId: 'p_mem' })).json.result.membership.id;
     await cmd('membership.decide', 'owner1', { membershipId: mem, decision: 'approve', reason: 'Fictional approval' });
-    await cmd('membership.issue_request', 'fin1', { membershipId: mem });
     const link = (await cmd('payment_link.create', 'fin1', { accountId: acc, objectType: 'membership', objectId: mem, currency: 'INR' })).json.result.link;
     expect(link).toMatchObject({ state: 'issued', amountMinor: 50000 });
+    expect((await cmd('membership.issue_request', 'fin2', { membershipId: mem })).json)
+      .toMatchObject({ ok: false, detail: { reason: 'open_contribution_request_exists' } });
     await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureMEM001', amount: 50000 }), { eventId: 'evt_mem_000001' });
     const row = await fx!.db.prepare(`SELECT state, payment_status, member_identifier FROM crm_memberships WHERE id = ?`).bind(mem).first();
-    expect(row).toEqual({ state: 'awaiting_contribution', payment_status: 'paid', member_identifier: null });
+    expect(row).toEqual({ state: 'approved', payment_status: 'paid', member_identifier: null });
+    expect((await call('/read/person/p_mem', 'fin1')).json.recentPaymentStatuses)
+      .toEqual([{ id: mem, kind: 'membership', label: 'Common Roots (fictional)', status: 'paid' }]);
+    expect((await cmd('membership.activate', 'owner1', { membershipId: mem })).json).toMatchObject({ ok: true });
   });
 });
 
@@ -642,7 +693,12 @@ describe('P5B concurrency, membership periods and resource budgets', () => {
     expect(periodsBefore.results).toHaveLength(1);
     const memBefore = await fx!.db.prepare(`SELECT state, valid_until, period_count FROM crm_memberships WHERE id = ?`).bind(mem).first();
 
-    expect((await cmd('membership.issue_request', 'fin1', { membershipId: mem })).json).toMatchObject({ ok: true });
+    const issues = await Promise.all([
+      cmd('membership.issue_request', 'fin1', { membershipId: mem }),
+      cmd('membership.issue_request', 'fin2', { membershipId: mem }),
+    ]);
+    expect(issues.filter((result) => result.json.ok)).toHaveLength(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_requests WHERE object_id = ? AND state = 'issued'`, mem)).toBe(1);
     const link = (await cmd('payment_link.create', 'fin1', { accountId: acc, objectType: 'membership', objectId: mem, currency: 'INR' })).json.result.link;
     expect(link).toMatchObject({ state: 'issued', amountMinor: 50000 });
     await post(acc, captureBody({ linkRef: link.id, plink: await plinkOf(link.id), payId: 'pay_FixtureRENEW1', amount: 50000 }), { eventId: 'evt_renew_00001' });
@@ -653,7 +709,13 @@ describe('P5B concurrency, membership periods and resource budgets', () => {
     expect({ state: memAfter!.state, valid_until: memAfter!.valid_until, period_count: memAfter!.period_count }).toEqual(memBefore);
     expect(memAfter!.payment_status).toBe('paid');
     // Renewal stays a separate human decision, now backed by the recorded contribution.
-    expect((await cmd('membership.renew', 'owner1', { membershipId: mem })).json).toMatchObject({ ok: true });
+    expect((await cmd('membership.issue_request', 'fin1', { membershipId: mem })).json)
+      .toMatchObject({ ok: false, detail: { reason: 'contribution_already_funded' } });
+    const renewals = await Promise.all([
+      cmd('membership.renew', 'owner1', { membershipId: mem }),
+      cmd('membership.renew', 'fin2', { membershipId: mem }),
+    ]);
+    expect(renewals.filter((result) => result.json.ok)).toHaveLength(1);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_membership_periods WHERE membership_id = ? AND status = 'active'`, mem)).toBe(2);
   });
 
@@ -716,6 +778,7 @@ describe('P5B concurrency, membership periods and resource budgets', () => {
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries WHERE evidence_kind = 'provider_event'`)).toBe(12);
     expect(await count(`SELECT COUNT(*) AS n FROM crm_provider_payments`)).toBe(12); // other systems' payments never stored
     expect(maxCalls).toBeLessThanOrEqual(43);
+    expect(ticks).toBeLessThanOrEqual(24);
 
     // "Process waiting events" with up to five items fits one request budget.
     for (let i = 0; i < 5; i++) {
@@ -732,5 +795,27 @@ describe('P5B concurrency, membership periods and resource budgets', () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/budget.json`, JSON.stringify({ budget: 45, webhookCaptureCalls: webhookCalls, backlogEvents: 51, scheduledTicks: ticks, maxCallsPerScheduledTick: maxCalls, processNowFiveEventsCalls: processNowCalls }, null, 2));
     expect(webhookCalls).toBeLessThanOrEqual(40);
+  });
+
+  it('runs older link recovery and reports the oldest event while a newer event backlog waits', async () => {
+    await open();
+    const acc = await account('timeout_after_create');
+    const bk = await heldBooking(await edition());
+    const pending = (await createLink(acc, bk)).json.result.link.id as string;
+    const now = Date.now();
+    await fx!.db.prepare(`UPDATE crm_payment_links SET next_check_at = ? WHERE id = ?`).bind(now - 100_000, pending).run();
+    const facts = JSON.stringify(normalize(captureBody({ event: 'payment.captured', payId: 'pay_FixtureQUEUE1', amount: 1000 })));
+    await fx!.db.batch(Array.from({ length: 8 }, (_, i) => fx!.db.prepare(
+      `INSERT INTO crm_payment_events (id, account_id, event_key, body_sha256, event_type, facts_json, received_at)
+       VALUES (?, ?, ?, 'queue', 'payment.captured', ?, ?)`,
+    ).bind(`queue_${i}`, acc, `queue_${i}`, facts, now - 50_000 + i)));
+    const queue = (await call('/read/payments', 'fin1')).json;
+    expect(queue).toMatchObject({ pendingEvents: 8, oldestPendingEventAt: now - 50_000 });
+    const phase = SCHEDULED_PHASE_COUNT - 1;
+    const recoverySlot = (Math.floor(now / (900_000 * SCHEDULED_PHASE_COUNT)) * SCHEDULED_PHASE_COUNT + phase) * 900_000;
+    await runScheduled(withD1Budget({ ...fx!.env }), recoverySlot);
+    expect(await fx!.db.prepare(`SELECT state FROM crm_payment_links WHERE id = ?`).bind(pending).first()).toEqual({ state: 'issued' });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_payment_events WHERE state = 'received'`)).toBe(6);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ledger_entries`)).toBe(0);
   });
 });

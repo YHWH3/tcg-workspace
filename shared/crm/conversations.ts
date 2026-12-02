@@ -283,6 +283,7 @@ export function composeGroundedAiDraft(opts: {
   staleFacts: readonly CrmFactDto[];
   programmeProfile?: ProgrammeProfileV1 | null;
   prompt?: string | null;
+  purpose?: 'reply' | 'pre_arrival';
   now?: number;
 }): {
   bodyText: string;
@@ -291,20 +292,24 @@ export function composeGroundedAiDraft(opts: {
   staleFactWarnings: string[];
 } {
   const now = opts.now ?? Date.now();
+  const preArrival = opts.purpose === 'pre_arrival';
   const eligible = opts.verifiedFacts.filter((f) => f.status === 'verified' && !isFactStale(f, now));
   const staleWarnings = opts.staleFacts.map((f) => `${f.title} (stale — review before citing)`);
 
   const greetingName = opts.personName?.trim() || 'there';
-  const lines: string[] = [`Hi ${greetingName},`, '', `Thank you for your note regarding ${opts.subject || 'your enquiry'}.`];
+  const lines: string[] = [
+    `Hi ${greetingName},`, '',
+    preArrival ? 'Here is some information to help you prepare for your visit.' : `Thank you for your note regarding ${opts.subject || 'your enquiry'}.`,
+  ];
 
   const citedFactIds: string[] = [];
   if (eligible.length > 0) {
     lines.push('');
-    for (const fact of eligible.slice(0, 4)) {
+    for (const fact of eligible.slice(0, preArrival ? 3 : 4)) {
       citedFactIds.push(fact.id);
       lines.push(`- ${fact.statement} [fact:${fact.id}]`);
     }
-  } else {
+  } else if (!preArrival) {
     lines.push('', 'We have received your message and our team is reviewing the details carefully.');
   }
 
@@ -315,8 +320,9 @@ export function composeGroundedAiDraft(opts: {
     if (!opts.programmeProfile.policies.eligibilityCriteria) unconfirmedItems.push('Eligibility criteria');
   }
   if (eligible.length === 0) {
-    unconfirmedItems.push('Verified programme facts for this enquiry');
+    unconfirmedItems.push(preArrival ? 'Arrival and preparation details' : 'Verified programme facts for this enquiry');
   }
+  if (preArrival) unconfirmedItems.push('Edition-specific arrival time and meeting point');
   if (opts.staleFacts.length > 0) {
     unconfirmedItems.push(`Stale facts awaiting re-verification (${opts.staleFacts.length})`);
   }
@@ -328,7 +334,7 @@ export function composeGroundedAiDraft(opts: {
     }
   }
 
-  if (opts.prompt?.trim()) {
+  if (!preArrival && opts.prompt?.trim()) {
     lines.push('', `[Staff guidance noted: ${opts.prompt.trim().slice(0, 160)}]`);
   }
 

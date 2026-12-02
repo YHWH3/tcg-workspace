@@ -13,14 +13,56 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 | **Workspace baseline commit** | `38c388ac1787b0ff14e8e26d7abd1bf8c6bd0444` (`codex/workspace-database-platform`) |
 | **Reviewed documentation baseline** | `8aa6f5300426029dc1db87e979fb871313190973` (`crm/foundation`, Checkpoint 1 accepted) |
 | **Active contract version** | [`contracts/crm-s0-v2.md`](contracts/crm-s0-v2.md) + [`crm-p1-v1`](contracts/crm-p1-v1.md) + [`crm-p2-v1`](contracts/crm-p2-v1.md) + [`crm-p3-v1`](contracts/crm-p3-v1.md) + [`crm-p4-v1`](contracts/crm-p4-v1.md) + [`crm-p5a-v1`](contracts/crm-p5a-v1.md) (P5A Rebirth integration; cross-repository contract [`../integrations/rebirth-bookings.md`](../integrations/rebirth-bookings.md)) |
-| **Current stage** | **P5A-R — reconciliation with the released Rebirth backend (local, switched off, at the P5A-R review boundary).** P5B and P6 not started. P4 remains certified at `e7b7173`. |
+| **Current stage** | **P6 (S14 and S15) development and certification.** Started from verified `crm/p5-payments` head `537e326`; P5A-R reconciliation `cdf037d` remains in ancestry. |
 | **P4 Implementation status** | **Complete (`850c6b1`..`e7b7173` on `crm/p4-operations`):** Closed P3 review findings & enforced Zoho G3 gate (`850c6b1`); added P4 contract `crm-p4-v1.md`, migration `0049_crm_operations.sql`, and shared schemas (`baea757`); implemented S6 Bookings (`aa41033`), S7 Money (`2ae3886`), S8 Common Roots Memberships & merge integrity (`26724df`), responsive P4 UI (`94ef754`), Commons Demo (`ae1bda3`); closed all 6 targeted P4 review findings (`c148b59`) + independent GitHub review corrections (canonical edition authority `812ba53`, complete 18-file certification/access selftests `812ba53`, parallel UX inspector-port & Conversations header wrap `0d033af`, P4 screenshot UUID/time determinism & consent fixture scope `8b7424c`, responsive `CrmGrid` select width, merge `rev` mask & `keepAwake` `df5dba5`, deterministic opportunity date inputs `e7b7173`). |
 | **P4 Certification status** | **PASSED (`e7b7173a379376e8a771b29b47d55707a2eba68c`, fingerprint `b5362a38c50edb8d0e0077a1d242f87565aa9050cd658572f7ac24b233b4ced2`):** `node scripts/verify-p4-operations.mjs --serial` passed **15/15** gates in `.artifacts/p4-certification/report.json` (`sourceUnchanged: true`): `typecheck`, `build`, `migrations_disposable_d1` (50 migrations / 13 P4 tables), `cert_selftests` (**164/164** across **18** files), `release_preflight` (**17 PASS / 0 FAIL**), `tcg_pack`, `vitest_full_a24` (**252/252** files, **624/624** suites, **2,365/2,365** tests, **0** failed, **0** skipped, **0** SI-01 retries), `demo_studio`, `demo_crm` (**35** screenshots), `ux_workspace_18` (**18/18** projects, **1,944/1,944** tests), `ux_crm_p4_record_18` + independent `ux_crm_p4_verify_18` (**18/18**, **36/36** tests), `ux_crm_core_record_18` + independent `ux_crm_core_18` (**18/18**, **108/108** tests), and `preserved_baselines_integrity` (`diffs: []`). Note: only this docs-only `PROGRESS.md` update sits above `e7b7173`. |
 | **P5A status** | **Review closure implemented and verified locally (1 Dec 2026); not activated, not deployed.** See "P5A Review Closure Checkpoint" below (and "P5A Checkpoint" for the first pass). `crm/p5-payments`: … `c404480`, `ef1824a` authorization/sync/report hardening + migration `0052`, `8a72fd2` docs, plus this record. Website: `integration/rebirth-workspace` … `18cddcf`, `702b040` sender hardening; **separate** `fix/rebirth-refund-integrity` `3b5a0a2` (SD-01 correction, from website `main` `9a9a490`, no migration). |
-| **P5B status** | **Native payment infrastructure implemented and verified locally with the simulated provider (2 Dec 2026); not activated, not deployed.** Contract [`contracts/crm-p5b-v1.md`](contracts/crm-p5b-v1.md), migration `0053`. Stops at the P5B independent review boundary; P6 not started. See "P5B Checkpoint" below. |
+| **P5B status** | **Native payment infrastructure implemented and verified locally with the simulated provider (2 Dec 2026); not activated, not deployed.** Contract [`contracts/crm-p5b-v1.md`](contracts/crm-p5b-v1.md), migration `0053`. See "P5B Checkpoint" below for the baseline and the P6 checkpoint for recovery follow-through. |
 | **P5A-R status** | **Reconciled and verified locally (2 Dec 2026); not activated, not deployed.** Integration authority: website `main` `a388245` (PR 27). See "P5A-R Reconciliation Checkpoint" below and [`P5A-R-RECONCILIATION.md`](P5A-R-RECONCILIATION.md). |
 
 ---
+
+## P6 development checkpoint — 2 December 2026
+
+P6 continues `crm/p5-payments` from `537e326` with P5A-R `cdf037d` in ancestry.
+Owner decisions are in A-30 and the existing decision register. Development and shadow
+fixtures use fictional data. The released Rebirth Worker `a388245` remains authoritative.
+
+- **S14 reports.** CRM Reports includes enquiry age, response time, follow-ups, occupancy,
+  participation, renewals, volunteer and collaboration pipelines, ledger movements, outstanding
+  obligations and payment exceptions. Select a figure to inspect its records. Reports show
+  narrowed or partial coverage and use original currencies. Bank settlements require source
+  evidence. Report reads recheck canonical anchors, session and finance authority.
+- **Rebirth.** Home/My Work shows due coordination and gated paused-collection counts. The
+  Person timeline derives read-only source milestones and links to the exact CRM booking
+  view. Approved retained funds appear separately in the source report and remain unavailable
+  when an older sender gives no current figure. Imports never create CRM ledger rows.
+- **Unified AI.** Existing Assistant and MCP tools provide operational counts, native payment
+  counts and permission-gated Rebirth aggregate reports. Person profiles include count-only
+  summaries. A confirmed linked booking can ground a pre-arrival draft through the existing
+  human approval and source-revalidation flow. Payment execution and message sending retain
+  their existing human controls.
+- **Recovery.** CRM schedules bounded oldest-ready payment recovery and shows oldest pending
+  work. Renewal rules and current Person finance state rely on canonical operations records.
+  In the simulated 51-event load, 19 recovery passes drained the queue with a peak of 28
+  D1 calls. The new indexes are in `0054`. Migration `0055` adds retained-funds evidence.
+- **Companion website.** `codex/rebirth-p6-readiness` at `d1e2041` adds sender migrations `0011` and
+  `0012`, a candidate sender rotation of seven isolated sync slots per 71 ticks with a maximum
+  11-minute gap under the one-minute trigger, persistent queue age, and independently approved
+  retained funds/releases. Current source and receiver contracts are byte-identical. Website intake
+  continues to certify against `codex/website-launch-fixes` `38ef9e3` under O-30.
+
+Run `npm run qa:ux -- --crm-p6` for the P5A/P5B/P6 browser workflows. Use
+`REBIRTH_REPOSITORY_PATH=… WORKSPACE_INTAKE_REPOSITORY_PATH=… node scripts/verify-p4-operations.mjs --p6 --concurrency=3`
+for the comprehensive run and recorded evidence under `.artifacts/p6-certification/`.
+As part of that run the P6 visual references are recorded separately from the historical
+Workspace and CRM references, then checked from fresh fixtures. These are generated references.
+
+Production activation requirements include an authorised protected-copy migration and rollback,
+hosted Worker CPU and queue-age evidence, Test Mode verification across CRM, Rebirth and Patron,
+real-device and assistive-technology evidence, and owner release acceptance. Both integration
+and payment activation remain off. The real Test Mode dashboard inspection and shared-account
+simulation are documented in the native-payments runbook.
 
 ## Completed Work
 

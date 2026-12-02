@@ -473,7 +473,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                           Review
                         </button>
                       )}
-                      {m.effectiveState === 'approved' && (
+                      {m.effectiveState === 'approved' && m.paymentStatus !== 'paid' && m.paymentStatus !== 'overpaid' && (
                         <button
                           type="button"
                           disabled={busy || isOffline}
@@ -487,7 +487,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                           Request contribution
                         </button>
                       )}
-                      {m.effectiveState === 'awaiting_contribution' && (
+                      {(m.effectiveState === 'awaiting_contribution' || (m.effectiveState === 'approved' && (m.paymentStatus === 'paid' || m.paymentStatus === 'overpaid'))) && (
                         <>
                           <button
                             type="button"
@@ -603,7 +603,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                                 Review
                               </button>
                             )}
-                            {m.effectiveState === 'approved' && (
+                            {m.effectiveState === 'approved' && m.paymentStatus !== 'paid' && m.paymentStatus !== 'overpaid' && (
                               <button
                                 type="button"
                                 disabled={busy || isOffline}
@@ -617,7 +617,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                                 Request fee
                               </button>
                             )}
-                            {m.effectiveState === 'awaiting_contribution' && (
+                            {(m.effectiveState === 'awaiting_contribution' || (m.effectiveState === 'approved' && (m.paymentStatus === 'paid' || m.paymentStatus === 'overpaid'))) && (
                               <button
                                 type="button"
                                 disabled={busy || isOffline}

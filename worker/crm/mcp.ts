@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { CRM_PROJECTION } from '../../shared/crm/projection';
+import { EXT_ENVIRONMENTS, type ExtIndicator } from '../../shared/crm/externalBookings';
 import { resolveEffectiveConsentsWithAliases } from '../../shared/crm/merge';
 import {
   composeGroundedAiDraft,
@@ -20,13 +21,15 @@ import { listApprovals, readableTargets } from '../approvals';
 import { loadConnection } from '../connectorAccess';
 import { createReadGate } from '../readAccess';
 import {
-  buildActorFromRows,
+  loadCrmReadContext,
   loadReadableTaskRecords,
-  type CrmGrantRow,
-  type CrmSessionRow,
+  MCP_CRM_READER,
 } from './read';
+import { readCrmHome } from './applications';
+import { MCP_EXTERNAL_REPORT_BOOKING_LIMIT, readExternalEventReport, readRebirthPersonSummary, readRebirthPreArrivalSource, visibleIndicators } from './externalBookings';
+import { NATIVE_PAYMENT_LIST_LIMIT, readNativePayments } from './paymentReads';
 import type { CrmCommandPreviewPlan } from './previewExecutor';
-import { canAccessCrmApi, isCrmEnabled, type CrmActor } from './rules';
+import { isCrmEnabled, type CrmActor } from './rules';
 import { mapFactRow, type FactRow } from './facts';
 import { loadAliasesForSurvivor, resolveCanonicalPersonId } from './merge';
 
@@ -65,35 +68,15 @@ async function loadMcpCrmActor(env: Env, userId: string): Promise<LoadedMcpActor
       };
     }
   }
-  const [userRes, grantRes] = await env.DB.batch([
-    env.DB
-      .prepare(
-        `SELECT id, name, disabled_at, COALESCE(workspace_role, role) AS canonicalRole
-         FROM users WHERE id = ?`,
-      )
-      .bind(userId),
-    env.DB
-      .prepare(
-        `SELECT capability, scope, granted_by, granted_at
-         FROM crm_capability_grants
-         WHERE user_id = ?
-         ORDER BY capability, scope`,
-      )
-      .bind(userId),
-  ]);
-  const userRow = userRes.results[0] as CrmSessionRow | undefined;
-  if (!userRow) {
-    return { ok: false, code: 'crm_forbidden', message: 'CRM account not found or unauthorized.' };
-  }
-  const actor = buildActorFromRows(userRow, grantRes.results as unknown as CrmGrantRow[]);
-  if (!canAccessCrmApi(actor)) {
+  const auth = await loadCrmReadContext(env, userId, MCP_CRM_READER);
+  if (!auth.ok) {
     return {
       ok: false,
       code: 'crm_forbidden',
       message: 'CRM access capability (`crm.access`) is required.',
     };
   }
-  return { ok: true, actor, actorName: userRow.name };
+  return auth;
 }
 
 async function revalidateMcpCrmAfterRead(
@@ -153,7 +136,7 @@ const OPTIONAL_WORKFLOW_ID_SCHEMA = z
   .describe('Optional AI workflow correlation ID.');
 
 /**
- * Registers all 8 S4 CRM MCP tools (5 read + 3 proposal-only).
+ * Registers the CRM read and proposal tools shared by both MCP clients.
  * Intentionally exposes zero side-effect CRM tools and routes CRM proposals through
  * `ai_previews` / `ai_suggestions` for human browser review and command-journaled execution.
  */
@@ -234,11 +217,108 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
     },
   );
 
+  server.registerTool(
+    'crm_operational_summary',
+    {
+      description: 'Read the visible CRM Home / My Work counts for assigned or shared follow-ups, unanswered threads, ageing applications and approvals. Results can be partial. Read-only.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const outcome = await readCrmHome(ctx.env, ctx.userId, MCP_CRM_READER);
+      if (outcome.status !== 200) return err(outcome.status === 404 ? 'crm_disabled' : 'crm_forbidden');
+      const counts = outcome.body.counts;
+      return txt({
+        ageingApplications: counts.ageingApplications,
+        pendingApprovals: counts.pendingApprovals,
+        dueFollowUps: counts.dueFollowUps,
+        unansweredConversations: counts.unansweredConversations,
+        unassignedFollowUps: counts.unassignedFollowUps,
+        unassignedConversations: counts.unassignedConversations,
+        partial: outcome.body.partial,
+        url: `${ctx.origin}/crm`,
+      });
+    },
+  );
+
+  server.registerTool(
+    'crm_native_payments_summary',
+    {
+      description: 'Read finance-authorized counts and states of CRM-native links, provider captures and refunds, and open payment reviews tied to readable CRM records, scoped to one payment mode. Bounded snapshot. Read-only.',
+      inputSchema: z.object({ mode: z.enum(['live', 'test', 'simulated']).optional() }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ mode = ctx.env.WORKSPACE_ENV === 'local-test' ? 'simulated' : 'live' }) => {
+      const outcome = await readNativePayments(ctx.env, ctx.userId, MCP_CRM_READER, { accountMode: mode });
+      if (outcome.status !== 200) return err(outcome.status === 404 ? 'crm_disabled' : 'crm_forbidden');
+      const { links, providerPayments, providerRefunds, reviews } = outcome.body;
+      const countBy = (keys: string[]) => {
+        const counts: Record<string, number> = {};
+        for (const key of keys) counts[key] = (counts[key] ?? 0) + 1;
+        return counts;
+      };
+      return txt({
+        mode,
+        linkStates: countBy(links.map((row) => row.state)),
+        paymentDispositions: countBy(providerPayments.map((row) => row.disposition)),
+        refundStates: countBy(providerRefunds.map((row) => row.status)),
+        openReviewKinds: countBy(reviews.filter((row) => row.status === 'open').map((row) => row.kind)),
+        coverage: { limitPerList: NATIVE_PAYMENT_LIST_LIMIT, authorizedSample: true },
+        url: `${ctx.origin}/crm/money`,
+      });
+    },
+  );
+
+  server.registerTool(
+    'crm_external_bookings_report',
+    {
+      description: 'Read aggregate Rebirth booking and arrival counts for a mapped Event. A finance holder also receives original-currency obligations, captures, refunds, credits, fees and source-recorded settlements. Keep the source separate from CRM-native payments. Read-only.',
+      inputSchema: z.object({
+        event: z.string().trim().min(1).max(80).describe('Rebirth source event key, shown in the CRM Rebirth reports.'),
+        environment: z.enum(EXT_ENVIRONMENTS).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ event, environment = 'live' }) => {
+      const url = new URL('/crm/bookings/external', ctx.origin);
+      url.search = new URLSearchParams({ event, environment }).toString();
+      const outcome = await readExternalEventReport(ctx.env, ctx.userId, MCP_CRM_READER, url);
+      if (outcome.status !== 200) return err(outcome.body.error);
+      const { finance, report, completeness, freshness, arrivals } = outcome.body;
+      const indicators = visibleIndicators(Object.keys(report.exceptions) as ExtIndicator[], finance);
+      return txt({
+        source: outcome.body.source,
+        environment,
+        finance,
+        eventRecordId: outcome.body.event?.eventRecordId,
+        bookingsByStatus: report.bookingsByStatus,
+        placesByStatus: report.placesByStatus,
+        bookingSources: report.coverage,
+        arrivals,
+        exceptions: Object.fromEntries(indicators.filter(key => report.exceptions[key] > 0).map(key => [key, report.exceptions[key]])),
+        completeness: { state: completeness.state, reasons: completeness.reasons, bookingLimit: MCP_EXTERNAL_REPORT_BOOKING_LIMIT },
+        freshness: {
+          sourceState: freshness.sourceState, lastAppliedAt: freshness.lastAppliedAt, eventObservedAt: freshness.eventObservedAt,
+        },
+        ...(finance && !completeness.reasons.some(reason => reason === 'amount_overflow' || reason === 'currency_scale_conflict') ? { money: {
+          currencyExponents: outcome.body.currencyExponents,
+          obligationsByCurrency: report.byCurrency,
+          cashMovementsByCurrency: report.cashByCurrency,
+          retainedByCurrency: report.retainedByCurrency,
+          providerReportedInr: report.providerInr,
+          recordedSettlements: report.settlements,
+          verifiedTransfersOtherCurrency: report.transfersOtherCurrency,
+        } } : {}),
+        url: url.toString(),
+      });
+    },
+  );
+
   // 2. Read: crm_person_profile
   server.registerTool(
     'crm_person_profile',
     {
-      description: 'Read canonical CRM Person profile, endpoints, latest consents, and open conversations (read-only).',
+      description: 'Read CRM Person profile, endpoints, recent consents and conversations, and visible Rebirth booking counts (read-only).',
       inputSchema: z.object({
         personId: z.string().min(1).max(128).describe('Canonical Person record ID'),
       }),
@@ -275,6 +355,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
           .prepare(`SELECT id, channel, subject, state, last_message_at FROM crm_conversations WHERE person_id = ? ORDER BY last_message_at DESC LIMIT 10`)
           .bind(person.id),
       ]);
+      const rebirthBookings = await readRebirthPersonSummary(ctx.env, gate, auth.actor, person.id);
 
       const finalAuth = await revalidateMcpCrmAfterRead(ctx.env, ctx.userId, gate);
       if (!finalAuth.ok) return err(finalAuth.code, finalAuth.message);
@@ -315,6 +396,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         endpoints: epRes.results,
         consents: effectiveConsents,
         recentConversations: convRes.results,
+        ...(rebirthBookings?.length ? { rebirthBookings } : {}),
       });
     },
   );
@@ -545,20 +627,32 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
   server.registerTool(
     'crm_draft_message',
     {
-      description: 'Propose a frozen, human-reviewed grounded draft reply (`ai_previews` -> `message.save_draft`). No database draft is saved until a signed-in human approves in Workspace, and AI cannot send messages.',
+      description: 'Propose a human-reviewed reply or a pre-arrival draft for a confirmed CRM-native or linked Rebirth booking. Use verified CRM facts. A signed-in human must approve the preview before the draft can be saved. AI cannot send messages.',
       inputSchema: z.object({
         conversationId: z.string().min(1).max(128),
+        purpose: z.enum(['reply', 'pre_arrival']).optional(),
+        bookingId: z.string().min(1).max(128).optional().describe('Confirmed CRM-native booking ID for pre_arrival.'),
+        rebirthBooking: z.object({ externalId: z.string().min(1).max(128), environment: z.enum(EXT_ENVIRONMENTS) }).optional()
+          .describe('Confirmed linked Rebirth booking for pre_arrival. Supply this or bookingId.'),
         guidance: z.string().max(400).optional().describe('Optional tone or emphasis guidance for staff review'),
         requestId: OPTIONAL_REQUEST_ID_SCHEMA,
         workflowId: OPTIONAL_WORKFLOW_ID_SCHEMA,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ conversationId, guidance, requestId, workflowId }) => {
+    async ({ conversationId, purpose = 'reply', bookingId, rebirthBooking, guidance, requestId, workflowId }) => {
       const auth = await loadMcpCrmActor(ctx.env, ctx.userId);
       if (!auth.ok) return err(auth.code, auth.message);
+      const preArrival = purpose === 'pre_arrival';
+      if (Number(Boolean(bookingId)) + Number(Boolean(rebirthBooking)) !== (preArrival ? 1 : 0)) {
+        return err('invalid_arguments', 'A pre-arrival draft requires one native or linked Rebirth booking.');
+      }
 
-      const canonicalArgs = { conversationId, guidance: guidance ?? null };
+      const canonicalArgs = {
+        conversationId,
+        guidance: preArrival ? null : guidance ?? null,
+        ...(preArrival ? { purpose, ...(bookingId ? { bookingId } : { rebirthBooking }) } : {}),
+      };
       const gate = ctx.env.READ_GATE ?? createReadGate(ctx.env.DB, ctx.userId, ctx.env.CONNECTOR);
       const conv = await ctx.env.DB
         .prepare(
@@ -578,10 +672,25 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         }>();
       if (!conv) return err('not_found', 'Conversation not found.');
 
-      const linkedIds = [conv.person_id, conv.organisation_id, conv.application_id].filter(
+      const native = bookingId ? await ctx.env.DB.prepare(
+        `SELECT b.id, b.rev, e.id AS edition_id, e.rev AS edition_rev, e.event_record_id
+         FROM crm_bookings b JOIN crm_editions e ON e.id = b.edition_id
+         WHERE b.id = ? AND b.booker_person_id = ? AND e.programme_slug = ? AND b.state = 'confirmed' AND e.state IN ('open', 'closed')`,
+      ).bind(bookingId, conv.person_id, conv.programme_slug).first<{
+        id: string; rev: number; edition_id: string; edition_rev: number; event_record_id: string;
+      }>() : null;
+      const rebirth = rebirthBooking && conv.person_id && conv.programme_slug
+        ? await readRebirthPreArrivalSource(ctx.env, gate, auth.actor, { ...rebirthBooking, personId: conv.person_id, programmeSlug: conv.programme_slug })
+        : null;
+      const sourceBooking = native ? { id: native.id, rev: native.rev, editionId: native.edition_id, editionRev: native.edition_rev }
+        : rebirth ? { rebirth } : undefined;
+      if (preArrival && !sourceBooking) return err('not_found', 'Confirmed booking not found for this conversation.');
+
+      const linkedIds = [conv.person_id, conv.organisation_id, conv.application_id, native?.event_record_id ?? rebirth?.eventRecordId].filter(
         (id): id is string => Boolean(id),
       );
       let personName: string | null = null;
+      let validatedRevisions: Map<string, number> | undefined;
       if (linkedIds.length > 0) {
         const readable = await loadReadableTaskRecords(ctx.env, gate, linkedIds);
         if (linkedIds.some((id) => !readable.has(id))) {
@@ -589,6 +698,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         }
         const pRec = conv.person_id ? readable.get(conv.person_id) : undefined;
         personName = typeof pRec?.data.title === 'string' ? pRec.data.title : null;
+        if (preArrival) validatedRevisions = new Map([...readable.values()].map(record => [record.id, record.seq]));
       }
 
       const now = Date.now();
@@ -596,12 +706,15 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         ctx.env.DB
           .prepare(
             `SELECT * FROM crm_facts
-             WHERE status = 'verified' AND (?1 IS NULL OR programme_slug = ?1 OR programme_slug IS NULL)
-             ORDER BY updated_at DESC LIMIT 80`,
+             WHERE status = 'verified' AND (
+               (?2 = 0 AND (programme_slug = ?1 OR programme_slug IS NULL)) OR
+               (?2 = 1 AND programme_slug = ?1 AND category IN ('pre_arrival', 'terrain_notes', 'what_to_bring', 'accessibility'))
+             )
+             ORDER BY updated_at DESC, id DESC LIMIT ?3`,
           )
-          .bind(conv.programme_slug)
+          .bind(conv.programme_slug, preArrival ? 1 : 0, preArrival ? 12 : 80)
           .all<FactRow>(),
-        conv.programme_slug
+        conv.programme_slug && !preArrival
           ? ctx.env.DB.prepare(`SELECT profile_json FROM crm_programme_profiles WHERE slug = ?`).bind(conv.programme_slug).first<{ profile_json: string }>()
           : Promise.resolve(null),
       ]);
@@ -616,7 +729,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
       const parsedProfile = progRow
         ? ProgrammeProfileV1Schema.safeParse(JSON.parse(progRow.profile_json))
         : null;
-      const profile = parsedProfile?.success ? parsedProfile.data : def?.defaultProfile ?? null;
+      const profile = preArrival ? null : parsedProfile?.success ? parsedProfile.data : def?.defaultProfile ?? null;
 
       const composed = composeGroundedAiDraft({
         personName,
@@ -625,6 +738,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         staleFacts,
         programmeProfile: profile,
         prompt: guidance,
+        purpose,
         now,
       });
 
@@ -641,12 +755,17 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
           },
         },
         expected: { [conv.id]: conv.rev },
+        ...(sourceBooking ? { preArrival: {
+          booking: sourceBooking,
+          factRevs: Object.fromEntries(verifiedFacts.filter(f => composed.citedFactIds.includes(f.id)).map(f => [f.id, f.rev])),
+        } } : {}),
         summary: {
           targetId: conv.id,
           previewFields: {
             conversationId: conv.id,
             channel: conv.channel,
             subject: conv.subject,
+            ...(sourceBooking ? { purpose, bookingSource: rebirth ? 'Rebirth' : 'CRM-native' } : {}),
             bodyText: composed.bodyText,
             citedFactIds: composed.citedFactIds,
             unconfirmedItems: composed.unconfirmedItems,
@@ -667,6 +786,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
           plan,
           {
             sourceIds: linkedIds,
+            validatedRevisions,
             requestId,
             workflowId,
             resultMeta: {
@@ -681,6 +801,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
           humanApprovalRequired: true,
           reviewUrl: previewUrl(ctx.origin, preview.previewId),
           conversationId: conv.id,
+          ...(rebirth ? { bookingSource: 'Rebirth' } : {}),
           citedFactIds: composed.citedFactIds,
           unconfirmedItems: composed.unconfirmedItems,
           staleFactWarnings: composed.staleFactWarnings,

@@ -10,6 +10,7 @@ import { useStore } from '../../core/store';
 import { onlineStore } from '../../core/sync/engine';
 import { AdaptiveDialog } from '../../core/ui';
 import { fetchCrmHome } from './api';
+import { RebirthFollowUps } from './bookings/RebirthFollowUps';
 import { QuickActivityComposer } from './components/QuickActivityComposer';
 
 export function CrmHome({ status }: { status: CrmStatus }) {
@@ -63,6 +64,7 @@ export function CrmHome({ status }: { status: CrmStatus }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link to="/crm/reports" className="crm-btn-secondary">Reports</Link>
           <button type="button" onClick={() => setComposerOpen(true)} className="crm-btn-secondary !min-h-10 !text-xs">
             <CalendarPlus size={14} aria-hidden="true" />
             <span>Log activity</span>
@@ -247,6 +249,8 @@ export function CrmHome({ status }: { status: CrmStatus }) {
           </div>
         </section>
       )}
+
+      {status.externalBookings && <RebirthFollowUps />}
 
       {composerOpen && (
         <AdaptiveDialog title="Log CRM activity" onClose={() => setComposerOpen(false)}>

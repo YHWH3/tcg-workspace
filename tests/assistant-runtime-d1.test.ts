@@ -42,6 +42,39 @@ async function drive(events:AssistantEvent[],user='alice'){
 const count=async(sql:string)=>(await f.db.prepare(sql).first<{n:number}>())!.n;
 
 describe('embedded assistant runtime (actual D1, simulated provider)',()=>{
+ it('rechecks CRM finance access on retained tool results and derived replies independently of record visibility',async()=>{
+  await setup({CRM_ENABLED:'1'});
+  await f.db.prepare(`INSERT INTO crm_capability_grants(user_id,capability,scope,granted_by,granted_at) VALUES
+   ('alice','crm.access','*','bob',1),('alice','crm.finance.read','*','bob',1)`).run();
+  const c=await conversation();
+  const all=await drive((await req(`/conversations/${c.id}/messages`,{text:'/tool crm_native_payments_summary {"mode":"simulated"}',provider:'simulated'})).events);
+  expect(all.some(e=>e.type==='tool'&&e.call.name==='crm_native_payments_summary'&&e.call.status==='done')).toBe(true);
+  const original=await loadMessages(f.env,c.id,'alice');
+  const protectedRows=original.filter(r=>r.content.crmAccess==='crm.finance.read');
+  expect(protectedRows.map(r=>r.role)).toEqual(['tool','assistant']);
+  await f.db.prepare(`DELETE FROM crm_capability_grants WHERE user_id='alice' AND capability='crm.finance.read'`).run();
+  const reopened=(await req(`/conversations/${c.id}`,undefined,'alice','GET')).json as {messages:{id:string;redacted?:boolean}[]};
+  expect(reopened.messages.filter(r=>r.redacted).map(r=>r.id)).toEqual(protectedRows.map(r=>r.id));
+ });
+ it('redacts retained Rebirth-derived conversation context when external booking reads are switched off',async()=>{
+  await setup({CRM_ENABLED:'1',EXT_BOOKINGS_ENABLED:'1'});
+  await f.db.batch([
+   f.db.prepare(`INSERT INTO crm_capability_grants(user_id,capability,scope,granted_by,granted_at) VALUES ('alice','crm.access','*','bob',1)`),
+   f.db.prepare(`INSERT INTO records(id,collection,data,field_ts,seq,space_id) VALUES
+    ('events-crm','boards','{"templateDbKey":"events"}','{}',4,'space-core'),
+    ('mapped-rebirth','tasks','{"boardId":"events-crm","title":"Fictional Event"}','{}',5,'space-core')`),
+   f.db.prepare(`INSERT INTO crm_ext_event_map(source_system,environment,source_event_id,event_record_id,first_seen_at)
+    VALUES('rebirth-booking','live','gathering','mapped-rebirth',1)`),
+  ]);
+  const c=await conversation();
+  const all=await drive((await req(`/conversations/${c.id}/messages`,{text:'/tool crm_external_bookings_report {"event":"gathering"}',provider:'simulated'})).events);
+  expect(all.some(e=>e.type==='tool'&&e.call.name==='crm_external_bookings_report'&&e.call.status==='done')).toBe(true);
+  const protectedRows=(await loadMessages(f.env,c.id,'alice')).filter(r=>r.content.rebirthAccess);
+  expect(protectedRows.map(r=>r.role)).toEqual(['tool','assistant']);
+  f.env.EXT_BOOKINGS_ENABLED='0';
+  const reopened=(await req(`/conversations/${c.id}`,undefined,'alice','GET')).json as {messages:{id:string;redacted?:boolean}[]};
+  expect(reopened.messages.filter(r=>r.redacted).map(r=>r.id)).toEqual(protectedRows.map(r=>r.id));
+ });
  it('answers from explicitly attached, permission-checked context with citations, inside the per-request D1 budget',async()=>{
   await setup();const c=await conversation();
   const first=await req(`/conversations/${c.id}/messages`,{text:'Summarize progress and blockers',provider:'simulated',context:[{kind:'page',id:'p1'}]});

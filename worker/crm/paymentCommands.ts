@@ -29,6 +29,7 @@ import type { AnyCommandDefinition, CommandDefinition, FenceInput } from './comm
 import {
   buildReceiptLedgerEffects,
   buildFinancialSnapshotFence,
+  buildMembershipPaymentTermsFence,
   changesOneFence,
   computeObjectFinancialSnapshot,
   resolveFinancialTarget,
@@ -300,7 +301,10 @@ function createPaymentLinkCommand(): CommandDefinition<CreatePaymentLinkInput, {
           fences.push(rowFence(env.DB, 'crm_bookings', target.booking.id, target.booking.rev));
         }
       } else if (target.membership) {
-        fences.push(rowFence(env.DB, 'crm_memberships', target.membership.id, target.membership.rev));
+        fences.push(
+          rowFence(env.DB, 'crm_memberships', target.membership.id, target.membership.rev),
+          buildMembershipPaymentTermsFence(env.DB, target.membership),
+        );
       }
       const intent: CrmPaymentLinkDto = {
         id: linkId,

@@ -90,17 +90,29 @@ export function resolveDateBound(value: unknown, today?: string): string | null 
   return parseDateOnly(resolved) ? resolved as string : null;
 }
 
+/** Reuse one formatter for a batch of instants in the same workspace time zone. */
+export function dateOnlyFormatterInZone(timeZone = 'UTC'): (ms: number) => string | null {
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {timeZone, calendar:'gregory', numberingSystem:'latn', era:'short', year:'numeric', month:'2-digit', day:'2-digit'});
+  } catch { return () => null; }
+  return (ms) => {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+    try {
+      const parts = formatter.formatToParts(ms);
+      const part = (type: string) => parts.find(p => p.type === type)?.value ?? '';
+      const year = part('era') === 'BC' ? 1 - Number(part('year')) : Number(part('year'));
+      if (year < 0 || year > 9999) return null;
+      const date = `${String(year).padStart(4,'0')}-${part('month')}-${part('day')}`;
+      return parseDateOnly(date) ? date : null;
+    } catch { return null; }
+  };
+}
+
 /** Convert an instant only where a date filter needs it; stored/sorted ms stay numeric. */
 export function toDateOnlyInZone(ms: number, timeZone = 'UTC'): string | null {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {timeZone, calendar:'gregory', numberingSystem:'latn', era:'short', year:'numeric', month:'2-digit', day:'2-digit'}).formatToParts(ms);
-    const part = (type: string) => parts.find(p => p.type === type)?.value ?? '';
-    const year = part('era') === 'BC' ? 1 - Number(part('year')) : Number(part('year'));
-    if (year < 0 || year > 9999) return null;
-    const date = `${String(year).padStart(4,'0')}-${part('month')}-${part('day')}`;
-    return parseDateOnly(date) ? date : null;
-  } catch { return null; }
+  return dateOnlyFormatterInZone(timeZone)(ms);
 }
 
 /** Convert a calendar day to the instant at local midnight in an IANA zone.

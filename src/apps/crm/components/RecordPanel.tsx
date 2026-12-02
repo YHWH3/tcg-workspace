@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   AlertTriangle,
@@ -30,8 +30,10 @@ import {
   type PersonDetailResponse,
 } from '../../../../shared/crm/identity';
 import type { TimelineEntryDto } from '../../../../shared/crm/programmes';
+import { rebirthBookingPath } from '../../../../shared/crm/externalBookings';
 import { CRM_PROJECTION, isCrmProjectionKey } from '../../../../shared/crm/projection';
 import { fieldsOf } from '../../../../shared/fields';
+import { crmStatusStore, hasCrmCapability } from '../../../core/crmStatus';
 import { link, unlinkEnds, useLinks } from '../../../core/links';
 import { useLayoutMode } from '../../../core/mobile';
 import { recordNoun, recordTitle, stagesOf } from '../../../core/records';
@@ -92,6 +94,8 @@ export function RecordPanel({
 }: RecordPanelProps) {
   const layout = useLayoutMode();
   const isOffline = !useStore(onlineStore);
+  const crmStatus = useStore(crmStatusStore);
+  const canReadPayments = entityKind === 'person' && hasCrmCapability(crmStatus.data, 'crm.finance.read');
   const { peopleDb, orgsDb, affiliationsDb, tasks, links } = useCrmDatabases();
   const linksAll = useLinks();
   const fields = fieldsOf(board);
@@ -109,6 +113,7 @@ export function RecordPanel({
   const [detail, setDetail] = useState<PersonDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const detailRequest = useRef(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -145,19 +150,22 @@ export function RecordPanel({
   const [tlLoading, setTlLoading] = useState(false);
   const [tlError, setTlError] = useState<string | null>(null);
   const [tlPartial, setTlPartial] = useState(false);
+  const timelineGeneration = useRef(0);
 
   const loadTimeline = useCallback(async (cursor?: string) => {
+    const generation = ++timelineGeneration.current;
     setTlLoading(true);
     setTlError(null);
     try {
       const res = await fetchTimeline(record.id, cursor);
+      if (generation !== timelineGeneration.current) return;
       setTlItems((prev) => (cursor ? [...prev, ...res.items] : res.items));
       setTlNext(res.next);
       setTlPartial(res.partial);
     } catch (err) {
-      setTlError(describeCommandError(err));
+      if (generation === timelineGeneration.current) setTlError(describeCommandError(err));
     } finally {
-      setTlLoading(false);
+      if (generation === timelineGeneration.current) setTlLoading(false);
     }
   }, [record.id]);
 
@@ -165,22 +173,29 @@ export function RecordPanel({
     setTlItems([]);
     setTlNext(null);
     setTlError(null);
+    setTlPartial(false);
+    setTlLoading(false);
     if (tab === 'timeline' && !isOffline && !renderTimeline) {
       void loadTimeline();
     }
+    return () => { timelineGeneration.current += 1; };
   }, [record.id, tab, isOffline, renderTimeline, loadTimeline]);
 
   const loadDetail = useCallback(async () => {
     if (entityKind !== 'person') return;
+    const request = ++detailRequest.current;
     setDetailLoading(true);
     setDetailError(null);
     try {
       const res = await fetchPersonDetail(record.id);
-      setDetail(res);
+      if (request === detailRequest.current) setDetail(res);
     } catch (err) {
-      setDetailError(err instanceof CrmTransportError ? err.userMessage : 'Could not load endpoints and consent.');
+      if (request === detailRequest.current) {
+        setDetail(null);
+        setDetailError(err instanceof CrmTransportError ? err.userMessage : 'Could not load Person details.');
+      }
     } finally {
-      setDetailLoading(false);
+      if (request === detailRequest.current) setDetailLoading(false);
     }
   }, [entityKind, record.id]);
 
@@ -189,10 +204,26 @@ export function RecordPanel({
     if (entityKind === 'person') {
       void loadDetail();
     }
-  }, [entityKind, record.id, loadDetail]);
+    return () => { detailRequest.current += 1; };
+  }, [entityKind, record.id, loadDetail, canReadPayments]);
+
+  useEffect(() => {
+    if (!canReadPayments || isOffline || tab !== 'overview') return;
+    const refresh = () => { void loadDetail(); };
+    window.addEventListener('ws-records-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('ws-records-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [canReadPayments, isOffline, loadDetail, tab]);
+
+  const paymentStatuses = canReadPayments && !isOffline && detail?.personId === record.id
+    ? detail.recentPaymentStatuses
+    : undefined;
 
   const projectionEntries = Object.entries(record)
-    .filter(([k, v]) => isCrmProjectionKey(k) && v !== undefined && v !== null && v !== '')
+    .filter(([k, v]) => k !== CRM_PROJECTION.paymentStatus && isCrmProjectionKey(k) && v !== undefined && v !== null && v !== '')
     .sort((a, b) => a[0].localeCompare(b[0]));
 
   const mergedIntoRaw = record[CRM_PROJECTION.mergedInto];
@@ -554,6 +585,26 @@ export function RecordPanel({
           activeExtra.render()
         ) : tab === 'overview' ? (
           <div className="space-y-4">
+            {canReadPayments && !isOffline && (Boolean(paymentStatuses?.length) || detailError) && (
+              <section aria-label="Recent payment statuses" aria-busy={detailLoading} className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Recent payment statuses</h3>
+                  <button type="button" disabled={detailLoading} onClick={() => void loadDetail()} className="crm-btn-secondary !text-xs">
+                    <RefreshCw size={13} aria-hidden="true" />
+                    Refresh
+                  </button>
+                </div>
+                {detailError && <p role="alert" className="text-xs">{detailError}</p>}
+                <dl className="mt-2 space-y-2 text-xs">
+                  {paymentStatuses?.map(({ id, kind, label, status }) => (
+                    <div key={`${kind}:${id}`} className="flex flex-wrap items-center justify-between gap-2">
+                      <dt className="min-w-0 break-words">{label} <span className="capitalize text-[var(--crm-text-muted)]">· {kind}</span></dt>
+                      <dd className="capitalize">{status.replaceAll('_', ' ')}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
             {projectionEntries.length > 0 && (
               <section className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--crm-text-muted)]">
@@ -1007,6 +1058,14 @@ export function RecordPanel({
                           className="mt-1.5 inline-flex items-center gap-1 font-medium text-[var(--crm-primary)] hover:underline"
                         >
                           <span>Open in Bookings</span>
+                        </Link>
+                      )}
+                      {item.rebirthBooking && (
+                        <Link
+                          to={rebirthBookingPath(item.rebirthBooking.environment, item.rebirthBooking.externalId)}
+                          className="mt-1 inline-flex min-h-11 items-center font-medium text-[var(--crm-primary)] hover:underline"
+                        >
+                          Open Rebirth booking in CRM
                         </Link>
                       )}
                       {item.kind === 'membership' && (

@@ -25,6 +25,29 @@ export type ExtSourceSystem = keyof typeof EXT_SOURCES;
 export const EXT_SOURCE_IDS = Object.keys(EXT_SOURCES) as ExtSourceSystem[];
 export const DEFAULT_EXT_SOURCE: ExtSourceSystem = 'rebirth-booking';
 
+export function rebirthBookingPath(environment: ExtEnvironment, externalId: string): string {
+  return `/crm/bookings/external?${new URLSearchParams({ environment, booking: externalId })}`;
+}
+
+export const RebirthFollowUpsResponseSchema = z.object({
+  partial: z.boolean(),
+  limited: z.boolean(),
+  sources: z.array(z.object({
+    environment: z.enum(EXT_ENVIRONMENTS),
+    paused: z.boolean(),
+    lastAppliedAt: z.number().int().nullable(),
+    collectionPaused: z.number().int().nonnegative().nullable(),
+  })),
+  items: z.array(z.object({
+    environment: z.enum(EXT_ENVIRONMENTS),
+    externalId: z.string(),
+    label: z.string(),
+    followUpOn: z.string(),
+    assignedToMe: z.boolean(),
+  })),
+});
+export type RebirthFollowUpsResponse = z.infer<typeof RebirthFollowUpsResponseSchema>;
+
 export function isExtSource(value: unknown): value is ExtSourceSystem {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(EXT_SOURCES, value);
 }
@@ -92,6 +115,7 @@ const AmountsSchema = z.object({
   captured_minor: NonNegMinor,
   refunded_minor: NonNegMinor,
   credit_minor: NonNegMinor,
+  retained_minor: NonNegMinor.nullable().optional(),
   owed_minor: Minor.nullable(),
   balance_state: z.enum(['tracked', 'untracked']),
 });
@@ -315,6 +339,7 @@ export interface ExtMoneyDto {
   capturedMinor: number | null;
   refundedMinor: number | null;
   creditMinor: number | null;
+  retainedMinor: number | null;
   owedMinor: number | null;
   balanceState: 'tracked' | 'untracked' | 'unavailable';
   display: { total?: string; paid?: string; balance?: string } | null;
@@ -510,6 +535,7 @@ export interface ReportBookingInput {
     capturedMinor: number | null;
     refundedMinor: number | null;
     creditMinor: number | null;
+    retainedMinor?: number | null;
     owedMinor: number | null;
     balanceState: string;
   } | null;
@@ -577,6 +603,7 @@ export interface ExtEventReport {
   coverage: { shared_ground: number; hosted_payment_page: number };
   byCurrency: CurrencyReport[];
   cashByCurrency: CashReport[];
+  retainedByCurrency: { currency: string; retainedMinor: PartialSum }[];
   /** Razorpay's own INR conversion of captured online payments (not bank settlement, not revenue). Bank receipts excluded. */
   providerInr: {
     baseInrPaise: PartialSum;
@@ -610,6 +637,7 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
   const placesByStatus = zeroStatus();
   const coverage = { shared_ground: 0, hosted_payment_page: 0 };
   const byCurrency = new Map<string, CurrencyReport>();
+  const retainedByCurrency = new Map<string, { currency: string; retainedMinor: PartialSum }>();
   const base: PartialSum = { minor: 0, counted: 0, missing: 0 };
   const fee: PartialSum = { minor: 0, counted: 0, missing: 0 };
   const tax: PartialSum = { minor: 0, counted: 0, missing: 0 };
@@ -685,6 +713,12 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
         c.refundedMinor += r.money.refundedMinor ?? 0;
         c.creditMinor += r.money.creditMinor ?? 0;
       }
+      if (r.status === 'cancelled' || (r.money.retainedMinor ?? 0) > 0) {
+        const currency = r.money.currency;
+        const retained = retainedByCurrency.get(currency) ?? { currency, retainedMinor: { minor: 0, counted: 0, missing: 0 } };
+        addPartial(retained.retainedMinor, r.money.retainedMinor);
+        retainedByCurrency.set(currency, retained);
+      }
     }
     for (const p of r.payments) {
       if (p.kind === 'bank_transfer') {
@@ -722,6 +756,7 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
     coverage,
     byCurrency: [...byCurrency.values()].sort(sortCur),
     cashByCurrency: [...cash.values()].sort(sortCur),
+    retainedByCurrency: [...retainedByCurrency.values()].sort(sortCur),
     providerInr: { baseInrPaise: base, feeInrPaise: fee, taxInrPaise: tax, byPaymentCurrency: [...byPayCur.values()].sort(sortCur) },
     settlements: { available: settled.counted > 0, settledInrPaise: settled },
     transfersOtherCurrency: [...otherCur.values()].sort(sortCur),
@@ -805,7 +840,10 @@ export interface ExtReportCompleteness {
     | 'restricted_bookings_withheld'
     | 'amounts_unavailable'
     | 'amounts_stale'
+    | 'amount_overflow'
+    | 'currency_scale_conflict'
     | 'balance_untracked'
+    | 'retained_unavailable'
     | 'newer_update_held'
   )[];
   /** Bookings left out because the reader may not see them (permissions on). Counts only, nothing else. */
@@ -822,7 +860,10 @@ export const EXT_COMPLETENESS_LABELS: Record<ExtReportCompleteness['reasons'][nu
   restricted_bookings_withheld: 'Some bookings are left out because you cannot open their person or event.',
   amounts_unavailable: 'Some bookings arrived without amounts; their money is not in these totals.',
   amounts_stale: 'Some amounts are from an earlier source update, or a recorded payment is missing from the latest one; check them in Rebirth.',
+  amount_overflow: 'The available amount totals exceed the supported range. Review individual bookings in Rebirth.',
+  currency_scale_conflict: 'Some amounts use conflicting minor-unit scales for the same currency. Review the source bookings in Rebirth.',
   balance_untracked: 'Some balances are not tracked by the source (original Payment Page advances); outstanding excludes them.',
+  retained_unavailable: 'Some cancelled bookings have no current retained-funds figure from Rebirth.',
   newer_update_held: 'A newer update for some bookings is held for review; their figures may be out of date.',
 };
 
@@ -837,6 +878,7 @@ export interface ExtReportFreshness {
 }
 
 export interface ExtEventReportResponse {
+  currencyExponents: Record<string, number>;
   finance: boolean;
   source: ExtSourceSystem;
   environment: ExtEnvironment;

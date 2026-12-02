@@ -214,6 +214,53 @@ const ids = (r: { json: Record<string, any> }) => (r.json.bookings as { external
 const BOOKING_SELECT_FRAGMENT = 'FROM crm_ext_bookings b';
 
 describe('P5A authorization: permissions ON (records restricted by Space membership)', () => {
+  it('shows only mapped readable Rebirth milestones and independently gates My Work and finance summaries', async () => {
+    await setup('on');
+    await fx!.db.batch([
+      fx!.db.prepare(`UPDATE crm_ext_bookings SET exceptions_json = '[{"kind":"refund_pending","status":"open"}]'
+        WHERE external_id IN ('RG-PUB', 'RG-SEC', 'RG-SECEV')`),
+      fx!.db.prepare(`INSERT INTO crm_ext_coordination
+        (source_system, environment, external_id, assignee_id, arrival, follow_up_on, rev, updated_by, updated_at)
+        VALUES ('rebirth-booking', 'live', 'RG-PUB', NULL, 'arrived', '2026-11-01', 1, 'owner1', ?),
+               ('rebirth-booking', 'live', 'RG-SEC', NULL, 'expected', '2026-11-01', 1, 'owner1', ?),
+               ('rebirth-booking', 'live', 'RG-TEAM', 'fin1', 'expected', '2026-11-01', 1, 'owner1', ?)`)
+        .bind(T0, T0, T0),
+    ]);
+    const first = await crm('/read/timeline?subject=p_asha&limit=1', 'coord1');
+    expect(first.status).toBe(200);
+    expect(first.json.partial).toBe(true);
+    expect(first.json.items).toMatchObject([{ kind: 'rebirth_booking', rebirthBooking: { externalId: 'RG-PUB', environment: 'live' } }]);
+    const next = await crm(`/read/timeline?subject=p_asha&cursor=${encodeURIComponent(first.json.next)}`, 'coord1');
+    expect(next.json.items.map((item: { id: string }) => item.id)).toHaveLength(2);
+    expect(JSON.stringify({ first, next })).not.toMatch(/RG-SECEV|RG-UNMAP|Restricted retreat|refund_pending|750000/);
+    expect((await crm('/read/timeline?subject=p_secret', 'coord1')).status).toBe(404);
+
+    const coord = await crm('/read/rebirth-follow-ups', 'coord1');
+    expect(coord.json.items).toMatchObject([{ externalId: 'RG-PUB', assignedToMe: false }]);
+    expect(coord.json.sources).toMatchObject([{ collectionPaused: null }]);
+    expect(coord.json.limited).toBe(true);
+    const finance = await crm('/read/rebirth-follow-ups', 'fin1');
+    expect(finance.json.items.map((item: { externalId: string }) => item.externalId).sort()).toEqual(['RG-PUB', 'RG-TEAM']);
+    expect(finance.json.sources).toMatchObject([{ collectionPaused: 1 }]);
+    const revoked = hookedEnv('WITH recent AS MATERIALIZED', () => fx!.db.prepare(`DELETE FROM crm_capability_grants
+      WHERE user_id = 'fin1' AND capability = 'crm.finance.read'`).run());
+    const after = await crm('/read/rebirth-follow-ups', 'fin1', undefined, { env: revoked });
+    expect(after.json.sources).toMatchObject([{ collectionPaused: null }]);
+    expect(after.json.items).toEqual(finance.json.items);
+  });
+
+  it('withholds an imported row if it is relinked after the timeline or report samples it', async () => {
+    await setup('on');
+    const relink = () => fx!.db.prepare(`UPDATE crm_ext_bookings SET person_id = 'p_secret' WHERE external_id = 'RG-PUB'`).run();
+    const timeline = await crm('/read/timeline?subject=p_asha', 'coord1', undefined, { env: hookedEnv('MAX(COALESCE(b.src_created_at', relink) });
+    expect(timeline.status).toBe(200);
+    expect(timeline.json.items).toEqual([]);
+    expect(timeline.json.partial).toBe(true);
+    await fx!.db.prepare(`UPDATE crm_ext_bookings SET person_id = 'p_asha' WHERE external_id = 'RG-PUB'`).run();
+    const report = await crm('/read/external-bookings/report?event=rebirth', 'fin1', undefined, { env: hookedEnv(BOOKING_SELECT_FRAGMENT, relink) });
+    expect(report).toMatchObject({ status: 404, json: { error: 'not_found' } });
+  });
+
   it('withholds the whole booking, its attendees, money, reviews and report contribution unless every linked record is readable now', async () => {
     await setup('on');
     // coord1: CRM access, member of space-team only.

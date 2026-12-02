@@ -16,7 +16,7 @@ import {loadConnection} from './connectorAccess';
 import {hasD1Budget,d1CleanupDatabase} from './d1budget';
 import {levelSql} from './capability';
 import {partitionPreviewImpact} from '../shared/previewImpact';
-import {isCrmCommandPreviewPlan,executeApprovedCrmPreviewCommand,type CrmCommandPreviewPlan} from './crm/previewExecutor';
+import {isCrmCommandPreviewPlan,executeApprovedCrmPreviewCommand,preArrivalSourceCheck,type CrmCommandPreviewPlan} from './crm/previewExecutor';
 import {loadCrmReadContext,loadReadableTaskRecords} from './crm/read';
 import {isCrmEnabled} from './crm/rules';
 export interface PreviewOp {id:string;collection:Collection;patch:Record<string,unknown>}
@@ -83,6 +83,7 @@ export async function proposeCrmCommandPreview(
     requestId?: string;
     workflowId?: string;
     resultMeta?: Record<string, unknown>;
+    validatedRevisions?: ReadonlyMap<string, number>;
   } = {},
 ) {
   if (!isCrmCommandPreviewPlan(plan)) throw new PreviewError('invalid_or_oversized_plan', 400);
@@ -136,6 +137,9 @@ export async function proposeCrmCommandPreview(
     throw new PreviewError('workflow_preview_limit', 400);
   }
   const dependencyRows = await currentRows(env, dependencies);
+  if (opts.validatedRevisions && [...opts.validatedRevisions].some(([id, rev]) => dependencyRows.get(id)?.seq !== rev)) {
+    throw new PreviewError('records_changed_during_planning');
+  }
   const dependencyRevs = Object.fromEntries([...dependencyRows].map(([id, r]) => [id, r.seq]));
   const expected = plan.expected ?? {};
   const resultMeta = opts.resultMeta ?? {};
@@ -290,6 +294,7 @@ export async function executePreview(env:Env,userId:string,id:string,hash:string
     tokenHash: p.approved_session,
     previewId: id,
     plan: rawPlan,
+    approvalFence: crmGuard,
   });
   if (cmdOutcome.status !== 200 || !cmdOutcome.body.ok) {
     if (cmdOutcome.status === 401 || (cmdOutcome.status === 200 && !cmdOutcome.body.ok && cmdOutcome.body.error === 'forbidden')) {
@@ -391,6 +396,7 @@ aiPreviewApi.get('/:id',async c=>{
     currentRev = conv.rev;
    }
    conflict = !conv || !linkedOk || currentRev !== expectedRev;
+   if(rawPlan.preArrival)conflict ||= !(await preArrivalSourceCheck(c.env,rawPlan.preArrival).first<number>('is_current'));
   }
   return c.json({
    id: p.id,
@@ -432,6 +438,7 @@ aiPreviewApi.post('/:id/decision',async c=>{
    if (!conv || conv.rev !== expected[rawPlan.input.conversationId]) {
     throw new PreviewError('source_body_changed');
    }
+   if(rawPlan.preArrival&&!(await preArrivalSourceCheck(c.env,rawPlan.preArrival).first<number>('is_current')))throw new PreviewError('source_body_changed');
   }
  }
  const result=(await c.env.DB.batch([bodyFence(c.env,JSON.parse(p.source_bodies)),c.env.DB.prepare(`UPDATE ai_previews SET status=?,approved_at=?,approved_session=? WHERE id=? AND user_id=? AND status='pending' AND expires_at>?`).bind(body.decision==='approve'?'approved':'cancelled',Date.now(),u.tokenHash,p.id,u.id,Date.now())]))[1];

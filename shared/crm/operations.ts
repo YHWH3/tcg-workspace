@@ -91,7 +91,8 @@ export function summarizeLedgerByCurrency(entries: readonly LedgerEntryLike[]): 
   return [...map.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
-export type PaymentStatus = 'unpaid' | 'part_paid' | 'paid' | 'overpaid' | 'refund_pending' | 'refunded';
+export const PaymentStatusSchema = z.enum(['unpaid', 'part_paid', 'paid', 'overpaid', 'refund_pending', 'refunded']);
+export type PaymentStatus = z.infer<typeof PaymentStatusSchema>;
 
 /**
  * Derives authoritative payment status purely from integer minor-unit ledger net vs total due
@@ -426,7 +427,7 @@ export const CrmBookingDtoSchema = z.object({
   currency: z.string().nullable(),
   holdExpiresAt: z.number().int().nullable(),
   offerExpiresAt: z.number().int().nullable(),
-  paymentStatus: z.enum(['unpaid', 'part_paid', 'paid', 'overpaid', 'refund_pending', 'refunded']),
+  paymentStatus: PaymentStatusSchema,
   cancelReason: z.string().nullable(),
   source: z.string(),
   notes: z.string().nullable(),
@@ -580,7 +581,7 @@ export const CrmMembershipDtoSchema = z.object({
   memberIdentifier: z.string().nullable(),
   validFrom: z.number().int().nullable(),
   validUntil: z.number().int().nullable(),
-  paymentStatus: z.enum(['unpaid', 'part_paid', 'paid', 'overpaid', 'refund_pending', 'refunded']),
+  paymentStatus: PaymentStatusSchema,
   periodCount: z.number().int().nonnegative(),
   notes: z.string().nullable(),
   decisionReason: z.string().nullable(),

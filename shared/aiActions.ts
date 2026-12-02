@@ -6,7 +6,7 @@ import type { ContextRef } from './assistantProtocol';
 
 export type ActionModule =
   | 'pages' | 'selection' | 'tasks' | 'projects' | 'databases' | 'dashboards'
-  | 'moodboards' | 'people' | 'inbox' | 'notes' | 'automations' | 'search';
+  | 'moodboards' | 'people' | 'inbox' | 'notes' | 'automations' | 'search' | 'crm';
 
 export interface AiAction {
   id: string;
@@ -65,6 +65,11 @@ export const AI_ACTIONS: readonly AiAction[] = [
   { id: 'draft_case_study', module: 'notes', label: 'Draft case study', context: ['page'], output: 'proposal', instruction: `Follow the draft_case_study workflow; separate verified evidence, interpretation and unknowns. ${cite}` },
   // Automations
   { id: 'automation_explain', module: 'automations', label: 'Explain automations', context: [], output: 'answer', instruction: 'Use list_automations to describe each rule in plain language, its recent runs and failures. Never enable, edit or run an automation.' },
+  // CRM
+  { id: 'crm_work_summary', module: 'crm', label: 'Summarize CRM My Work', context: [], output: 'answer', instruction: 'Use crm_operational_summary to summarize visible My Work counts. Describe partial coverage and link to CRM Home for follow-up. Keep Rebirth out of the summary.' },
+  { id: 'crm_payment_review_summary', module: 'crm', label: 'Summarize native payment exceptions', context: [], output: 'answer', instruction: 'Use crm_native_payments_summary to explain the visible sample for a single payment mode. Do not present provider captures as bank settlements or add data from another mode. Link to CRM Money for reconciliation.' },
+  { id: 'crm_rebirth_report', module: 'crm', label: 'Summarize Rebirth bookings', context: [], output: 'answer', instruction: 'Use crm_external_bookings_report for a single mapped Rebirth event and environment. Explain coverage and freshness. Keep currencies, obligations, captures, refunds, credits, provider reports and recorded settlements distinct from one another and from CRM-native activity.' },
+  { id: 'crm_draft_pre_arrival', module: 'crm', label: 'Draft pre-arrival information', context: [], output: 'proposal', instruction: 'Ask for the conversation and confirmed booking identifiers if absent. Use crm_draft_message with purpose pre_arrival and the CRM-native booking ID or linked Rebirth booking and environment. A human must approve the frozen preview before a draft is stored. Never send or schedule messages.' },
   // Search
   { id: 'search_answer', module: 'search', label: 'Ask the workspace', context: [], output: 'answer', instruction: `Search authorized records, read the most relevant ones and answer with citations. Report when results are incomplete or the index is pending. ${cite}` },
 ];

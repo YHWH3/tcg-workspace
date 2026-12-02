@@ -28,6 +28,7 @@ import {
   type SetPrimaryEndpointInput,
 } from '../../shared/crm/identity';
 import { resolveEffectiveConsentsWithAliases } from '../../shared/crm/merge';
+import type { PaymentStatus } from '../../shared/crm/operations';
 import { propKey, fieldsOf } from '../../shared/fields';
 import type { Env } from '../auth';
 import { createReadGate } from '../readAccess';
@@ -1078,6 +1079,35 @@ export async function readPersonDetail(
     ? new Set((await gate.filter(peerIds.map((id) => ({ id })))).map((r) => r.id))
     : new Set<string>();
 
+  let recentPaymentStatuses: PersonDetailResponse['recentPaymentStatuses'];
+  if (evaluateCapability(batchAuth.actor, 'crm.finance.read', '*')) {
+    type StatusRow = {
+      id: string; label: string; status: PaymentStatus; created_at: number;
+      kind: 'booking' | 'membership'; event_record_id: string | null;
+    };
+    const [bookingResult, membershipResult] = await env.DB.batch<StatusRow>([
+      env.DB.prepare(
+        `SELECT b.id, e.title AS label, b.payment_status AS status, b.created_at, e.event_record_id, 'booking' AS kind
+         FROM crm_bookings b JOIN crm_editions e ON e.id = b.edition_id
+         WHERE b.booker_person_id = ?
+         ORDER BY b.created_at DESC, b.id DESC LIMIT 20`,
+      ).bind(person.id),
+      env.DB.prepare(
+        `SELECT m.id, s.name AS label, m.payment_status AS status, m.created_at, NULL AS event_record_id, 'membership' AS kind
+         FROM crm_memberships m JOIN crm_membership_schemes s ON s.id = m.scheme_id
+         WHERE m.person_id = ?
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 20`,
+      ).bind(person.id),
+    ]);
+    const readableEvents = await loadReadableTaskRecords(env, gate, bookingResult.results.flatMap((b) => b.event_record_id ?? []));
+    recentPaymentStatuses = [
+      ...bookingResult.results.filter((b) => b.event_record_id !== null && readableEvents.has(b.event_record_id)),
+      ...membershipResult.results,
+    ].sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id))
+      .slice(0, 20)
+      .map(({ id, kind, label, status }) => ({ id, kind, label, status }));
+  }
+
   const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
   if (!finalAuth.ok) return finalAuth;
 
@@ -1112,6 +1142,7 @@ export async function readPersonDetail(
       latestConsents,
       consentHistory,
       duplicateCandidates,
+      ...(recentPaymentStatuses && evaluateCapability(finalAuth.actor, 'crm.finance.read', '*') && { recentPaymentStatuses }),
     }),
   };
 }

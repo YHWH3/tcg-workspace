@@ -60,6 +60,18 @@ export function sessionAuthStmt(
     .bind(tokenHash, actorId, now);
 }
 
+// The MCP transport already authenticates OAuth callers and the embedded
+// bridge already authenticates its caller's session. The request gate retains
+// OAuth scope and version, while this query rechecks the underlying account.
+export const MCP_CRM_READER = Symbol('authenticated CRM MCP reader');
+export type CrmReadCredential = string | typeof MCP_CRM_READER;
+
+export function crmReaderStmt(db: D1Database, actorId: string, credential: CrmReadCredential, now = Date.now()): D1PreparedStatement {
+  return credential === MCP_CRM_READER
+    ? db.prepare(`SELECT id, name, disabled_at, COALESCE(workspace_role, role) AS canonicalRole FROM users WHERE id = ?`).bind(actorId)
+    : sessionAuthStmt(db, actorId, credential, now);
+}
+
 export function actorGrantsStmt(db: D1Database, actorId: string): D1PreparedStatement {
   return db
     .prepare(
@@ -163,7 +175,7 @@ export type CrmReadAuthResult =
 export async function loadCrmReadContext(
   env: Env,
   actorId: string,
-  tokenHash: string,
+  tokenHash: CrmReadCredential,
   requiredCap?: CrmCapability,
   scope: CrmScope = '*',
 ): Promise<CrmReadAuthResult> {
@@ -172,7 +184,7 @@ export async function loadCrmReadContext(
   }
   const now = Date.now();
   const [sessionRes, grantsRes] = await env.DB.batch([
-    sessionAuthStmt(env.DB, actorId, tokenHash, now),
+    crmReaderStmt(env.DB, actorId, tokenHash, now),
     actorGrantsStmt(env.DB, actorId),
   ]);
   return evaluateCrmReadAuthRows(
@@ -190,7 +202,7 @@ export async function loadCrmReadContext(
 export async function finalizeCrmReadAuth(
   env: Env,
   actorId: string,
-  tokenHash: string,
+  tokenHash: CrmReadCredential,
   opts: {
     requiredCap?: CrmCapability;
     scope?: CrmScope;

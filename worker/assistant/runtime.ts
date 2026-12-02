@@ -17,10 +17,12 @@ import {MAX_CONTEXT_REFS,MAX_MESSAGE_CHARS,MAX_RUN_STEPS,MAX_SELECTION_CHARS} fr
 import {aiAction} from '../../shared/aiActions';
 import {WORKFLOW_SAFETY} from '../../shared/aiWorkflows';
 import {capabilityOf} from '../../shared/aiCapabilities';
-import {openBridge,selectTools,type Bridge} from './bridge';
+import {crmAccessForTool,openBridge,readsRebirth,selectTools,type Bridge} from './bridge';
+import {loadCrmReadContext} from '../crm/read';
+import {extBookingsEnabled} from '../crm/externalBookings';
 import {PROVIDERS,type ChatTurn,type ProviderEvent} from './providers';
 import {credentialViews,loadCredential} from './credentials';
-import {MAX_ASSISTANT_SOURCES,appendStatements,getConversation,loadMessages,loadRun,retentionDays,visibleMessages,type MessageRow,type StoredContent,type RunRow} from './store';
+import {MAX_ASSISTANT_SOURCES,appendStatements,getConversation,loadMessages,loadRun,retentionDays,strongestCrmAccess,visibleMessages,type MessageRow,type StoredContent,type RunRow} from './store';
 import {createReadGate} from '../readAccess';
 
 export interface StepUser {id:string;role:'admin'|'member';principalRole:string;tokenHash:string}
@@ -183,31 +185,37 @@ async function modelSegment(env:Env,user:StepUser,run:RunRow,io:StepIO){
  const retention=await retentionDays(env,user.id);
  const rows=await loadMessages(env,run.conversation_id,user.id);
  const {rows:visible,readable}=await visibleMessages(env,user.id,rows);
- const dependencies=[...new Set(visible.filter(r=>!(r.content as StoredContent&{redacted?:boolean}).redacted).flatMap(r=>r.sourceIds))];
+ const available=visible.filter(r=>!(r.content as StoredContent&{redacted?:boolean}).redacted);
+ const dependencies=[...new Set(available.flatMap(r=>r.sourceIds))];
+ const crmAccess=strongestCrmAccess(available.map(r=>r.content.crmAccess));
+ const rebirthAccess=available.some(r=>r.content.rebirthAccess)?true:undefined;
  const bridge=await openBridge(env,io.ectx,{userId:user.id,userRole:user.role,origin:io.origin,provider:run.provider,model:run.model});
  let tools;try{
   const action=run.action_id?aiAction(run.action_id):undefined;
   const modules=[action?.module??'',...run.context.map(c=>c.kind==='database'?'databases':c.kind==='moodboard'?'moodboards':c.kind==='record'?'tasks':'notes')];
   tools=selectTools(await bridge.listTools(),modules);
+  if(crmAccess==='crm.finance.read'||rebirthAccess)tools=tools.filter(t=>capabilityOf(t.name).kind==='read'||t.name==='crm_draft_message');
  }finally{await bridge.close();}
  const secret=['openai','anthropic'].includes(run.provider)?await loadCredential(env,user.id,run.provider):null;
  const messageId=crypto.randomUUID();let text='';const calls:{id:string;name:string;arguments:string}[]=[];let error:ProviderEvent&{type:'error'}|null=null;
  const offered=new Set(tools.map(t=>t.name));
+ if(crmAccess&&!(await loadCrmReadContext(env,user.id,user.tokenHash,crmAccess)).ok){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','CRM access changed before the reply.');}
  for await(const ev of PROVIDERS[run.provider as ProviderId].stream(env,{model:run.model,system:systemPrompt(run.action_id,await serverToday(env)),turns:turnsFrom(visible),tools,signal:io.signal,userId:user.id},secret)){
-  if(ev.type==='text'){text+=ev.delta;if(text.length>40000){error={type:'error',code:'provider_failed',retryable:false,message:'Reply exceeded the size limit.'};break;}await io.emit({type:'text',messageId,delta:ev.delta});}
+  if(ev.type==='text'){text+=ev.delta;if(text.length>40000){error={type:'error',code:'provider_failed',retryable:false,message:'Reply exceeded the size limit.'};break;}if(!crmAccess)await io.emit({type:'text',messageId,delta:ev.delta});}
   else if(ev.type==='tool_call'){if(calls.length<MAX_TOOL_CALLS_PER_SEGMENT)calls.push({id:ev.id.slice(0,64),name:ev.name.slice(0,64),arguments:ev.arguments.slice(0,20000)});}
   else if(ev.type==='error'){error=ev;break;}
  }
  const halted=await cancelledOrRevoked(env,user,run);
  const current=dependencies.length?await createReadGate(env.DB,user.id).decide(dependencies):null;
  if(current&&dependencies.some(id=>!current.readable.has(id))){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Source access changed; the reply was not retained.');}
+ if(crmAccess&&!(await loadCrmReadContext(env,user.id,user.tokenHash,crmAccess)).ok){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','CRM access changed; the reply was not retained.');}
  // Citations: only ids the conversation actually read and that are still readable.
  const cited=[...new Set([...text.matchAll(/\[([A-Za-z0-9_:.-]{2,64})\]/g)].map(m=>m[1]))].filter(id=>readable.has(id));
  const known=new Map(visible.flatMap(r=>(r.content.sources??[])).map(s=>[s.id,s]));
  const sources=cited.map(id=>known.get(id)??{id,type:'record'});
  const toolViews:ToolCallView[]=calls.map(c=>({id:c.id,name:c.name,capability:c.name,kind:capabilityOf(c.name).kind,argsSummary:c.arguments.slice(0,200),status:'pending'}));
- const content:StoredContent={text,principalRole:user.principalRole,provider:run.provider,model:run.model,calls:calls.length?calls:undefined,toolCalls:toolViews.length?toolViews:undefined,sources,error:error?.code};
- const pending=error||halted?[]:calls.map(c=>({...c,sourceIds:dependencies,sourceCoverage:1 as const,principalRole:user.principalRole}));
+ const content:StoredContent={text,principalRole:user.principalRole,crmAccess,rebirthAccess,provider:run.provider,model:run.model,calls:calls.length?calls:undefined,toolCalls:toolViews.length?toolViews:undefined,sources,error:error?.code};
+ const pending=error||halted?[]:calls.map(c=>({...c,sourceIds:dependencies,sourceCoverage:1 as const,principalRole:user.principalRole,crmAccess,rebirthAccess}));
  const status=halted==='cancelled'?'cancelled':halted==='revoked'?'failed':error?'failed':pending.length?'awaiting_continue':'completed';
  if(halted==='revoked'){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Your session ended; the reply was not saved.');}
  await env.DB.batch([...appendStatements(env,run.conversation_id,user.id,[{id:messageId,role:'assistant',content,sourceIds:dependencies}],retention),
@@ -227,13 +235,18 @@ async function dispatchTool(env:Env,user:StepUser,run:RunRow,io:StepIO){
  const inherited=call.sourceIds??[];
  const sourceGate=createReadGate(env.DB,user.id);
  const decision=inherited.length>MAX_ASSISTANT_SOURCES?null:inherited.length?await sourceGate.decide(inherited):{readable:new Set<string>()};
- if(call.sourceCoverage!==1||call.principalRole!==user.principalRole||!decision||inherited.some(id=>!decision.readable.has(id))){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Source access changed; the pending action was not run.');}
+ if(call.sourceCoverage!==1||call.principalRole!==user.principalRole||!decision||inherited.some(id=>!decision.readable.has(id))||
+    (call.crmAccess&&!(await loadCrmReadContext(env,user.id,user.tokenHash,call.crmAccess)).ok)||
+    (call.rebirthAccess&&!extBookingsEnabled(env))){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Source access changed; the pending action was not run.');}
  const view:ToolCallView={id:call.id,name:call.name,capability:call.name,kind:capabilityOf(call.name).kind,argsSummary:call.arguments.slice(0,200),status:'running'};
  await io.emit({type:'tool',messageId:call.id,call:view});
  let args:Record<string,unknown>|null=null;try{const v=JSON.parse(call.arguments||'{}');if(v&&typeof v==='object'&&!Array.isArray(v))args=v as Record<string,unknown>;}catch{/* invalid */}
  let resultText:string,json:Record<string,unknown>|null=null,ok=false;let observed:string[]=[];
  if(!args){json={error:'invalid_arguments: tool arguments must be a JSON object'};resultText=JSON.stringify(json);}
- else{
+ else if((call.crmAccess==='crm.finance.read'||call.rebirthAccess)&&capabilityOf(call.name).kind!=='read'&&
+  !(call.name==='crm_draft_message'&&args.purpose==='pre_arrival')){
+  json={error:'crm_reporting_context_requires_read_or_pre_arrival_draft'};resultText=JSON.stringify(json);
+ }else{
   const bridge=await openBridge(env,io.ectx,{userId:user.id,userRole:user.role,origin:io.origin,provider:run.provider,model:run.model});
   try{const r=await bridge.call(call.name,args);resultText=r.text;json=r.json;ok=r.ok;observed=r.sourceIds;}
   catch{resultText=JSON.stringify({error:'tool_failed'});}
@@ -243,6 +256,9 @@ async function dispatchTool(env:Env,user:StepUser,run:RunRow,io:StepIO){
  if(halted==='revoked'){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Your session ended; the tool result was discarded.');}
  const real=[...new Set([...inherited,...observed])];
  if(real.length<=MAX_ASSISTANT_SOURCES&&real.length){const current=await sourceGate.decide(real);if(real.some(id=>!current.readable.has(id))){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','Source access changed; the result was not retained.');}}
+ const crmAccess=strongestCrmAccess([call.crmAccess,ok?crmAccessForTool(call.name,json):undefined]);
+ const rebirthAccess=call.rebirthAccess||(ok&&readsRebirth(call.name,json))?true:undefined;
+ if(crmAccess&&!(await loadCrmReadContext(env,user.id,user.tokenHash,crmAccess)).ok){await finish(env,run,'failed','access_changed');return fail(io,'access_changed','CRM access changed; the result was not retained.');}
  const sources=sourcesFrom(json,real,io.origin);
  const truncated=resultText.length>MAX_TOOL_PAYLOAD||real.length>MAX_ASSISTANT_SOURCES;
  const payload=`<tool_result name="${call.name}" trust="untrusted"${truncated?' truncated="true"':''}>\n${resultText.slice(0,MAX_TOOL_PAYLOAD)}\n</tool_result>`;
@@ -251,7 +267,7 @@ async function dispatchTool(env:Env,user:StepUser,run:RunRow,io:StepIO){
  view.status=approval?'awaiting_approval':ok?'done':'error';
  view.resultSummary=approval?'Proposal ready for your review.':ok?summarize(json,resultText):undefined;
  view.error=ok||approval?undefined:String(json?.error??'Tool failed').slice(0,200);
- const toolMessage={id:crypto.randomUUID(),role:'tool' as const,content:{text:view.resultSummary??view.error??'',principalRole:user.principalRole,toolCallId:call.id,toolName:call.name,contextPayload:payload,toolCalls:[view],sources,approval,incomplete:truncated||undefined} satisfies StoredContent,sourceIds:real};
+ const toolMessage={id:crypto.randomUUID(),role:'tool' as const,content:{text:view.resultSummary??view.error??'',principalRole:user.principalRole,crmAccess,rebirthAccess,toolCallId:call.id,toolName:call.name,contextPayload:payload,toolCalls:[view],sources,approval,incomplete:truncated||undefined} satisfies StoredContent,sourceIds:real};
  // An approval ends this reply; unexecuted sibling calls get explicit results so
  // every provider transcript stays well-formed.
  const skipped=approval?rest.map(c=>({id:crypto.randomUUID(),role:'tool' as const,content:{text:'Not executed: waiting for human approval of an earlier proposal.',principalRole:user.principalRole,toolCallId:c.id,toolName:c.name,contextPayload:'<tool_result trust="system">Not executed: waiting for human approval of an earlier proposal.</tool_result>'} satisfies StoredContent,sourceIds:[] as string[]})):[];

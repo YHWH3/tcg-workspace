@@ -6,6 +6,10 @@ import type {Env} from '../auth';
 import type {AssistantMessage,ConversationSummary,ContextRef,RunStatus,SourceRef} from '../../shared/assistantProtocol';
 import {DEFAULT_RETENTION_DAYS} from '../../shared/assistantProtocol';
 import {createReadGate} from '../readAccess';
+import {loadCrmReadContext,MCP_CRM_READER} from '../crm/read';
+import {evaluateCapability} from '../crm/rules';
+import {extBookingsEnabled} from '../crm/externalBookings';
+import type {RetainedCrmAccess} from './bridge';
 
 // Dependency coverage is a bounded security contract, separate from visible citations.
 export const MAX_ASSISTANT_SOURCES=1000;
@@ -13,6 +17,9 @@ export interface StoredContent {
  sourceCoverage?:1;sourceCoverageIncomplete?:boolean;
  /** Exact principal role captured BEFORE the content was consumed. */
  principalRole?:string;
+ /** CRM capabilities have their own grants and can change independently of source records. */
+ crmAccess?:RetainedCrmAccess;
+ rebirthAccess?:true;
  text:string;provider?:string;model?:string;context?:ContextRef[];
  /** Resolved, untrusted context payload sent to the model (user messages). */
  contextPayload?:string;
@@ -23,7 +30,11 @@ export interface StoredContent {
  sources?:SourceRef[];approval?:AssistantMessage['approval'];incomplete?:boolean;error?:string;
 }
 export interface MessageRow {id:string;role:'user'|'assistant'|'tool';seq:number;created_at:number;content:StoredContent;sourceIds:string[]}
-export interface RunRow {id:string;conversation_id:string;user_id:string;session_hash:string;provider:string;model:string;status:RunStatus;step:number;pending:{id:string;name:string;arguments:string;sourceIds?:string[];sourceCoverage?:1;principalRole?:string}[];context:ContextRef[];action_id:string|null;cancel_requested:number;input_chars:number;output_chars:number}
+export interface RunRow {id:string;conversation_id:string;user_id:string;session_hash:string;provider:string;model:string;status:RunStatus;step:number;pending:{id:string;name:string;arguments:string;sourceIds?:string[];sourceCoverage?:1;principalRole?:string;crmAccess?:RetainedCrmAccess;rebirthAccess?:true}[];context:ContextRef[];action_id:string|null;cancel_requested:number;input_chars:number;output_chars:number}
+
+export function strongestCrmAccess(requirements: readonly (RetainedCrmAccess|undefined)[]):RetainedCrmAccess|undefined {
+ return requirements.includes('crm.finance.read')?'crm.finance.read':requirements.includes('crm.access')?'crm.access':undefined;
+}
 
 const DAY=86_400_000;
 export async function retentionDays(env:Env,userId:string){return (await env.DB.prepare('SELECT retention_days FROM assistant_settings WHERE user_id=?').bind(userId).first<number>('retention_days'))??DEFAULT_RETENTION_DAYS;}
@@ -67,11 +78,15 @@ export async function visibleMessages(env:Env,userId:string,rows:MessageRow[]):P
  const overflow=ids.length>MAX_ASSISTANT_SOURCES;
  const decision=!overflow&&ids.length?await createReadGate(env.DB,userId).decide(ids):{readable:new Set<string>()};
  const readable=new Set([...decision.readable]);
+ const crmAccess=strongestCrmAccess(covered.map(r=>r.content.crmAccess));
+ const crm=crmAccess?await loadCrmReadContext(env,userId,MCP_CRM_READER):null;
  return {readable,rows:rows.map(r=>{
   // Pre-fix model/tool payloads did not have complete dependency coverage.
   // Retain the original data, but do not disclose or resend unprovable copies.
   const legacy=(r.content.sourceCoverage!==1||!r.content.principalRole)&&(r.role!=='user'||!!r.content.contextPayload);
-  const hidden=legacy||r.content.sourceCoverageIncomplete||(!!r.content.principalRole&&r.content.principalRole!==principalRole)||(overflow&&r.sourceIds.length>0)||r.sourceIds.some(id=>!readable.has(id));
+  const hidden=legacy||r.content.sourceCoverageIncomplete||(!!r.content.principalRole&&r.content.principalRole!==principalRole)||(overflow&&r.sourceIds.length>0)||r.sourceIds.some(id=>!readable.has(id))||
+    (!!r.content.crmAccess&&(!crm?.ok||!evaluateCapability(crm.actor,r.content.crmAccess)))||
+    (r.content.rebirthAccess&&!extBookingsEnabled(env));
   return hidden?{...r,content:{text:'',redacted:true} as StoredContent&{redacted:true}}:r;
  })};
 }

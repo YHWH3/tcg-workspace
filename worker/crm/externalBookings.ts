@@ -11,14 +11,20 @@ import { boundedRequestBody } from '../forms';
 import { sha256Hex } from '../password';
 import { createReadGate } from '../readAccess';
 import { timingSafeEqualStr } from './adapters/types';
-import { actorGrantsStmt, buildActorFromRows, crmActorFence, finalizeCrmReadAuth, loadCrmReadContext, loadReadableTaskRecords, type CrmGrantRow, type CrmSessionRow, type LoadedTaskRecord } from './read';
+import { actorGrantsStmt, buildActorFromRows, crmActorFence, finalizeCrmReadAuth, loadCrmReadContext, loadReadableTaskRecords, MCP_CRM_READER, type CrmGrantRow, type CrmReadCredential, type CrmSessionRow, type LoadedTaskRecord } from './read';
 import type { ReadGate } from '../readAccess';
 import { WEBSITE_PEOPLE_ID } from '../../shared/websiteInbox';
+import { workspaceToday } from '../../shared/dates';
+import type { TimelineEntryDto } from '../../shared/crm/programmes';
+import { readWorkspaceSettings } from '../workspaceSettings';
 import type { AnyCommandDefinition, CommandDefinition } from './commands';
 import {
   EXT_ENVIRONMENTS,
   EXT_MAX_BODY_BYTES,
   EXT_SOURCES,
+  DEFAULT_EXT_SOURCE,
+  EXT_ARRIVAL_LABELS,
+  REBIRTH_COLLECTION_HOLD_KINDS,
   EXT_SOURCE_IDS,
   EXT_TOKEN_MIN_LENGTH,
   ExtCoordinateInputSchema,
@@ -55,6 +61,8 @@ import {
   type ExtEventReportResponse,
   type ExtReportCompleteness,
   type ExtReviewsResponse,
+  type ExtArrivalState,
+  type RebirthFollowUpsResponse,
 } from '../../shared/crm/externalBookings';
 
 const FENCE_FAIL = `json_extract('{', '$')`;
@@ -75,7 +83,7 @@ const FINANCE_INDICATORS: ReadonlySet<ExtIndicator> = new Set([
  * Indicators a reader may see. A paused collection reveals that a refund is being reconciled (money), so readers
  * without crm.finance.read see only the generic "needs review in Rebirth" for it.
  */
-function visibleIndicators(indicators: readonly ExtIndicator[], finance: boolean): ExtIndicator[] {
+export function visibleIndicators(indicators: readonly ExtIndicator[], finance: boolean): ExtIndicator[] {
   if (finance) return [...indicators];
   const out = indicators.filter((i) => !FINANCE_INDICATORS.has(i));
   if (indicators.includes('collection_paused') && !out.includes('source_exception')) out.unshift('source_exception');
@@ -462,8 +470,8 @@ async function ingestOnce(
         // revision that carried them, and shown as from an earlier update.
         `INSERT INTO crm_ext_booking_money (source_system, environment, external_id, currency, exponent, amounts_available,
            agreed_minor, charges_minor, adjustments_minor, captured_minor, refunded_minor, credit_minor, owed_minor, balance_state,
-           display_json, amounts_revision)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CASE WHEN ?6 = 1 THEN ?16 ELSE NULL END)
+           display_json, amounts_revision, retained_minor, retained_revision)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CASE WHEN ?6 = 1 THEN ?16 ELSE NULL END, ?17, ?18)
          ON CONFLICT(source_system, environment, external_id) DO UPDATE SET
            display_json = excluded.display_json,
            currency = CASE WHEN keep THEN crm_ext_booking_money.currency ELSE excluded.currency END,
@@ -477,7 +485,9 @@ async function ingestOnce(
            credit_minor = CASE WHEN keep THEN crm_ext_booking_money.credit_minor ELSE excluded.credit_minor END,
            owed_minor = CASE WHEN keep THEN crm_ext_booking_money.owed_minor ELSE excluded.owed_minor END,
            balance_state = CASE WHEN keep THEN crm_ext_booking_money.balance_state ELSE excluded.balance_state END,
-           amounts_revision = CASE WHEN keep THEN crm_ext_booking_money.amounts_revision ELSE excluded.amounts_revision END`
+           amounts_revision = CASE WHEN keep THEN crm_ext_booking_money.amounts_revision ELSE excluded.amounts_revision END,
+           retained_minor = CASE WHEN excluded.retained_revision IS NULL THEN crm_ext_booking_money.retained_minor ELSE excluded.retained_minor END,
+           retained_revision = COALESCE(excluded.retained_revision, crm_ext_booking_money.retained_revision)`
           .replaceAll('keep', '(excluded.amounts_available = 0 AND crm_ext_booking_money.amounts_available = 1)'),
       )
       .bind(
@@ -495,6 +505,8 @@ async function ingestOnce(
         amounts ? amounts.balance_state : 'unavailable',
         JSON.stringify(display),
         revision,
+        amounts?.retained_minor ?? null,
+        amounts?.retained_minor !== undefined ? revision : null,
       ),
     // Payments and refunds are append-only at the source: upsert, never delete. A reference listed earlier but not in
     // this update keeps its row (and last_seen_revision) and is shown for review. Ownership never moves: a reference
@@ -1228,6 +1240,8 @@ interface BookingRow {
   c_rev: number | null;
   c_updated_by: string | null;
   c_updated_at: number | null;
+  m_currency: string | null;
+  m_exponent: number | null;
   m_amounts_available: number | null;
   m_agreed_minor: number | null;
   m_charges_minor: number | null;
@@ -1235,6 +1249,8 @@ interface BookingRow {
   m_captured_minor: number | null;
   m_refunded_minor: number | null;
   m_credit_minor: number | null;
+  m_retained_minor: number | null;
+  m_retained_revision: number | null;
   m_owed_minor: number | null;
   m_balance_state: string | null;
   m_display_json: string | null;
@@ -1244,14 +1260,23 @@ interface BookingRow {
   transfers_json: string | null;
 }
 
+const BOOKING_LINKS = `
+  FROM crm_ext_bookings b
+  LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+  LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+    AND em.source_event_id = b.source_event_id
+  LEFT JOIN crm_ext_coordination c ON c.source_system = b.source_system AND c.environment = b.environment
+    AND c.external_id = b.external_id`;
+
 const BOOKING_SELECT = `
   SELECT b.*, COALESCE(al.survivor_id, b.person_id) AS resolved_person_id, em.event_record_id,
     c.assignee_id AS c_assignee_id, c.arrival AS c_arrival, c.follow_up_on AS c_follow_up_on, c.team_note AS c_team_note,
     c.rev AS c_rev, c.updated_by AS c_updated_by, c.updated_at AS c_updated_at,
+    m.currency AS m_currency, m.exponent AS m_exponent,
     m.amounts_available AS m_amounts_available, m.agreed_minor AS m_agreed_minor, m.charges_minor AS m_charges_minor,
     m.adjustments_minor AS m_adjustments_minor, m.captured_minor AS m_captured_minor, m.refunded_minor AS m_refunded_minor,
     m.credit_minor AS m_credit_minor, m.owed_minor AS m_owed_minor, m.balance_state AS m_balance_state,
-    m.display_json AS m_display_json,
+    m.display_json AS m_display_json, m.retained_minor AS m_retained_minor, m.retained_revision AS m_retained_revision,
     CASE WHEN m.amounts_available = 1 AND m.amounts_revision IS NOT NULL AND m.amounts_revision < b.revision THEN 1 ELSE 0 END AS m_stale,
     CASE WHEN EXISTS (SELECT 1 FROM crm_ext_payments p WHERE p.source_system = b.source_system AND p.environment = b.environment
         AND p.external_id = b.external_id AND p.last_seen_revision IS NOT NULL AND p.last_seen_revision < COALESCE(m.amounts_revision, b.revision))
@@ -1265,12 +1290,7 @@ const BOOKING_SELECT = `
     (SELECT json_group_array(json_object('currency', t.currency, 'received_currency', t.received_currency, 'verified', t.verified))
        FROM crm_ext_transfers t WHERE t.source_system = b.source_system AND t.environment = b.environment
        AND t.external_id = b.external_id) AS transfers_json
-  FROM crm_ext_bookings b
-  LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
-  LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
-    AND em.source_event_id = b.source_event_id
-  LEFT JOIN crm_ext_coordination c ON c.source_system = b.source_system AND c.environment = b.environment
-    AND c.external_id = b.external_id
+  ${BOOKING_LINKS}
   LEFT JOIN crm_ext_booking_money m ON m.source_system = b.source_system AND m.environment = b.environment
     AND m.external_id = b.external_id`;
 
@@ -1287,8 +1307,8 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
   const sourceExceptions = parseJsonArray<{ kind: string; status: 'open' | 'resolved' }>(r.exceptions_json);
   const transfers = parseJsonArray<{ currency: string; received_currency: string | null; verified: number }>(r.transfers_json);
   const money: ExtMoneyDto = {
-    currency: r.currency,
-    exponent: r.exponent,
+    currency: r.m_currency ?? r.currency,
+    exponent: r.m_exponent ?? r.exponent,
     amountsAvailable: r.m_amounts_available === 1,
     agreedMinor: r.m_agreed_minor,
     chargesMinor: r.m_charges_minor,
@@ -1296,6 +1316,7 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
     capturedMinor: r.m_captured_minor,
     refundedMinor: r.m_refunded_minor,
     creditMinor: r.m_credit_minor,
+    retainedMinor: r.m_retained_revision === r.revision ? r.m_retained_minor : null,
     owedMinor: r.m_owed_minor,
     balanceState: (r.m_balance_state ?? 'unavailable') as ExtMoneyDto['balanceState'],
     display: r.m_display_json ? (JSON.parse(r.m_display_json) as ExtMoneyDto['display']) : null,
@@ -1364,6 +1385,142 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
 function recordTitle(data: Record<string, unknown>): string {
   const t = data.title;
   return typeof t === 'string' && t.trim() ? t.trim() : 'Untitled';
+}
+
+/** Browser-only, read-time milestones. The caller finalizes the shared timeline gate. */
+export async function readRebirthTimeline(
+  env: Env,
+  gate: ReadGate,
+  actor: CrmActor,
+  personId: string,
+): Promise<{ entries: TimelineEntryDto[]; partial: boolean }> {
+  if (!extBookingsEnabled(env)) return { entries: [], partial: false };
+  const limit = 100;
+  const { results } = await env.DB.prepare(`
+    SELECT b.environment, b.external_id, b.revision, em.event_record_id,
+      b.src_created_at, b.src_confirmed_at, b.src_cancelled_at, c.arrival, c.updated_at AS coordination_at
+    ${BOOKING_LINKS}
+    WHERE b.source_system = ? AND b.person_id IN (
+      SELECT ? UNION SELECT alias_id FROM crm_person_aliases WHERE survivor_id = ?
+    ) AND COALESCE(al.survivor_id, b.person_id) = ?
+    ORDER BY MAX(COALESCE(b.src_created_at, 0), COALESCE(b.src_confirmed_at, 0),
+      COALESCE(b.src_cancelled_at, 0), COALESCE(c.updated_at, 0)) DESC, b.environment, b.external_id
+    LIMIT ?`).bind(DEFAULT_EXT_SOURCE, personId, personId, personId, limit + 1).all<{
+    environment: ExtEnvironment;
+    external_id: string;
+    revision: number;
+    event_record_id: string | null;
+    src_created_at: number | null;
+    src_confirmed_at: number | null;
+    src_cancelled_at: number | null;
+    arrival: ExtArrivalState | null;
+    coordination_at: number | null;
+  }>();
+  const rows = results.slice(0, limit);
+  if (!rows.length) return { entries: [], partial: false };
+  const visibility = await loadVisibility(env, gate, actor, [personId], rows.map((row) => row.event_record_id));
+  if (!visibility.people.has(personId)) return { entries: [], partial: false };
+  const current = await Promise.all(EXT_ENVIRONMENTS.map((environment) =>
+    rebirthLinksCurrent(env.DB, { source: DEFAULT_EXT_SOURCE, environment }, rows.filter((row) => row.environment === environment)
+      .map((row) => ({ ...row, resolved_person_id: personId })))));
+  if (current.includes(false)) return { entries: [], partial: true };
+  const entries: TimelineEntryDto[] = [];
+  let partial = results.length > limit;
+  for (const row of rows) {
+    // Unmapped imports belong in reconciliation. Do not derive relationship milestones until both records are readable.
+    const event = row.event_record_id ? visibility.events.get(row.event_record_id) : undefined;
+    if (!event) {
+      partial = true;
+      continue;
+    }
+    const milestones = [
+      ['created', 'Rebirth booking created', row.src_created_at],
+      ['confirmed', 'Rebirth booking confirmed', row.src_confirmed_at],
+      ['cancelled', 'Rebirth booking cancelled', row.src_cancelled_at],
+      ['arrival', row.arrival ? `Rebirth arrival status: ${EXT_ARRIVAL_LABELS[row.arrival]}` : '',
+        row.arrival && row.arrival !== 'not_checked' ? row.coordination_at : null],
+    ] as const;
+    for (const [kind, title, ts] of milestones) {
+      if (ts === null) continue;
+      entries.push({
+        id: `rebirth:${row.environment}:${row.external_id}:${kind}`,
+        kind: 'rebirth_booking',
+        ts,
+        title,
+        subtitle: [recordTitle(event.data), row.environment === 'test' ? 'Test' : null,
+          kind === 'arrival' ? 'Latest coordination update' : null].filter(Boolean).join(' · '),
+        actorName: null,
+        rebirthBooking: { environment: row.environment, externalId: row.external_id },
+      });
+    }
+  }
+  return { entries, partial };
+}
+
+export async function readRebirthFollowUps(env: Env, actorId: string, tokenHash: string): Promise<ReadOutcome<RebirthFollowUpsResponse>> {
+  const auth = await loadCrmReadContext(env, actorId, tokenHash);
+  if (!auth.ok) return auth;
+  if (!extBookingsEnabled(env)) return { status: 404, body: { error: 'not_found' } };
+  const finance = evaluateCapability(auth.actor, 'crm.finance.read', '*');
+  const gate = createReadGate(env.DB, actorId);
+  const { timeZone } = await readWorkspaceSettings(env);
+  const today = workspaceToday(Date.now(), timeZone);
+  const limit = 150;
+  type LinkedRow = RebirthLinkSnapshot & { environment: ExtEnvironment };
+  const [statuses, dueResult, financeResult] = await Promise.all([
+    sourceStatuses(env),
+    env.DB.prepare(`SELECT b.environment, b.external_id, b.revision, em.event_record_id, COALESCE(al.survivor_id, b.person_id) AS resolved_person_id,
+      b.lead_name, c.assignee_id, c.follow_up_on
+      FROM crm_ext_coordination c JOIN crm_ext_bookings b USING (source_system, environment, external_id)
+      LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+      LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+        AND em.source_event_id = b.source_event_id
+      WHERE c.source_system = ? AND c.follow_up_on <= ? AND (c.assignee_id = ? OR c.assignee_id IS NULL)
+      ORDER BY c.follow_up_on, b.environment, b.external_id LIMIT ?`)
+      .bind(DEFAULT_EXT_SOURCE, today, actorId, limit + 1)
+      .all<LinkedRow & { lead_name: string | null; assignee_id: string | null; follow_up_on: string }>(),
+    finance ? env.DB.prepare(`WITH recent AS MATERIALIZED (
+      SELECT b.environment, b.external_id, b.revision, em.event_record_id, COALESCE(al.survivor_id, b.person_id) AS resolved_person_id, b.exceptions_json
+      ${BOOKING_LINKS} WHERE b.source_system = ? ORDER BY b.received_at DESC, b.environment, b.external_id LIMIT ?
+    ) SELECT environment, external_id, revision, event_record_id, resolved_person_id, EXISTS (
+      SELECT 1 FROM json_each(recent.exceptions_json) e
+      WHERE json_extract(e.value, '$.status') = 'open'
+        AND json_extract(e.value, '$.kind') IN (SELECT value FROM json_each(?))
+    ) AS collection_paused FROM recent`)
+      .bind(DEFAULT_EXT_SOURCE, limit + 1, JSON.stringify(REBIRTH_COLLECTION_HOLD_KINDS))
+      .all<LinkedRow & { collection_paused: number }>() : null,
+  ]);
+  const due = dueResult.results.slice(0, limit);
+  const financeRows = financeResult?.results.slice(0, limit).filter((r) => r.collection_paused === 1) ?? [];
+  const rows = [...due, ...financeRows];
+  const v = await loadVisibility(env, gate, auth.actor, rows.map((r) => r.resolved_person_id), rows.map((r) => r.event_record_id));
+  const current = new Map(await Promise.all(EXT_ENVIRONMENTS.map(async (environment) => [
+    environment,
+    await rebirthLinksCurrent(env.DB, { source: DEFAULT_EXT_SOURCE, environment }, rows.filter((row) => row.environment === environment)),
+  ] as const)));
+  const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
+  if (!final.ok) return final;
+  v.canConfigure = evaluateCapability(final.actor, 'crm.configure', '*');
+  const canSeeFinance = financeAt(auth.actor, final.actor);
+  const visible = (r: LinkedRow) => current.get(r.environment) === true && linkedVisible(v, r.resolved_person_id, r.event_record_id);
+  const visibleDue = due.filter(visible);
+  const paused = canSeeFinance ? financeRows.filter(visible) : [];
+  return { status: 200, body: {
+    partial: dueResult.results.length > limit || (canSeeFinance && (financeResult?.results.length ?? 0) > limit),
+    limited: visibleDue.length < due.length || (canSeeFinance && paused.length < financeRows.length),
+    sources: statuses.filter((s) => s.source === DEFAULT_EXT_SOURCE).map((s) => ({
+      environment: s.environment, paused: s.state === 'paused', lastAppliedAt: s.lastAppliedAt,
+      collectionPaused: canSeeFinance && current.get(s.environment) ? paused.filter((r) => r.environment === s.environment).length : null,
+    })),
+    items: visibleDue.map((r) => {
+      const person = r.resolved_person_id ? v.people.get(r.resolved_person_id) : undefined;
+      return {
+        environment: r.environment, externalId: r.external_id,
+        label: person ? recordTitle(person.data) : r.lead_name || r.external_id,
+        followUpOn: r.follow_up_on, assignedToMe: r.assignee_id === actorId,
+      };
+    }),
+  } };
 }
 
 function parseScope(url: URL): { source: ExtSourceSystem; environment: ExtEnvironment } | null {
@@ -1627,12 +1784,129 @@ export async function readExternalBookingDetail(
 const REPORT_BOOKING_LIMIT = 2000;
 const REPORT_PAYMENT_LIMIT = 5000;
 const REPORT_TRANSFER_LIMIT = 2000;
+export const MCP_EXTERNAL_REPORT_BOOKING_LIMIT = 300;
+
+// Wire amounts are safe per row, but even exact integer inputs can exceed the
+// numeric range when summed. Keep counts and suppress all money in that case.
+function safeReportIntegers(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isSafeInteger(value);
+  return value === null || typeof value !== 'object' || Object.values(value).every(safeReportIntegers);
+}
+
+type RebirthLinkSnapshot = Pick<BookingRow, 'external_id' | 'revision' | 'resolved_person_id' | 'event_record_id'>;
+
+async function observeRebirthAnchors(gate: ReadGate, visibility: Visibility, ids: readonly (string | null)[]) {
+  const anchors = [...new Set(ids)].flatMap(id => {
+    const record = id && (visibility.people.get(id) ?? visibility.events.get(id));
+    return record ? [{ id: record.id, rev: record.seq }] : [];
+  });
+  return (await gate.filter(anchors)).length === anchors.length;
+}
+
+async function rebirthLinksCurrent(
+  db: D1Database,
+  scope: { source: ExtSourceSystem; environment: ExtEnvironment },
+  rows: readonly RebirthLinkSnapshot[],
+  event?: EventMapRow,
+): Promise<boolean> {
+  if (rows.length === 0 && !event) return true;
+  const snapshot = rows.map((r) => [r.external_id, r.revision, r.resolved_person_id, r.event_record_id]);
+  const current = await db.prepare(`SELECT
+    (?1 IS NULL OR EXISTS (SELECT 1 FROM crm_ext_event_map em WHERE em.source_system = ?2 AND em.environment = ?3
+      AND em.source_event_id = ?1 AND em.rev = ?4 AND em.event_record_id IS ?5))
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(?6) j LEFT JOIN crm_ext_bookings b ON b.source_system = ?2 AND b.environment = ?3
+        AND b.external_id = json_extract(j.value, '$[0]')
+      LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
+      LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+        AND em.source_event_id = b.source_event_id
+      WHERE b.revision IS NOT json_extract(j.value, '$[1]')
+        OR COALESCE(al.survivor_id, b.person_id) IS NOT json_extract(j.value, '$[2]')
+        OR em.event_record_id IS NOT json_extract(j.value, '$[3]')
+    ) AS is_current`)
+    .bind(event?.source_event_id ?? null, scope.source, scope.environment, event?.rev ?? null, event?.event_record_id ?? null, JSON.stringify(snapshot))
+    .first<number>('is_current');
+  return current === 1;
+}
+
+/** Count-only relationship view. Qualification is always stricter than the human reconciliation view. */
+export async function readRebirthPersonSummary(env: Env, gate: ReadGate, actor: CrmActor, personId: string) {
+  if (!extBookingsEnabled(env)) return undefined;
+  const limit = 100;
+  const samples = await env.DB.batch<RebirthLinkSnapshot & {
+    status: ExtBookingStatus; places: number; quarantined_revision: number | null; arrival: ExtArrivalState | null;
+  }>(EXT_ENVIRONMENTS.map(environment => env.DB.prepare(`
+    SELECT b.external_id, b.revision, b.status, b.places, b.quarantined_revision, c.arrival,
+      COALESCE(al.survivor_id, b.person_id) AS resolved_person_id, em.event_record_id
+    ${BOOKING_LINKS}
+    WHERE b.source_system = ? AND b.environment = ? AND b.person_id IN (
+      SELECT ? UNION SELECT alias_id FROM crm_person_aliases WHERE survivor_id = ?
+    ) AND COALESCE(al.survivor_id, b.person_id) = ?
+    ORDER BY b.received_at DESC, b.external_id LIMIT ?`).bind(DEFAULT_EXT_SOURCE, environment, personId, personId, personId, limit + 1)));
+  const visibilityGate = createReadGate(env.DB, actor.id, env.CONNECTOR);
+  const v = await loadVisibility(env, visibilityGate, actor, [personId], samples.flatMap(s => s.results.map(r => r.event_record_id)));
+  if (!v.people.has(personId)) return undefined;
+  const anchors = samples.flatMap(sample => sample.results.slice(0, limit).filter(r => r.event_record_id && v.events.has(r.event_record_id)));
+  if (!(await observeRebirthAnchors(gate, v, [personId, ...anchors.map(r => r.event_record_id)]))) return undefined;
+  return Promise.all(EXT_ENVIRONMENTS.map(async (environment, i) => {
+    const sample = samples[i]!.results;
+    const rows = sample.slice(0, limit).filter(r => r.event_record_id && v.events.has(r.event_record_id));
+    if (!rows.length) return null;
+    if (!(await rebirthLinksCurrent(env.DB, { source: DEFAULT_EXT_SOURCE, environment }, rows))) return null;
+    const bookingsByStatus: Partial<Record<ExtBookingStatus, number>> = {};
+    const placesByStatus: Partial<Record<ExtBookingStatus, number>> = {};
+    const arrivals: Partial<Record<ExtArrivalState, number>> = {};
+    for (const r of rows) {
+      bookingsByStatus[r.status] = (bookingsByStatus[r.status] ?? 0) + 1;
+      placesByStatus[r.status] = (placesByStatus[r.status] ?? 0) + r.places;
+      const arrival = r.arrival ?? 'not_checked';
+      if (r.status === 'confirmed' || r.status === 'exception') arrivals[arrival] = (arrivals[arrival] ?? 0) + r.places;
+    }
+    return { environment, bookingsByStatus, placesByStatus, arrivals, newerUpdateHeld: rows.some(r => r.quarantined_revision !== null), partial: sample.length > rows.length };
+  })).then(results => results.filter(r => r !== null));
+}
+
+export interface RebirthPreArrivalSource {
+  environment: ExtEnvironment;
+  externalId: string;
+  personId: string;
+  eventRecordId: string;
+  programmeSlug: string;
+  eventMapRev: number;
+  bookingRev: number;
+}
+
+const PRE_ARRIVAL_SOURCE = `b.source_system = ? AND b.environment = ? AND b.external_id = ?
+  AND b.status = 'confirmed' AND b.quarantined_revision IS NULL AND COALESCE(c.arrival, 'not_checked') IN ('not_checked', 'expected')
+  AND COALESCE(al.survivor_id, b.person_id) = ? AND em.programme_slug = ? AND em.event_record_id IS NOT NULL`;
+
+export async function readRebirthPreArrivalSource(
+  env: Env, gate: ReadGate, actor: CrmActor, input: Pick<RebirthPreArrivalSource, 'environment' | 'externalId' | 'personId' | 'programmeSlug'>,
+): Promise<RebirthPreArrivalSource | null> {
+  if (!extBookingsEnabled(env) || (input.environment === 'test' && env.WORKSPACE_ENV !== 'local-test')) return null;
+  const row = await env.DB.prepare(`SELECT em.event_record_id AS eventRecordId, em.rev AS eventMapRev, b.revision AS bookingRev
+    ${BOOKING_LINKS} WHERE ${PRE_ARRIVAL_SOURCE}`).bind(DEFAULT_EXT_SOURCE, input.environment, input.externalId, input.personId, input.programmeSlug)
+    .first<Pick<RebirthPreArrivalSource, 'eventRecordId' | 'eventMapRev' | 'bookingRev'>>();
+  if (!row) return null;
+  const v = await loadVisibility(env, createReadGate(env.DB, actor.id, env.CONNECTOR), actor, [input.personId], [row.eventRecordId]);
+  return v.people.has(input.personId) && v.events.has(row.eventRecordId) && await observeRebirthAnchors(gate, v, [input.personId, row.eventRecordId])
+    ? { ...input, ...row } : null;
+}
+
+export function rebirthPreArrivalKnownSource(env: Env, source: RebirthPreArrivalSource) {
+  return {
+    sql: `SELECT 1 ${BOOKING_LINKS} WHERE ? AND ${PRE_ARRIVAL_SOURCE}
+      AND em.event_record_id = ? AND em.rev = ? AND b.revision = ?`,
+    bindings: [extBookingsEnabled(env) ? 1 : 0, DEFAULT_EXT_SOURCE, source.environment, source.externalId, source.personId, source.programmeSlug,
+      source.eventRecordId, source.eventMapRev, source.bookingRev],
+  };
+}
 
 /** Event overview for P6 foundations. Non-finance callers receive counts only; money sections are omitted. */
 export async function readExternalEventReport(
   env: Env,
   actorId: string,
-  tokenHash: string,
+  tokenHash: CrmReadCredential,
   url: URL,
 ): Promise<ReadOutcome<ExtEventReportResponse>> {
   const auth = await loadCrmReadContext(env, actorId, tokenHash);
@@ -1641,56 +1915,90 @@ export async function readExternalEventReport(
   const scope = parseScope(url);
   const event = url.searchParams.get('event');
   if (!scope || !event) return { status: 400, body: { error: 'invalid_scope' } };
+  const mcp = tokenHash === MCP_CRM_READER;
+  const loadMoney = !mcp || evaluateCapability(auth.actor, 'crm.finance.read');
+  const bookingLimit = mcp ? MCP_EXTERNAL_REPORT_BOOKING_LIMIT : REPORT_BOOKING_LIMIT;
+  const paymentLimit = mcp ? bookingLimit * 2 : REPORT_PAYMENT_LIMIT;
+  const transferLimit = mcp ? bookingLimit * 2 : REPORT_TRANSFER_LIMIT;
   const k = [scope.source, scope.environment, event.slice(0, 80)] as const;
-  const res = await env.DB.batch([
+  const [bookingResults, mapResults, sourceResults, revisionResults, paymentResults, transferResults] = await env.DB.batch([
     env.DB
-      .prepare(`${BOOKING_SELECT} WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? ORDER BY b.external_id LIMIT ${REPORT_BOOKING_LIMIT + 1}`)
-      .bind(...k),
-    env.DB
-      .prepare(
-        `SELECT p.* FROM crm_ext_payments p JOIN crm_ext_bookings b ON b.source_system = p.source_system
-           AND b.environment = p.environment AND b.external_id = p.external_id
-         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT ${REPORT_PAYMENT_LIMIT + 1}`,
-      )
-      .bind(...k),
-    env.DB
-      .prepare(
-        `SELECT t.* FROM crm_ext_transfers t JOIN crm_ext_bookings b ON b.source_system = t.source_system
-           AND b.environment = t.environment AND b.external_id = t.external_id
-         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? LIMIT ${REPORT_TRANSFER_LIMIT + 1}`,
-      )
-      .bind(...k),
+      .prepare(`${BOOKING_SELECT} WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ? ORDER BY b.external_id LIMIT ?`)
+      .bind(...k, bookingLimit + 1),
     env.DB.prepare(`SELECT * FROM crm_ext_event_map WHERE source_system = ? AND environment = ? AND source_event_id = ?`).bind(...k),
     env.DB
       .prepare(`SELECT state, last_received_at, last_applied_at FROM crm_ext_sources WHERE source_system = ? AND environment = ?`)
       .bind(scope.source, scope.environment),
-    env.DB.prepare(`SELECT MAX(revision) AS max_rev FROM crm_ext_bookings WHERE source_system = ? AND environment = ?`).bind(scope.source, scope.environment),
+    env.DB.prepare(mcp ? `SELECT NULL AS max_rev` : `SELECT MAX(revision) AS max_rev FROM crm_ext_bookings WHERE source_system = ? AND environment = ?`)
+      .bind(...(mcp ? [] : [scope.source, scope.environment])),
+    ...(loadMoney ? [
+    env.DB
+      .prepare(
+        `SELECT p.external_id, p.kind, p.currency, p.amount_minor, p.fee_inr_paise, p.tax_inr_paise, p.base_inr_paise, p.settled_inr_paise
+         FROM crm_ext_payments p JOIN crm_ext_bookings b ON b.source_system = p.source_system
+           AND b.environment = p.environment AND b.external_id = p.external_id
+         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ?
+         ORDER BY p.external_id, p.payment_ref LIMIT ?`,
+      )
+      .bind(...k, paymentLimit + 1),
+    env.DB
+      .prepare(
+        `SELECT t.external_id, t.currency, t.received_currency, t.received_minor, t.deductions_minor, t.verified
+         FROM crm_ext_transfers t JOIN crm_ext_bookings b ON b.source_system = t.source_system
+           AND b.environment = t.environment AND b.external_id = t.external_id
+         WHERE b.source_system = ? AND b.environment = ? AND b.source_event_id = ?
+         ORDER BY t.external_id, t.position LIMIT ?`,
+      )
+      .bind(...k, transferLimit + 1),
+    ] : []),
   ]);
-  const allRows = res[0]!.results as unknown as BookingRow[];
-  const payments = res[1]!.results as Record<string, unknown>[];
-  const transfers = res[2]!.results as Record<string, unknown>[];
-  const em = res[3]!.results[0] as unknown as EventMapRow | undefined;
-  const src = res[4]!.results[0] as { state?: 'active' | 'paused'; last_received_at?: number | null; last_applied_at?: number | null } | undefined;
-  const gate = createReadGate(env.DB, actorId);
-  const bookingRows = allRows.slice(0, REPORT_BOOKING_LIMIT);
-  const v = await loadVisibility(env, gate, auth.actor, bookingRows.map((r) => r.resolved_person_id), [
+  const allRows = bookingResults.results as unknown as BookingRow[];
+  const payments = (paymentResults?.results ?? []) as Record<string, unknown>[];
+  const transfers = (transferResults?.results ?? []) as Record<string, unknown>[];
+  const em = mapResults.results[0] as unknown as EventMapRow | undefined;
+  const src = sourceResults.results[0] as { state?: 'active' | 'paused'; last_received_at?: number | null; last_applied_at?: number | null } | undefined;
+  const gate = mcp ? env.READ_GATE ?? createReadGate(env.DB, actorId, env.CONNECTOR) : createReadGate(env.DB, actorId);
+  const visibilityGate = mcp ? createReadGate(env.DB, actorId, env.CONNECTOR) : gate;
+  const bookingRows = allRows.slice(0, bookingLimit);
+  const v = await loadVisibility(env, visibilityGate, auth.actor, bookingRows.map((r) => r.resolved_person_id), [
     em?.event_record_id ?? null,
     ...bookingRows.map((r) => r.event_record_id),
   ]);
   // The event itself must be visible (a mapped Event readable now; an unmapped one only to reviewers when
   // permissions are on). Otherwise the report does not exist for this caller.
-  if (!linkedVisible(v, undefined, em?.event_record_id ?? null)) return { status: 404, body: { error: 'not_found' } };
+  if (mcp ? !em?.event_record_id || !v.events.has(em.event_record_id) : !linkedVisible(v, undefined, em?.event_record_id ?? null)) {
+    return { status: 404, body: { error: 'not_found' } };
+  }
+  const strictlyLinked = mcp ? bookingRows.filter((r) =>
+    r.resolved_person_id && v.people.has(r.resolved_person_id) && r.event_record_id && v.events.has(r.event_record_id)) : null;
+  const initiallyVisible = strictlyLinked ?? bookingRows.filter((r) => linkedVisible(v, r.resolved_person_id, r.event_record_id));
+  if ((strictlyLinked && !(await observeRebirthAnchors(gate, v, [em?.event_record_id ?? null,
+    ...strictlyLinked.flatMap(r => [r.resolved_person_id, r.event_record_id])]))) ||
+    !(await rebirthLinksCurrent(env.DB, scope, initiallyVisible, em))) {
+    return { status: 404, body: { error: 'not_found' } };
+  }
   const final = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate, deniedStatus: 404 });
   if (!final.ok) return final;
   const finance = financeAt(auth.actor, final.actor);
   const canConfigure = evaluateCapability(final.actor, 'crm.configure', '*');
   v.canConfigure = canConfigure;
   if (!linkedVisible(v, undefined, em?.event_record_id ?? null)) return { status: 404, body: { error: 'not_found' } };
-  const rows = bookingRows.filter((r) => linkedVisible(v, r.resolved_person_id, r.event_record_id));
+  const rows = initiallyVisible.filter((r) => linkedVisible(v, r.resolved_person_id, r.event_record_id));
   const titles = titlesOf(v);
 
-  const visibleIds = new Set(rows.map((r) => r.external_id));
-  const dtos = rows.map((r) => toBookingDto(r, true, titles));
+  const byExternalId = (input: Record<string, unknown>[], limit: number) => {
+    const indexed = new Map<string, Record<string, unknown>[]>();
+    for (const item of input.slice(0, limit)) {
+      const id = String(item.external_id);
+      const list = indexed.get(id) ?? [];
+      list.push(item);
+      indexed.set(id, list);
+    }
+    return indexed;
+  };
+  const paymentsById = byExternalId(mcp && !finance ? [] : payments, paymentLimit);
+  const transfersById = byExternalId(mcp && !finance ? [] : transfers, transferLimit);
+  const dtos = rows.map((r) => toBookingDto(r, !mcp || finance, titles));
   const inputs: ReportBookingInput[] = dtos.map((d) => ({
     kind: d.kind,
     status: d.status,
@@ -1703,12 +2011,12 @@ export async function readExternalEventReport(
           capturedMinor: d.money.capturedMinor,
           refundedMinor: d.money.refundedMinor,
           creditMinor: d.money.creditMinor,
+          retainedMinor: d.money.retainedMinor,
           owedMinor: d.money.owedMinor,
           balanceState: d.money.balanceState,
         }
       : null,
-    payments: payments
-      .filter((p) => p.external_id === d.externalId && visibleIds.has(d.externalId))
+    payments: (paymentsById.get(d.externalId) ?? [])
       .map((p) => ({
         kind: String(p.kind),
         currency: String(p.currency),
@@ -1718,8 +2026,7 @@ export async function readExternalEventReport(
         baseInrPaise: (p.base_inr_paise as number | null) ?? null,
         settledInrPaise: (p.settled_inr_paise as number | null) ?? null,
       })),
-    transfers: transfers
-      .filter((t) => t.external_id === d.externalId)
+    transfers: (transfersById.get(d.externalId) ?? [])
       .map((t) => ({
         currency: String(t.currency),
         receivedCurrency: (t.received_currency as string | null) ?? null,
@@ -1730,12 +2037,23 @@ export async function readExternalEventReport(
     indicators: visibleIndicators(d.indicators, finance),
   }));
   const full = buildExtEventReport(inputs);
-  const report = finance
+  const amountOverflow = finance && !safeReportIntegers(full);
+  const scales = new Map<string, number>();
+  let scaleConflict = false;
+  if (finance) for (const d of dtos) {
+    if (!d.money?.amountsAvailable) continue;
+    const { currency, exponent } = d.money;
+    const previous = scales.get(currency);
+    if (previous !== undefined && previous !== exponent) scaleConflict = true;
+    scales.set(currency, exponent);
+  }
+  const report = finance && !amountOverflow && !scaleConflict
     ? full
     : {
         ...full,
         byCurrency: [],
         cashByCurrency: [],
+        retainedByCurrency: [],
         providerInr: {
           baseInrPaise: { minor: 0, counted: 0, missing: 0 },
           feeInrPaise: { minor: 0, counted: 0, missing: 0 },
@@ -1758,15 +2076,18 @@ export async function readExternalEventReport(
   const withheldBookings = bookingRows.length - rows.length;
   const heldBookings = rows.filter((r) => r.quarantined_revision !== null).length;
   const reasons: ExtReportCompleteness['reasons'] = [];
-  if (allRows.length > REPORT_BOOKING_LIMIT) reasons.push('bookings_over_limit');
-  if (payments.length > REPORT_PAYMENT_LIMIT) reasons.push('payments_over_limit');
-  if (transfers.length > REPORT_TRANSFER_LIMIT) reasons.push('transfers_over_limit');
+  if (allRows.length > bookingLimit) reasons.push('bookings_over_limit');
+  if ((!mcp || finance) && payments.length > paymentLimit) reasons.push('payments_over_limit');
+  if ((!mcp || finance) && transfers.length > transferLimit) reasons.push('transfers_over_limit');
   if (withheldBookings > 0) reasons.push('restricted_bookings_withheld');
   if (heldBookings > 0) reasons.push('newer_update_held');
   if (finance) {
+    if (amountOverflow) reasons.push('amount_overflow');
+    if (scaleConflict) reasons.push('currency_scale_conflict');
     if (dtos.some((d) => d.money && !d.money.amountsAvailable)) reasons.push('amounts_unavailable');
     if (dtos.some((d) => d.indicators.includes('money_stale') || d.indicators.includes('payment_not_in_latest'))) reasons.push('amounts_stale');
     if (active.some((d) => d.money?.amountsAvailable && d.money.balanceState !== 'tracked')) reasons.push('balance_untracked');
+    if (dtos.some((d) => d.status === 'cancelled' && d.money?.retainedMinor == null)) reasons.push('retained_unavailable');
   }
   return {
     status: 200,
@@ -1775,6 +2096,7 @@ export async function readExternalEventReport(
       source: scope.source,
       environment: scope.environment,
       event: em ? eventDto(scope, em, titles) : null,
+      currencyExponents: finance && !scaleConflict ? Object.fromEntries(scales) : {},
       report,
       completeness: { state: reasons.length ? 'partial' : 'complete', reasons, withheldBookings, heldBookings },
       freshness: {
@@ -1782,11 +2104,11 @@ export async function readExternalEventReport(
         lastReceivedAt: src?.last_received_at ?? null,
         lastAppliedAt: src?.last_applied_at ?? null,
         eventObservedAt: em?.observed_at ?? null,
-        settlementsRecorded: full.settlements.available,
+        settlementsRecorded: finance && report.settlements.available,
       },
       arrivals,
       lastReceivedAt: src?.last_received_at ?? null,
-      maxRevision: canConfigure ? ((res[5]!.results[0] as { max_rev: number | null } | undefined)?.max_rev ?? null) : null,
+      maxRevision: canConfigure ? ((revisionResults.results[0] as { max_rev: number | null } | undefined)?.max_rev ?? null) : null,
     },
   };
 }
