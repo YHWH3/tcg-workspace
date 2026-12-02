@@ -206,5 +206,9 @@
   {
     "name": "0052_crm_external_bookings_integrity.sql",
     "sha256": "0dedddcb6aca21fc74f2d6fb2d443d6a7f68a43a62c3499875914175af4df7b4"
+  },
+  {
+    "name": "0053_crm_native_payments.sql",
+    "sha256": "68f1c2a93988cda2cbba1fe110ade44d5cb9703a10fb797aa4cf8f704a421676"
   }
 ]

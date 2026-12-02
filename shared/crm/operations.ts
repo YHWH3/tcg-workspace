@@ -758,6 +758,8 @@ export type DecideRefundInput = z.infer<typeof DecideRefundInputSchema>;
 
 export const IssueRefundInputSchema = z.object({
   refundRequestId: z.string().min(1).max(64),
+  /** P5B: a processed provider refund (`rfnd_…`) recorded as evidence; it can back exactly one issued refund. */
+  providerRefundId: z.string().trim().regex(/^rfnd_[A-Za-z0-9]{6,40}$/).optional(),
   evidenceRef: z.string().trim().min(2).max(200),
   evidenceNote: z.string().trim().max(1000).nullable().optional(),
   expectedRev: z.number().int().positive().optional(),

@@ -47,6 +47,8 @@ import { createS4FactCommandDefs, readFacts } from './facts';
 import { createS8MembershipCommandDefs, readMembershipsOverview } from './memberships';
 import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from './merge';
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
+import { createP5bPaymentCommandDefs } from './paymentCommands';
+import { readNativePayments } from './paymentReads';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
 import { isCrmEnabled } from './rules';
 import {
@@ -72,6 +74,7 @@ export function createS0CommandRegistry(): CommandRegistry {
     ...createS8MembershipCommandDefs(),
     ...createS9PipelineCommandDefs(),
     ...createP5aExternalBookingCommandDefs(),
+    ...createP5bPaymentCommandDefs(),
   ]);
 }
 
@@ -294,6 +297,19 @@ crmApi.get('/read/booking/:id/screening', async (c) => {
 crmApi.get('/read/money', async (c) => {
   const user = c.get('user');
   const outcome = await readMoneyOverview(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/payments', async (c) => {
+  const user = c.get('user');
+  const url = new URL(c.req.url);
+  const objectType = url.searchParams.get('objectType');
+  const objectId = url.searchParams.get('objectId') ?? '';
+  const filter =
+    (objectType === 'booking' || objectType === 'membership') && /^[A-Za-z0-9_-]{1,64}$/.test(objectId)
+      ? { objectType: objectType as 'booking' | 'membership', objectId }
+      : {};
+  const outcome = await readNativePayments(c.env, user.id, user.tokenHash, filter);
   return c.json(outcome.body, outcome.status);
 });
 

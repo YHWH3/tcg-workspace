@@ -59,6 +59,12 @@ export interface Env {
   /** P5A secrets (never vars): per-environment service tokens for the Rebirth booking source (>= 32 chars). */
   EXT_BOOKINGS_REBIRTH_LIVE_TOKEN?: string;
   EXT_BOOKINGS_REBIRTH_TEST_TOKEN?: string;
+  /**
+   * P5B native payments: explicit provider transport activation. Absent (default) = no provider network call and no
+   * provider webhook acceptance for Razorpay accounts. Only `razorpay-test` or `razorpay-live` activates the account
+   * of that mode. Activation is an owner decision (O-11); never set during development.
+   */
+  CRM_PAYMENT_TRANSPORT?: string;
   DB: D1Database;
   AI: Ai;
   LIVE: DurableObjectNamespace;

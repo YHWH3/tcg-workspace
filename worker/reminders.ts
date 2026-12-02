@@ -339,6 +339,12 @@ export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date
         const {runCrmScheduledSweep}=await import('./crm/channels');
         await runCrmScheduledSweep(env as Env,Date.now());
       }
+      // P5B native payment recovery: one bounded item inside this existing phase (no new cron, phase or rotation
+      // change). A single existence probe when idle; never creates provider links.
+      if(isCrmEnabled(env as Env)&&hasD1Budget(env.DB,16)){
+        const {nativePaymentRecoveryPending,recoverNativePayments}=await import('./crm/payments');
+        if(await nativePaymentRecoveryPending(env.DB,Date.now()))await recoverNativePayments(env as Env,Date.now(),1);
+      }
     }},
   ];
   // Each scheduled invocation has its own budget. Rotate the first phase

@@ -38,6 +38,7 @@ import {
   type RequestRefundInput,
   type ReverseLedgerEntryInput,
 } from '../../shared/crm/operations';
+import { looksLikeProviderPaymentReference } from '../../shared/crm/payments';
 import { CRM_PROJECTION } from '../../shared/crm/projection';
 import type { Env } from '../auth';
 import { createReadGate } from '../readAccess';
@@ -61,7 +62,7 @@ const SQLITE_NOW_MS = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER
 
 type ReadableRecordRow = NonNullable<Awaited<ReturnType<typeof loadReadableTaskRecord>>>;
 
-interface PaymentRequestRow {
+export interface PaymentRequestRow {
   id: string;
   object_type: 'booking' | 'membership';
   object_id: string;
@@ -78,7 +79,7 @@ interface PaymentRequestRow {
   updated_at: number;
 }
 
-interface LedgerEntryRow {
+export interface LedgerEntryRow {
   id: string;
   kind: LedgerKind;
   amount_minor: number;
@@ -108,7 +109,7 @@ interface RefundPolicyRow {
   updated_at: number;
 }
 
-interface RefundRequestRow {
+export interface RefundRequestRow {
   id: string;
   object_type: 'booking' | 'membership';
   object_id: string;
@@ -142,7 +143,7 @@ interface MembershipPeriodRow {
   status: 'active' | 'invalidated';
 }
 
-interface TargetObjectContext {
+export interface TargetObjectContext {
   objectType: 'booking' | 'membership';
   objectId: string;
   personId: string;
@@ -168,7 +169,7 @@ interface TargetObjectContext {
   };
 }
 
-interface ObjectFinancialSnapshot {
+export interface ObjectFinancialSnapshot {
   dueMinor: number;
   netPaidMinor: number;
   ledgerCount: number;
@@ -181,11 +182,11 @@ interface ObjectFinancialSnapshot {
   entries: { payment_request_id: string | null; amount_minor: number }[];
 }
 
-function changesOneFence(db: D1Database): D1PreparedStatement {
+export function changesOneFence(db: D1Database): D1PreparedStatement {
   return db.prepare(`SELECT CASE WHEN changes() = 1 THEN 1 ELSE json_extract('{', '$') END`);
 }
 
-function mapPaymentRequestRow(r: PaymentRequestRow): CrmPaymentRequestDto {
+export function mapPaymentRequestRow(r: PaymentRequestRow): CrmPaymentRequestDto {
   return CrmPaymentRequestDtoSchema.parse({
     id: r.id,
     objectType: r.object_type,
@@ -203,7 +204,7 @@ function mapPaymentRequestRow(r: PaymentRequestRow): CrmPaymentRequestDto {
   });
 }
 
-function mapLedgerEntryRow(r: LedgerEntryRow): CrmLedgerEntryDto {
+export function mapLedgerEntryRow(r: LedgerEntryRow): CrmLedgerEntryDto {
   return CrmLedgerEntryDtoSchema.parse({
     id: r.id,
     kind: r.kind,
@@ -265,11 +266,48 @@ function linkedRecordExpect(target: TargetObjectContext): Map<string, number> {
   return map;
 }
 
-async function resolveFinancialTarget(
+type FinancialRecordLoader = (recordId: string) => Promise<ReadableRecordRow | null>;
+
+export async function resolveFinancialTarget(
   env: Env,
   actorId: string,
   objectType: 'booking' | 'membership',
   objectId: string,
+): Promise<TargetObjectContext | null> {
+  return resolveFinancialTargetWith(env, objectType, objectId, (id) => loadReadableTaskRecord(env, actorId, id));
+}
+
+/**
+ * Integrity resolution for verified provider evidence (no human reader): the linked Person and Event must still exist
+ * and not be deleted, but nothing loaded here is returned to a caller. Reads stay on the authoritative CRM tables.
+ */
+export async function resolveFinancialTargetForService(
+  env: Env,
+  objectType: 'booking' | 'membership',
+  objectId: string,
+): Promise<TargetObjectContext | null> {
+  return resolveFinancialTargetWith(env, objectType, objectId, async (id) => {
+    const row = await env.DB
+      .prepare(`SELECT id, collection, data, seq FROM records WHERE collection = 'tasks' AND id = ?`)
+      .bind(id)
+      .first<{ id: string; collection: string; data: string; seq: number }>();
+    if (!row) return null;
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(row.data) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    if (data.deleted === true) return null;
+    return { id: row.id, collection: row.collection, data, seq: row.seq } as ReadableRecordRow;
+  });
+}
+
+async function resolveFinancialTargetWith(
+  env: Env,
+  objectType: 'booking' | 'membership',
+  objectId: string,
+  loadRecord: FinancialRecordLoader,
 ): Promise<TargetObjectContext | null> {
   if (objectType === 'booking') {
     const bk = await env.DB
@@ -282,10 +320,7 @@ async function resolveFinancialTarget(
       .bind(bk.edition_id)
       .first<{ event_record_id: string; programme_slug: string }>();
     if (!ed) return null;
-    const [evRec, personRec] = await Promise.all([
-      loadReadableTaskRecord(env, actorId, ed.event_record_id),
-      loadReadableTaskRecord(env, actorId, bk.booker_person_id),
-    ]);
+    const [evRec, personRec] = await Promise.all([loadRecord(ed.event_record_id), loadRecord(bk.booker_person_id)]);
     if (!evRec || !personRec) return null;
     const agreed = computeBookingAgreedDue({
       unitAmountMinor: bk.unit_amount_minor,
@@ -340,7 +375,7 @@ async function resolveFinancialTarget(
       .all<MembershipPeriodRow>(),
   ]);
   if (!mem) return null;
-  const personRec = await loadReadableTaskRecord(env, actorId, mem.person_id);
+  const personRec = await loadRecord(mem.person_id);
   if (!personRec) return null;
 
   const activePeriods = periodsRes.results;
@@ -373,7 +408,7 @@ async function resolveFinancialTarget(
   };
 }
 
-async function computeObjectFinancialSnapshot(
+export async function computeObjectFinancialSnapshot(
   db: D1Database,
   target: TargetObjectContext,
   currency: string,
@@ -445,7 +480,7 @@ async function computeObjectFinancialSnapshot(
  * Atomic SQL fence verifying no concurrent receipt, reversal, payment request, or refund request
  * mutated this object's currency ledger/request state between plan() and commit().
  */
-function buildFinancialSnapshotFence(
+export function buildFinancialSnapshotFence(
   db: D1Database,
   objectType: 'booking' | 'membership',
   objectId: string,
@@ -473,7 +508,7 @@ function buildFinancialSnapshotFence(
     );
 }
 
-function buildMembershipPeriodsFence(
+export function buildMembershipPeriodsFence(
   db: D1Database,
   membershipId: string,
   activePeriods: readonly MembershipPeriodRow[],
@@ -489,7 +524,7 @@ function buildMembershipPeriodsFence(
     .bind(membershipId, activePeriods.length, membershipId, sum);
 }
 
-function buildPerRequestAllocationUpdates(
+export function buildPerRequestAllocationUpdates(
   db: D1Database,
   openRequests: readonly PaymentRequestRow[],
   entriesAfter: readonly { paymentRequestId: string | null; amountMinor: number }[],
@@ -524,7 +559,7 @@ function buildPerRequestAllocationUpdates(
  * Never leaves an unsupported active period: invalidates uncovered periods from latest backwards,
  * restores valid_until / period_count to the last supported period, or demotes to awaiting_contribution.
  */
-function buildMembershipPostLedgerUpdates(args: {
+export function buildMembershipPostLedgerUpdates(args: {
   db: D1Database;
   target: TargetObjectContext;
   nextNetPaidMinor: number;
@@ -640,6 +675,172 @@ function buildMembershipPostLedgerUpdates(args: {
     changesOneFence(db),
   );
   return stmts;
+}
+
+export function noOpenProviderLinkFence(
+  db: D1Database,
+  objectType: 'booking' | 'membership',
+  objectId: string,
+  currency: string,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT CASE WHEN NOT EXISTS (
+         SELECT 1 FROM crm_payment_links
+         WHERE object_type = ? AND object_id = ? AND currency = ? AND state IN ('creating', 'issued', 'partially_paid', 'cancelling')
+       ) THEN 1 ELSE json_extract('{', '$') END`,
+    )
+    .bind(objectType, objectId, currency);
+}
+
+export interface ReceiptLedgerEffects {
+  rows: D1PreparedStatement[];
+  fences: D1PreparedStatement[];
+  personPatch: Record<string, unknown>;
+  nextPaymentStatus: PaymentStatus;
+  nextNetPaidMinor: number;
+  bookingStateAfter: string | null;
+}
+
+/**
+ * The single receipt effect builder shared by human-recorded receipts (`ledger.record_receipt`, reviewed unmatched
+ * provider payments) and verified provider captures. It appends the receipt, re-allocates open payment requests,
+ * updates the booking or membership payment status, and moves a booking whose hold expired to `paid_without_seat`
+ * (never allocating a seat). Fences: the object's financial snapshot, the hold-expiry decision taken at database
+ * time, and frozen membership periods. Membership activation and renewal stay separate human commands.
+ */
+export function buildReceiptLedgerEffects(args: {
+  db: D1Database;
+  target: TargetObjectContext;
+  snap: ObjectFinancialSnapshot;
+  entryRow: LedgerEntryRow;
+  now: number;
+}): ReceiptLedgerEffects {
+  const { db, target, snap, entryRow, now } = args;
+  const nextNetPaidMinor = snap.netPaidMinor + entryRow.amount_minor;
+  const nextPaymentStatus = derivePaymentStatus({
+    dueMinor: snap.dueMinor,
+    netPaidMinor: nextNetPaidMinor,
+    hasPendingRefund: snap.pendingRefundMinor > 0,
+    hasIssuedRefund: snap.issuedRefundCount > 0,
+  });
+  const rows: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO crm_ledger_entries
+           (id, kind, amount_minor, currency, object_type, object_id, payment_request_id, person_id, programme_slug, evidence_kind, evidence_ref, evidence_note, contributor_residency, reverses_entry_id, refund_request_id, idempotency_key, recorded_by, recorded_at)
+         VALUES (?, 'receipt', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'domestic', NULL, NULL, ?, ?, ?)`,
+      )
+      .bind(
+        entryRow.id,
+        entryRow.amount_minor,
+        entryRow.currency,
+        entryRow.object_type,
+        entryRow.object_id,
+        entryRow.payment_request_id,
+        entryRow.person_id,
+        entryRow.programme_slug,
+        entryRow.evidence_kind,
+        entryRow.evidence_ref,
+        entryRow.evidence_note,
+        entryRow.idempotency_key,
+        entryRow.recorded_by,
+        now,
+      ),
+    ...buildPerRequestAllocationUpdates(
+      db,
+      snap.openRequests,
+      [
+        ...snap.entries.map((e) => ({ paymentRequestId: e.payment_request_id, amountMinor: e.amount_minor })),
+        { paymentRequestId: entryRow.payment_request_id, amountMinor: entryRow.amount_minor },
+      ],
+      now,
+    ),
+  ];
+  const fences: D1PreparedStatement[] = [
+    buildFinancialSnapshotFence(db, entryRow.object_type, entryRow.object_id, entryRow.currency, snap),
+  ];
+  let bookingStateAfter: string | null = null;
+  const personPatch: Record<string, unknown> = { [CRM_PROJECTION.paymentStatus]: nextPaymentStatus };
+
+  if (target.booking) {
+    const effState = effectiveBookingState(target.booking, now);
+    // Payment received AFTER hold expiry -> MUST move to `paid_without_seat` review state!
+    // Uses current database time (SQLITE_NOW_MS) atomically so a hold expiring mid-flight cannot bypass review.
+    if (effState === 'expired') {
+      bookingStateAfter = 'paid_without_seat';
+      personPatch[CRM_PROJECTION.bookingStatus] = 'paid_without_seat';
+      if (target.booking.state === 'held' || target.booking.state === 'awaiting_payment') {
+        fences.push(
+          db
+            .prepare(
+              `SELECT CASE WHEN EXISTS (
+                 SELECT 1 FROM crm_bookings
+                 WHERE id = ? AND rev = ? AND hold_expires_at IS NOT NULL AND hold_expires_at <= MAX(?, ${SQLITE_NOW_MS})
+               ) THEN 1 ELSE json_extract('{', '$') END`,
+            )
+            .bind(target.booking.id, target.booking.rev, now),
+        );
+      }
+      rows.push(
+        db
+          .prepare(
+            `UPDATE crm_allocations
+             SET released_at = ?, release_reason = 'hold_expired', updated_at = ?
+             WHERE booking_id = ? AND kind = 'hold' AND released_at IS NULL AND expires_at <= MAX(?, ${SQLITE_NOW_MS})`,
+          )
+          .bind(now, now, target.booking.id, now),
+        db
+          .prepare(
+            `UPDATE crm_bookings
+             SET state = 'paid_without_seat', hold_expires_at = NULL, payment_status = ?, rev = rev + 1, updated_at = ?
+             WHERE id = ? AND rev = ?`,
+          )
+          .bind(nextPaymentStatus, now, target.booking.id, target.booking.rev),
+        changesOneFence(db),
+      );
+    } else {
+      bookingStateAfter = effState;
+      if (
+        (target.booking.state === 'held' || target.booking.state === 'awaiting_payment') &&
+        target.booking.hold_expires_at !== null
+      ) {
+        fences.push(
+          db
+            .prepare(
+              `SELECT CASE WHEN EXISTS (
+                 SELECT 1 FROM crm_bookings
+                 WHERE id = ? AND rev = ? AND hold_expires_at > MAX(?, ${SQLITE_NOW_MS})
+               ) THEN 1 ELSE json_extract('{', '$') END`,
+            )
+            .bind(target.booking.id, target.booking.rev, now),
+        );
+      }
+      rows.push(
+        db
+          .prepare(
+            `UPDATE crm_bookings
+             SET payment_status = ?, rev = rev + 1, updated_at = ?
+             WHERE id = ? AND rev = ?`,
+          )
+          .bind(nextPaymentStatus, now, target.booking.id, target.booking.rev),
+        changesOneFence(db),
+      );
+    }
+  } else if (target.membership) {
+    fences.push(buildMembershipPeriodsFence(db, target.membership.id, target.membership.activePeriods));
+    rows.push(
+      db
+        .prepare(
+          `UPDATE crm_memberships
+           SET payment_status = ?, rev = rev + 1, updated_at = ?
+           WHERE id = ? AND rev = ?`,
+        )
+        .bind(nextPaymentStatus, now, target.membership.id, target.membership.rev),
+      changesOneFence(db),
+    );
+  }
+  return { rows, fences, personPatch, nextPaymentStatus, nextNetPaidMinor, bookingStateAfter };
 }
 
 /* ---------- S7 Commands ---------- */
@@ -843,15 +1044,24 @@ function recordManualReceiptCommand(): CommandDefinition<
         }
       }
 
-      const snap = await computeObjectFinancialSnapshot(env.DB, target, input.currency);
-      const nextNetPaidMinor = snap.netPaidMinor + input.amountMinor;
-      const nextPaymentStatus = derivePaymentStatus({
-        dueMinor: snap.dueMinor,
-        netPaidMinor: nextNetPaidMinor,
-        hasPendingRefund: snap.pendingRefundMinor > 0,
-        hasIssuedRefund: snap.issuedRefundCount > 0,
-      });
+      // P5B: a provider payment identifier enters the ledger only from verified provider evidence, never by hand.
+      if (looksLikeProviderPaymentReference(input.evidenceRef) || (input.evidenceNote && looksLikeProviderPaymentReference(input.evidenceNote))) {
+        return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'provider_payment_reference' } };
+      }
+      // P5B: while a provider link can still collect this obligation, a manual receipt could double-collect it.
+      const openLink = await env.DB
+        .prepare(
+          `SELECT id FROM crm_payment_links
+           WHERE object_type = ? AND object_id = ? AND currency = ? AND state IN ('creating', 'issued', 'partially_paid', 'cancelling')
+           LIMIT 1`,
+        )
+        .bind(input.objectType, input.objectId, input.currency)
+        .first<{ id: string }>();
+      if (openLink) {
+        return { kind: 'refuse', error: 'stale', detail: { reason: 'open_provider_link', linkId: openLink.id } };
+      }
 
+      const snap = await computeObjectFinancialSnapshot(env.DB, target, input.currency);
       const entryId = `le_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
       const idemKey = input.receiptIdempotencyKey ?? `rcpt:${actor.id}:${requestId}`;
       const entryRow: LedgerEntryRow = {
@@ -874,128 +1084,13 @@ function recordManualReceiptCommand(): CommandDefinition<
         recorded_by: actor.id,
         recorded_at: now,
       };
-
-      const rows: D1PreparedStatement[] = [
-        env.DB
-          .prepare(
-            `INSERT INTO crm_ledger_entries
-               (id, kind, amount_minor, currency, object_type, object_id, payment_request_id, person_id, programme_slug, evidence_kind, evidence_ref, evidence_note, contributor_residency, reverses_entry_id, refund_request_id, idempotency_key, recorded_by, recorded_at)
-             VALUES (?, 'receipt', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'domestic', NULL, NULL, ?, ?, ?)`,
-          )
-          .bind(
-            entryRow.id,
-            entryRow.amount_minor,
-            entryRow.currency,
-            entryRow.object_type,
-            entryRow.object_id,
-            entryRow.payment_request_id,
-            entryRow.person_id,
-            entryRow.programme_slug,
-            entryRow.evidence_kind,
-            entryRow.evidence_ref,
-            entryRow.evidence_note,
-            entryRow.idempotency_key,
-            actor.id,
-            now,
-          ),
-        ...buildPerRequestAllocationUpdates(
-          env.DB,
-          snap.openRequests,
-          [
-            ...snap.entries.map((e) => ({ paymentRequestId: e.payment_request_id, amountMinor: e.amount_minor })),
-            { paymentRequestId: entryRow.payment_request_id, amountMinor: entryRow.amount_minor },
-          ],
-          now,
-        ),
-      ];
-
+      const effects = buildReceiptLedgerEffects({ db: env.DB, target, snap, entryRow, now });
+      const { rows, personPatch, bookingStateAfter, nextNetPaidMinor, nextPaymentStatus } = effects;
       const fences: (D1PreparedStatement | (() => D1PreparedStatement))[] = [
         () => crmActorFence(env.DB, actor, tokenHash, 'crm.finance.record', '*'),
-        buildFinancialSnapshotFence(env.DB, input.objectType, input.objectId, input.currency, snap),
+        ...effects.fences,
+        noOpenProviderLinkFence(env.DB, input.objectType, input.objectId, input.currency),
       ];
-
-      let bookingStateAfter: string | null = null;
-      const personPatch: Record<string, unknown> = {
-        [CRM_PROJECTION.paymentStatus]: nextPaymentStatus,
-      };
-
-      if (target.booking) {
-        const effState = effectiveBookingState(target.booking, now);
-        // Payment received AFTER hold expiry -> MUST move to `paid_without_seat` review state!
-        // Uses current database time (SQLITE_NOW_MS) atomically so a hold expiring mid-flight cannot bypass review.
-        if (effState === 'expired') {
-          bookingStateAfter = 'paid_without_seat';
-          personPatch[CRM_PROJECTION.bookingStatus] = 'paid_without_seat';
-          if (target.booking.state === 'held' || target.booking.state === 'awaiting_payment') {
-            fences.push(
-              env.DB
-                .prepare(
-                  `SELECT CASE WHEN EXISTS (
-                     SELECT 1 FROM crm_bookings
-                     WHERE id = ? AND rev = ? AND hold_expires_at IS NOT NULL AND hold_expires_at <= MAX(?, ${SQLITE_NOW_MS})
-                   ) THEN 1 ELSE json_extract('{', '$') END`,
-                )
-                .bind(target.booking.id, target.booking.rev, now),
-            );
-          }
-          rows.push(
-            env.DB
-              .prepare(
-                `UPDATE crm_allocations
-                 SET released_at = ?, release_reason = 'hold_expired', updated_at = ?
-                 WHERE booking_id = ? AND kind = 'hold' AND released_at IS NULL AND expires_at <= MAX(?, ${SQLITE_NOW_MS})`,
-              )
-              .bind(now, now, target.booking.id, now),
-            env.DB
-              .prepare(
-                `UPDATE crm_bookings
-                 SET state = 'paid_without_seat', hold_expires_at = NULL, payment_status = ?, rev = rev + 1, updated_at = ?
-                 WHERE id = ? AND rev = ?`,
-              )
-              .bind(nextPaymentStatus, now, target.booking.id, target.booking.rev),
-            changesOneFence(env.DB),
-          );
-        } else {
-          bookingStateAfter = effState;
-          if (
-            (target.booking.state === 'held' || target.booking.state === 'awaiting_payment') &&
-            target.booking.hold_expires_at !== null
-          ) {
-            fences.push(
-              env.DB
-                .prepare(
-                  `SELECT CASE WHEN EXISTS (
-                     SELECT 1 FROM crm_bookings
-                     WHERE id = ? AND rev = ? AND hold_expires_at > MAX(?, ${SQLITE_NOW_MS})
-                   ) THEN 1 ELSE json_extract('{', '$') END`,
-                )
-                .bind(target.booking.id, target.booking.rev, now),
-            );
-          }
-          rows.push(
-            env.DB
-              .prepare(
-                `UPDATE crm_bookings
-                 SET payment_status = ?, rev = rev + 1, updated_at = ?
-                 WHERE id = ? AND rev = ?`,
-              )
-              .bind(nextPaymentStatus, now, target.booking.id, target.booking.rev),
-            changesOneFence(env.DB),
-          );
-        }
-      } else if (target.membership) {
-        fences.push(buildMembershipPeriodsFence(env.DB, target.membership.id, target.membership.activePeriods));
-        rows.push(
-          env.DB
-            .prepare(
-              `UPDATE crm_memberships
-               SET payment_status = ?, rev = rev + 1, updated_at = ?
-               WHERE id = ? AND rev = ?`,
-            )
-            .bind(nextPaymentStatus, now, target.membership.id, target.membership.rev),
-          changesOneFence(env.DB),
-        );
-      }
 
       return {
         kind: 'commit',
@@ -1544,6 +1639,27 @@ function issueRefundCommand(): CommandDefinition<
       const target = await resolveFinancialTarget(env, actor.id, req.object_type, req.object_id);
       if (!target) return { kind: 'refuse', error: 'not_found' };
 
+      // P5B: provider refund evidence. A refund identifier typed by hand must be cited through `providerRefundId`, which
+      // requires a processed provider refund for this object, currency and exact amount that backs no other refund.
+      let providerRefund: { id: string; rev: number; provider_refund_id: string } | null = null;
+      if (!input.providerRefundId && /\brfnd_[A-Za-z0-9]{6,40}\b/.test(`${input.evidenceRef} ${input.evidenceNote ?? ''}`)) {
+        return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'provider_refund_must_be_cited' } };
+      }
+      if (input.providerRefundId) {
+        const pr = await env.DB
+          .prepare(`SELECT id, rev, provider_refund_id, object_type, object_id, amount_minor, currency, status, refund_request_id, ledger_entry_id
+                    FROM crm_provider_refunds WHERE provider_refund_id = ?`)
+          .bind(input.providerRefundId)
+          .first<{ id: string; rev: number; provider_refund_id: string; object_type: string | null; object_id: string | null; amount_minor: number; currency: string; status: string; refund_request_id: string | null; ledger_entry_id: string | null }>();
+        if (!pr) return { kind: 'refuse', error: 'not_found', detail: { reason: 'provider_refund_unknown' } };
+        if (pr.status !== 'processed') return { kind: 'refuse', error: 'stale', detail: { reason: 'provider_refund_not_processed', status: pr.status } };
+        if (pr.refund_request_id || pr.ledger_entry_id) return { kind: 'refuse', error: 'stale', detail: { reason: 'provider_refund_already_recorded' } };
+        if (pr.object_type !== req.object_type || pr.object_id !== req.object_id || pr.currency !== req.currency || pr.amount_minor !== req.amount_minor) {
+          return { kind: 'refuse', error: 'invalid_input', detail: { reason: 'provider_refund_mismatch' } };
+        }
+        providerRefund = pr;
+      }
+
       const snap = await computeObjectFinancialSnapshot(env.DB, target, req.currency);
       if (req.amount_minor > snap.netPaidMinor) {
         return {
@@ -1574,7 +1690,7 @@ function issueRefundCommand(): CommandDefinition<
         person_id: req.person_id,
         programme_slug: req.programme_slug,
         evidence_kind: 'refund_reference',
-        evidence_ref: input.evidenceRef,
+        evidence_ref: providerRefund ? providerRefund.provider_refund_id : input.evidenceRef,
         evidence_note: input.evidenceNote ?? req.reason,
         contributor_residency: 'domestic',
         reverses_entry_id: null,
@@ -1648,6 +1764,23 @@ function issueRefundCommand(): CommandDefinition<
           now,
         ),
       ];
+      if (providerRefund) {
+        rows.push(
+          env.DB
+            .prepare(
+              `UPDATE crm_provider_refunds SET refund_request_id = ?, ledger_entry_id = ?, rev = rev + 1, updated_at = ?
+               WHERE id = ? AND rev = ? AND status = 'processed' AND refund_request_id IS NULL AND ledger_entry_id IS NULL`,
+            )
+            .bind(req.id, entryId, now, providerRefund.id, providerRefund.rev),
+          changesOneFence(env.DB),
+          env.DB
+            .prepare(
+              `UPDATE crm_payment_reviews SET status = 'resolved', resolved_by = ?, resolved_at = ?, resolution_note = ?, rev = rev + 1, updated_at = ?
+               WHERE status = 'open' AND dedupe_key = ?`,
+            )
+            .bind(actor.id, now, `Recorded as refund ${req.id}`, now, `refund_unlinked:${providerRefund.provider_refund_id}`),
+        );
+      }
 
       const personPatch: Record<string, unknown> = {
         [CRM_PROJECTION.paymentStatus]: nextPaymentStatus,
