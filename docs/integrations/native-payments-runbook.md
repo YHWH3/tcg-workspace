@@ -72,9 +72,27 @@ limits](https://razorpay.com/docs/webhooks/faqs/) and [API key secrets](https://
 
 The local shared-merchant fixture recorded two CRM partial captures on one obligation and kept Rebirth and Patron
 evidence out of the CRM ledger. Foreign refund envelopes still consumed bounded recovery work. Released Rebirth
-also persists signed refund arrivals before it can identify the booking. An isolated, reachable CRM and Patron
-test endpoint and secure Test Mode bindings are needed for real provider verification. Keep the existing merchant
-as the candidate while that evidence is open.
+persists signed refund arrivals before it can identify the booking. The uncorrected Patron branch logged an
+unmatched event and would send an alert for a signed foreign payment-link event. Patron candidate `273f5ce`
+keeps known link IDs authoritative, preserves native orphan alerts and records foreign or unattributed events
+without sending a Patron alert. CRM `1976077` and Patron `273f5ce` also handle redirects without following them
+under the current Workerd compatibility dates. [Workers Request redirect modes](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling)
+
+The existing Common Ground Free account hosts the isolated CRM Worker `tcg-crm-payments-test-65121d7` with its
+own D1 and KV. It currently exposes the authenticated Rebirth test receiver with payment transport off. The
+separate `tcg-patron-p6-sandbox` Worker uses fresh D1, has no public route and has a separate signing secret and
+sandbox-only mail sink. Secure Razorpay Test Mode API credentials are still required before enabling either
+provider endpoint. The proven Rebirth Test Mode key remains bound to its existing Worker. Use an approved
+secure transfer or an additional Test Mode key where supported. Preserve that existing key and registration.
+The isolated Worker versions and route, binding and schedule read-back are recorded in
+`.artifacts/p6-razorpay-sandbox/final-hosted-readback.json`. This directory also holds the corrected CRM and
+Patron bundles. The CRM Test Mode fixture is in `.artifacts/crm-razorpay-sandbox/65121d77146b/`.
+
+The existing merchant remains the candidate. Use the prepared fixtures to verify a full CRM control payment,
+a configured first-partial minimum and two captures, Patron and Rebirth transactions, provider replay and
+unexpected signed events. Record provider and ledger counts, queue ages, and false-positive alerts before
+accepting the shared account. Test fixtures use fictional data, disabled provider notifications and separate
+webhook signatures.
 
 ## 5. Isolation
 

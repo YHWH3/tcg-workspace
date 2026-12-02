@@ -9,11 +9,11 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 | **Principal engineering agent** | Claude Code (Opus 5.5) from P5A, continuing Neon's work (T3 Code; revised A-26) |
 | **PM & independent review** | ChatGPT |
 | **Owner & approver** | Paul |
-| **Repository & active branch** | `YHWH3/tcg-workspace`, branch `crm/p5-payments` (branched from `crm/p4-operations` @ `3aa8b8da4036e25602978e55ae53b5d4cde11306`; P4 certified code `e7b7173`). Website counterpart `YHWH3/the-common-ground` branch `integration/rebirth-workspace` (from `main` @ `204d874`) |
+| **Repository & active branch** | `YHWH3/tcg-workspace`, branch `crm/p5-payments` (branched from `crm/p4-operations` @ `3aa8b8da4036e25602978e55ae53b5d4cde11306`; P4 certified code `e7b7173`). Website candidates `codex/rebirth-p6-readiness` and `codex/patron-p6-test-isolation` in `YHWH3/the-common-ground` (see P6 below) |
 | **Workspace baseline commit** | `38c388ac1787b0ff14e8e26d7abd1bf8c6bd0444` (`codex/workspace-database-platform`) |
 | **Reviewed documentation baseline** | `8aa6f5300426029dc1db87e979fb871313190973` (`crm/foundation`, Checkpoint 1 accepted) |
 | **Active contract version** | [`contracts/crm-s0-v2.md`](contracts/crm-s0-v2.md) + [`crm-p1-v1`](contracts/crm-p1-v1.md) + [`crm-p2-v1`](contracts/crm-p2-v1.md) + [`crm-p3-v1`](contracts/crm-p3-v1.md) + [`crm-p4-v1`](contracts/crm-p4-v1.md) + [`crm-p5a-v1`](contracts/crm-p5a-v1.md) (P5A Rebirth integration; cross-repository contract [`../integrations/rebirth-bookings.md`](../integrations/rebirth-bookings.md)) |
-| **Current stage** | **P6 (S14 and S15) development and certification.** Started from verified `crm/p5-payments` head `537e326`; P5A-R reconciliation `cdf037d` remains in ancestry. |
+| **Current stage** | **P6 (S14 and S15) implemented and locally certified.** Started from verified `crm/p5-payments` head `537e326`. P5A-R reconciliation `cdf037d` remains in ancestry. Production gates are tracked below. |
 | **P4 Implementation status** | **Complete (`850c6b1`..`e7b7173` on `crm/p4-operations`):** Closed P3 review findings & enforced Zoho G3 gate (`850c6b1`); added P4 contract `crm-p4-v1.md`, migration `0049_crm_operations.sql`, and shared schemas (`baea757`); implemented S6 Bookings (`aa41033`), S7 Money (`2ae3886`), S8 Common Roots Memberships & merge integrity (`26724df`), responsive P4 UI (`94ef754`), Commons Demo (`ae1bda3`); closed all 6 targeted P4 review findings (`c148b59`) + independent GitHub review corrections (canonical edition authority `812ba53`, complete 18-file certification/access selftests `812ba53`, parallel UX inspector-port & Conversations header wrap `0d033af`, P4 screenshot UUID/time determinism & consent fixture scope `8b7424c`, responsive `CrmGrid` select width, merge `rev` mask & `keepAwake` `df5dba5`, deterministic opportunity date inputs `e7b7173`). |
 | **P4 Certification status** | **PASSED (`e7b7173a379376e8a771b29b47d55707a2eba68c`, fingerprint `b5362a38c50edb8d0e0077a1d242f87565aa9050cd658572f7ac24b233b4ced2`):** `node scripts/verify-p4-operations.mjs --serial` passed **15/15** gates in `.artifacts/p4-certification/report.json` (`sourceUnchanged: true`): `typecheck`, `build`, `migrations_disposable_d1` (50 migrations / 13 P4 tables), `cert_selftests` (**164/164** across **18** files), `release_preflight` (**17 PASS / 0 FAIL**), `tcg_pack`, `vitest_full_a24` (**252/252** files, **624/624** suites, **2,365/2,365** tests, **0** failed, **0** skipped, **0** SI-01 retries), `demo_studio`, `demo_crm` (**35** screenshots), `ux_workspace_18` (**18/18** projects, **1,944/1,944** tests), `ux_crm_p4_record_18` + independent `ux_crm_p4_verify_18` (**18/18**, **36/36** tests), `ux_crm_core_record_18` + independent `ux_crm_core_18` (**18/18**, **108/108** tests), and `preserved_baselines_integrity` (`diffs: []`). Note: only this docs-only `PROGRESS.md` update sits above `e7b7173`. |
 | **P5A status** | **Review closure implemented and verified locally (1 Dec 2026); not activated, not deployed.** See "P5A Review Closure Checkpoint" below (and "P5A Checkpoint" for the first pass). `crm/p5-payments`: … `c404480`, `ef1824a` authorization/sync/report hardening + migration `0052`, `8a72fd2` docs, plus this record. Website: `integration/rebirth-workspace` … `18cddcf`, `702b040` sender hardening; **separate** `fix/rebirth-refund-integrity` `3b5a0a2` (SD-01 correction, from website `main` `9a9a490`, no migration). |
@@ -46,11 +46,13 @@ fixtures use fictional data. The released Rebirth Worker `a388245` remains autho
   work. Renewal rules and current Person finance state rely on canonical operations records.
   In the simulated 51-event load, 19 recovery passes drained the queue with a peak of 28
   D1 calls. The new indexes are in `0054`. Migration `0055` adds retained-funds evidence.
-- **Companion website.** `codex/rebirth-p6-readiness` at `d1e2041` adds sender migrations `0011` and
-  `0012`, a candidate sender rotation of seven isolated sync slots per 71 ticks with a maximum
-  11-minute gap under the one-minute trigger, persistent queue age, and independently approved
-  retained funds/releases. Current source and receiver contracts are byte-identical. Website intake
-  continues to certify against `codex/website-launch-fixes` `38ef9e3` under O-30.
+- **Companion website.** `codex/rebirth-p6-readiness` includes `d1e2041` for migrations `0011` and
+  `0012`, queue age, independently approved retained funds/releases and seven sync slots per 71
+  one-minute ticks (maximum 11 minutes between sender slots). `9daa908` stabilises the outage
+  fixture. `20e7f29` reduces snapshot, backfill and drift overhead and preserves retry ownership.
+  The source and receiver contracts are byte-identical. Website intake remains certified against
+  `codex/website-launch-fixes` `38ef9e3`. `codex/patron-p6-test-isolation` `273f5ce` is a separately
+  preserved Patron candidate for authenticated redirects and shared-merchant attribution under O-30.
 
 Run `npm run qa:ux -- --crm-p6` for the P5A/P5B/P6 browser workflows. Use
 `REBIRTH_REPOSITORY_PATH=… WORKSPACE_INTAKE_REPOSITORY_PATH=… node scripts/verify-p4-operations.mjs --p6 --concurrency=3`
@@ -58,11 +60,31 @@ for the comprehensive run and recorded evidence under `.artifacts/p6-certificati
 As part of that run the P6 visual references are recorded separately from the historical
 Workspace and CRM references, then checked from fresh fixtures. These are generated references.
 
-Production activation requirements include an authorised protected-copy migration and rollback,
-hosted Worker CPU and queue-age evidence, Test Mode verification across CRM, Rebirth and Patron,
-real-device and assistive-technology evidence, and owner release acceptance. Both integration
-and payment activation remain off. The real Test Mode dashboard inspection and shared-account
-simulation are documented in the native-payments runbook.
+### P6 certification evidence
+
+Comprehensive source `65121d77146b1d8aa1ffea7a69817fcf95da1c12` with fingerprint
+`3b9fb8a11c0b3ef7fc90039e2f3815429eba671377562da0e30448393169f80c`. Product commit `f2122ce`
+continues the existing CRM branch. Evidence is stored under `.artifacts/p6-certification/2026-12-02T14-37-04.697Z/`
+and `.artifacts/p6-crm-core-resume/combined-certification.json`.
+
+| Check | Result |
+|---|---|
+| Application | 2,452/2,452 tests across 259 files and 649 suites. Zero failures, skips or A-24 reruns. |
+| Build and release rehearsal | Typecheck, Worker/client build, 55 fresh D1 migrations, 165/165 certification/access self-tests, 17 release-preflight checks, operating pack, local upgrade/rollback, and both Studio and Commons demos passed. |
+| Browser checks | All 18 projects for each matrix. CRM P5A/P5B/P6 36/36, CRM P3/P4 36/36, CRM Core 108/108 and Workspace with CRM off 1,944/1,944. Zero failures, skips or flakes in the completed results. Includes automated accessibility, keyboard and responsive exercises. |
+| Recovery of the browser run | The main invocation ended during CRM Core. The six completed Chromium projects were hash-verified and the twelve Firefox and WebKit projects were run independently on the same source. The original script did not write its closing consolidated report. The independent aggregate verified source, project coverage and the 108 outcomes. A separate audit found no reference-file modification timestamps on or after the first independent browser pass and hashed all 683 reference files. |
+| Cross-repository | Rebirth 10/10 on `9daa908`, rerun 10/10 on `20e7f29`. The latest site relay suite passed 135/135. Website intake passed 6/6 on `38ef9e3`. Patron candidate relay passed 51/51. |
+| Intermittent tests | The known SI-01/SI-02 cases passed in the comprehensive run and three further targeted two-worker runs covered all six matching tests (18/18 total). Original intermittent failures remain part of release history. The WF-01 site fixture now uses six deterministic orderings. |
+| Native-payment delta | `1976077` fixes Razorpay requests rejected by Workerd before egress due to its unsupported redirect option. The adapter now refuses 3xx responses and reconciles an unknown result without following the destination. Typecheck/build, 33 targeted tests, two compact Chromium workflow checks, and an exact local Workerd rehearsal with an in-process provider stub passed. The comprehensive results above precede this backend-only delta. |
+
+The [Rebirth runbook](../integrations/rebirth-bookings-runbook.md) records the hosted shadow. All five test revisions
+drained, with duplicate and environment boundaries verified. Hosted CPU remained above the Free-plan limit
+on some slots, including both measured slots from the optimized build.
+The [native-payments runbook](../integrations/native-payments-runbook.md) records the isolated Workers,
+shared-account evidence and the pending secure Test Mode credential. Production CRM payments, Rebirth
+synchronisation and deployment are separate authorisations. Release evidence still includes the protected-copy
+migration and rollback, hosted CPU and acceptable recovery delay, genuine three-flow Test Mode transactions,
+physical devices and assistive technology, and owner acceptance.
 
 ## Completed Work
 

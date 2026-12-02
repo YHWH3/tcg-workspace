@@ -175,9 +175,27 @@ and appears in Workspace after the switch is released.
    one-minute trigger and one revision per slot.
 3. The controlled 50-refund outage run drained refunds at simulated minute 782 (721 with sync off) and all
    Workspace revisions by minute 1,193 after three injected Workspace failures. Other fixture orderings finished
-   in 1,138–1,149 minutes. Peak combined work was 19 calls. The measured 7.378 ms peak was local Node CPU for
-   Workspace slots. Verify hosted headroom and accept observed recovery time before live sync.
-4. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
+   in 1,138–1,149 minutes. Those runs peaked at 19 combined calls and 7.378 ms of local Node CPU for Workspace
+   slots. A local run of `20e7f29` drained refunds at minute 782 and both queues at minute 1,171 with a peak of
+   17 calls. Hosted CPU is measured independently.
+4. The isolated hosted run used `tcg-rebirth-p6-shadow-sender` and `tcg-crm-payments-test-65121d7` on the existing
+   Free account with distinct synthetic D1 databases. Four bookings and one event were queued. An intentional
+   mismatched token produced HTTP 401 and left the complete queue durable. After restoring the token and moving
+   from `9daa908` to `20e7f29`, the queue drained in 55 minutes. The receiver showed the event and four bookings
+   under `test`, INR and USD separately, and settlements unavailable. Exact replay preserved the four booking
+   revisions. Missing credentials received 401 and the test token with a live envelope received 403. No native
+   bookings, allocations, ledger rows or canonical records were created. The first HTTP probe received 403 at
+   login. The rerun used the established Node client and completed against the same synthetic records. The
+   hosted probe and Cron analytics are under `.artifacts/p6-razorpay-sandbox/rebirth-shadow/`. The sender was
+   paused after the check and its empty schedule was verified by read-back.
+5. Hosted delivery succeeded, but sustained Free-plan CPU headroom remains open. The four Workspace slots on
+   `9daa908` peaked at 17.564 ms. Two slots on `20e7f29` measured 19.544 and 11.897 ms. All 56 sampled Cron
+   invocations reported success, including the handled 401. Two of the scheduled slots used the optimized
+   build and worked on different remaining revisions. The comparison cannot establish a CPU improvement.
+   Cloudflare's 10 ms Free limit can tolerate occasional overages, so a successful run alone does not establish
+   headroom. Prove the CPU budget and accepted queue delay under a representative workload before live sync.
+   [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
+6. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
    deployment evidence and reconcile against a protected export and initial real settlements. Retention actions
    stay in the Rebirth admin, require distinct approval, and need their own production release.
 
