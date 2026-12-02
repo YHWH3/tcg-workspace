@@ -198,7 +198,7 @@ function BoardMenu({ board, deletable }: { board: BoardRow; deletable: boolean }
     <Popover
       align="right"
       trigger={
-        <IconButton aria-label="Board menu">
+        <IconButton aria-label="Board menu" className="shrink-0">
           <MoreHorizontal size={16} />
         </IconButton>
       }
