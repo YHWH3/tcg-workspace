@@ -198,25 +198,27 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 ## P5B Checkpoint (2 Dec 2026, `crm/p5-payments`)
 
 Starting point `cdf037d` (P5A-R). Milestones: `6464899` backend (migration `0053`, transport, links, webhooks, ledger,
-refund evidence, read service), `d7dd568` independent-review fixes, UI, contract, runbook and demo, then the
-verification commit below. Local evidence only: fictional records, disposable databases, simulated provider and a
+refund evidence, read service), `d7dd568` independent-review fixes, UI, contract, runbook and demo, `711212f`
+checkpoint, `d39cf79` documented provider payload shapes, three budget-gated recovery items per scheduled run,
+concurrency/renewal/budget tests. Final gate below ran on `d39cf79`. Local evidence only: fictional records, disposable databases, simulated provider and a
 stubbed Razorpay transport; no credentials, network calls to providers, remote databases or notifications.
 
 | Check | Command | Result |
 |---|---|---|
-| Razorpay documentation | Official pages fetched 2 Dec 2026: Payment Links create and fetch-all, webhook validation, webhook best practices (`/docs/us/` variant served) | Facts frozen in `crm-p5b-v1` §3; India pages to be re-read before activation (O-32) |
+| Razorpay documentation | Official pages fetched 2 Dec 2026: Payment Links create and fetch-all (`/docs/us/` variant), cancel, Payment Links webhook payloads, refund webhook payloads, webhook validation and best practices (India) | Verified and unverified facts split in `crm-p5b-v1` §3. Finding: payment `notes` is `[]` in the documented payload, so capture matching uses the link `reference_id`; fixtures, demo and UX spec switched to the documented shape. Unverified items listed under O-32 |
 | Independent review (subagent, read-only) | Financial integrity and security review of `6464899` | 3 important + 4 minor findings; **all 7 fixed** in `d7dd568` with tests (stuck `cancelling` links, missing `changes()` fences, refund backed by held money, abandoned intents, late linkage / non-native evidence, `apply_unmatched` currency, non-2xx for verified bodies) |
-| P5B unit + D1 | `npx vitest run tests/crm-p5b-payments.test.ts tests/crm-p5b-native-payments-d1.test.ts` | **8/8**, **19/19** |
-| Complete application suite (A-24) | `npx vitest run` on `d7dd568` | **257 files, 2,432/2,432**, 1,674 s; no SI-01 or SI-02 failure occurred in this run (they remain open; one clean run does not resolve them) |
+| P5B unit + D1 | `npx vitest run tests/crm-p5b-payments.test.ts tests/crm-p5b-native-payments-d1.test.ts` | **8/8**, **22/22** (incl. concurrent link creation, renewal with frozen periods, D1 budget/backlog) |
+| D1 budget and backlog | same D1 file → `.artifacts/crm-p5b/budget.json` | Signed capture webhook end to end **15/45** binding calls; 51-event backlog (11 native, 40 from other systems) drained in **45** scheduled runs at up to 3 items each (≈ 11 h at 15 min), peak **28/45** per run, no budget exhaustion; "process now" 5 events **26/45**. At 1 item per run the same backlog took 131 runs, so recovery was raised to 3 budget-gated items |
+| Complete application suite (A-24) | `npx vitest run` | `d7dd568`: **257 files, 2,432/2,432** (1,674 s); final `d39cf79`: **257 files, 2,435/2,435** (1,643 s). No SI-01 or SI-02 failure occurred in either run (both remain open; clean runs do not resolve them) |
 | Typecheck / build | `npm run typecheck`; `npm run build` | pass |
-| Certification + access selftests | `node --test scripts/certification/*.test.mjs scripts/access/selftest.mjs` | First run **163/164**: `release-rehearsal` still pinned 52 migrations (missed count update); `RELEASE_MIGRATION_COUNT` set to 53 → **164/164** |
+| Certification + access selftests | `node --test scripts/certification/*.test.mjs scripts/access/selftest.mjs` | First run (`d7dd568`) **163/164**: `release-rehearsal` still pinned 52 migrations (missed count update); `RELEASE_MIGRATION_COUNT` set to 53 → **164/164**; final `d39cf79` **164/164** |
 | Release preflight | `npm run release:preflight` | **17 PASS / 0 FAIL** (53 immutable migration hashes) |
 | Migrations | `npm run db:migrate:local` | `0053` applied after `0001`–`0052`; earlier hashes unchanged |
 | Pack | `node scripts/_validate-tcg-pack.mjs` | ok (20 databases, 78 views, 38 pages; unchanged) |
-| Cross-repository Rebirth | `WEBSITE_REPOSITORY_PATH=../the-common-ground-p5ar node scripts/verify-rebirth-integration.mjs` | **9/9** (P5A-R behaviour preserved) |
-| Studio demo | `npm run demo:studio -- --check` | passed |
-| Commons CRM demo | `npm run demo:crm -- --check` | passed, with Part G: successful simulated payment, duplicate events, invalid signature, partial receipts, late capture → paid without seat, unmatched payment, international hold, refund created/processed/reordered → dual-controlled refund, ambiguous creation recovered by reference, disabled Razorpay account. First run failed on the demo's own wrong expectation (one ₹2,000 receipt on a ₹5,000 obligation is correctly part-paid); scenario corrected to two receipts |
-| P5B browser check (targeted) | `npm run qa:ux -- --crm-p5b --project chromium-compact-light firefox-tablet-dark webkit-desktop-light webkit-compact-dark` | **4/4** (functional, axe WCAG 2.2 AA, control geometry, 320 px reflow, 200 % text). Earlier single-project run failed on the spec's invented provider link id (correctly flagged as an identity conflict); spec corrected |
+| Cross-repository Rebirth | `WEBSITE_REPOSITORY_PATH=../the-common-ground-p5ar node scripts/verify-rebirth-integration.mjs` | **9/9** on both gates (P5A-R behaviour preserved) |
+| Studio demo | `npm run demo:studio -- --check` | passed (`d7dd568`, `d39cf79`) |
+| Commons CRM demo | `npm run demo:crm -- --check` | passed (also on final `d39cf79` with the documented payload shape), with Part G: successful simulated payment, duplicate events, invalid signature, partial receipts, late capture → paid without seat, unmatched payment, international hold, refund created/processed/reordered → dual-controlled refund, ambiguous creation recovered by reference, disabled Razorpay account. First run failed on the demo's own wrong expectation (one ₹2,000 receipt on a ₹5,000 obligation is correctly part-paid); scenario corrected to two receipts |
+| P5B browser check (targeted) | `npm run qa:ux -- --crm-p5b --project chromium-compact-light firefox-tablet-dark webkit-desktop-light webkit-compact-dark` | **4/4** on `d7dd568`-era build and again **4/4** on `d39cf79` (functional, axe WCAG 2.2 AA, control geometry, 320 px reflow, 200 % text). Earlier single-project run failed on the spec's invented provider link id (correctly flagged as an identity conflict); spec corrected |
 | Push safety | GitHub API | Workspace: 0 workflows, 0 hooks, 0 deployments, no `.github` |
 
 **Not run:** the full 18-project browser matrices (due at P6, A-28), real devices, any provider sandbox or live call,
