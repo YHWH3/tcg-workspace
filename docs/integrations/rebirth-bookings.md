@@ -2,11 +2,17 @@
 
 Contract: **booking sync v2** (v1 bodies remain accepted). Written 1 December 2026 for CRM package P5A; revised the same
 day at the P5A review closure (event messages, credential and environment checks, earlier money kept, append-only
-payments, visibility of imports). Every revision is additive: a v2 sender built before it is still accepted.
+payments, visibility of imports); revised 2 December 2026 at the P5A reconciliation (P5A-R) to describe the released
+Rebirth corrective release (website `main` `a388245`): legacy attendance, refund intent, collection holds and the real
+schedule (§1, §4, §5). The wire format did not change in P5A-R. Every revision is additive: a v2 sender built before it
+is still accepted.
 Identical copies: Workspace `docs/integrations/rebirth-bookings.md` and website
 `docs/shared-ground/WORKSPACE-CONTRACT.md`. **Change both copies in the same change.**
 
-Status: **built and tested on local disposable fixtures only. Not connected, not deployed, switched off on both sides.**
+Status: **sender code is part of the released booking Worker (website `main` `a388245`, deployed 2 December 2026 as
+reported by the owner; not verified from Workspace) and stays off until its `WORKSPACE_SYNC_*` settings exist. The
+receiver is on `crm/p5-payments`, not deployed, off by default (`EXT_BOOKINGS_ENABLED`). Tested on local disposable
+fixtures only; never connected.**
 Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md`; each needs the owner's go-ahead.
 
 ## 1. Authority (who owns what)
@@ -25,8 +31,16 @@ Activation steps are in Workspace `docs/integrations/rebirth-bookings-runbook.md
 
 Rules both sides keep:
 
-- The booking Worker accepts and processes payments whether or not Workspace is reachable. Sync is the last step of
-  the ten-minute schedule, inside its own `try/catch`, and only writes `booking_sync_outbox`.
+- The booking Worker accepts and processes payments whether or not Workspace is reachable. Sync is its own slot in the
+  booking Worker's rotating schedule (released `main`: a one-minute trigger running one of 65 workload groups per
+  invocation, `services/form-relay/src/booking/cron.js`), so it never shares an invocation or a call budget with
+  capture, refund, expiry, balance-link, reminder or delivery recovery. The slot comes round once every 65 minutes,
+  sends at most one pending revision (`limit: 1`), re-checks the event row and runs a bounded drift pass of up to ten
+  synced rows, all inside the scheduler's shared ceiling (32 work units; measured peak 32 D1 + network calls, 12 when
+  Workspace is failing). Its failures are recorded in `booking_schedule_health` and never raised into the schedule.
+  It only writes `booking_sync_outbox`. Consequences: a single change reaches Workspace in up to about 65 minutes
+  (about 130 when found by the drift pass); a backfill of N outbox rows takes about N × 65 minutes. No extra schedule
+  is added for Workspace.
 - Workspace never creates native bookings, seat allocations or ledger entries for imported records, and a Workspace
   Event mapped to an external source cannot become a CRM edition (and vice versa).
 - Consequential actions (refunds, transfers, balance links, manual bookings, capacity) stay in the Rebirth admin at
@@ -168,13 +182,24 @@ credentials are as for booking bodies.
 - **Legacy hosted Payment Page bookings** (`kind: "hosted_payment_page"`, from `hosted_bookings`): one attendee,
   `rate: "legacy_fixed"`, INR, `agreed_minor: 750000` (the fixed full price), `captured_minor` the captured amount.
   Advance balances were collected through separate, unreconciled Razorpay links, so an advance booking has
-  `balance_state: "untracked"` and `owed_minor: null`. Any processed refund cancels the place (as the source's
-  capacity rule does; whether a partial refund should keep the place is an open owner decision on the source side).
-  `external_id` is `hosted:{payment_id}`; no Rebirth admin page exists for these.
-- **Refund intent (source side, `fix/rebirth-refund-integrity`).** A Shared Ground refund changes what the guest owes
-  only through a leader's recorded intent (cancel, keep the place and reduce the price, or return an overpayment). A
-  refund made in the Razorpay Dashboard without one appears in `exceptions` as `refund_unreconciled` until a leader
-  records it; Workspace shows it as "Needs review in Rebirth" and never infers the intent.
+  `balance_state: "untracked"` and `owed_minor: null`; so does any legacy booking with a refund (what remains owed is
+  then unknown). **Refunds alone never release a legacy place** (released `main`): the booking and its attendee stay
+  `confirmed`/`active` until a leader records an attendance disposition (`booking_legacy_dispositions`), which sets
+  `status: "cancelled"`, `cancelled_at` and frees the place, independently of any money. `external_id` is
+  `hosted:{payment_id}`; no Rebirth admin page exists for these.
+- **Refund intent (released `main`).** A Shared Ground refund changes what the guest owes or who attends only through a
+  leader's recorded intent: **cancel** (attendee or booking cancelled, place freed, charge reversed once per attendee),
+  **reduce** (place kept, a negative adjustment, a smaller balance may remain and stays collectible) or
+  **overpayment** (nothing else changes). Pending (`refund.created`) and failed refunds change no money. Workspace
+  never infers an intent.
+- **Collection holds.** While an exception of one of these kinds is `open`, Rebirth sends no balance link, reminder or
+  overdue flag for the booking: `refund_unreconciled` (a refund with no approved request, for example one made in the
+  Razorpay Dashboard), `refund_pending`, `refund_exceeds_payment`, `refund_mismatch`, `refund_history_review`,
+  `refund_terminal_conflict` (`HOLD_KINDS` in `services/form-relay/src/booking/refunds.js`). `owed_minor` then remains
+  an obligation, but its collection is paused; Workspace reports it as such and never as money to chase. Rebirth also
+  pauses collection while a verified refund notification waits in its inbox; that short state is not sent and shows
+  up with the next revision. Other `exceptions` kinds are reviews that do not pause collection. A balance alone is never
+  permission to collect: only Rebirth sends payment requests.
 - Payment references are unique across all imported bookings of a source and environment. A revision that claims a
   reference already held by another booking is acknowledged as `quarantined` and held for review, not applied.
 - The legacy `gathering_bookings` flow (form relay, `tcg-patrons`, `GATHERING_CHECKOUT=off`) is not a booking source.
@@ -202,7 +227,14 @@ credentials are as for booking bodies.
 - Views: CRM Bookings → "Rebirth (managed externally)" with registrations, participants, coordination, read-only money
   and exceptions; the person panel lists their Rebirth bookings; the mapped Workspace Event record shows
   registrations, places, arrivals (with an arrival check), team follow-ups and outstanding actions to accounts with CRM
-  access while the integration is enabled. Imported bookings are not yet in the CRM relationship timeline.
+  access while the integration is enabled. Imported bookings are not yet in the CRM relationship timeline. Each of
+  these says when it is incomplete: bookings left out for permissions (counts only), lists cut at their limit, a source
+  that could not be read, and partial report figures. Review lists report `coverage` (limit, truncated, withheld).
+- **Collection holds in Workspace.** An open hold kind (§4) shows as "Collection paused in Rebirth" to
+  `crm.finance.read` holders, and as "Needs review in Rebirth" to everyone else (it reveals a refund). Report
+  outstanding totals keep the paused part separate (`owedCollectionPausedMinor`, `collectionPausedBookings`). "Partly
+  refunded; a balance is still owed" marks a confirmed booking with a refund and a collectible balance (the "reduce"
+  intent) for awareness only.
 - **Reports** say whether they are complete (`completeness.state`, with reasons: rows over a limit, restricted
   bookings left out, amounts unavailable or from an earlier update, untracked balances, held updates) and how fresh
   the source information is (`freshness`: source paused or receiving, last update, when the places snapshot was
