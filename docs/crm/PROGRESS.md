@@ -99,7 +99,7 @@ The Workspace production Worker is still on version `b5a721cc-f543-4252-ab4b-a4a
 |---|---|
 | CRM core | Protected-copy migration and rollback pass. Board menu correction passes all 21 release-UI checks. `CRM_ENABLED` remains off in production pending the physical-device and human assistive-technology acceptance in S0 §5.2 and the O-17 decision before processing real CRM data. Prepare the production maintenance window before applying remote migrations. |
 | Reporting and unified AI | Reporting and permission-gated MCP/Assistant tools passed P6 certification and the targeted release checks. Reporting shares `CRM_ENABLED`. Hosted AI remains disabled by its existing provider controls. A scoped real-host reconnect is still external evidence for MCP activation. No optional paid provider is enabled. |
-| Rebirth production sync | Isolated candidate `0332818` leaves the live one-minute payment schedule intact and runs one bounded Workspace action per two-minute trigger. Isolated and local evidence is recorded in the [Rebirth runbook](../integrations/rebirth-bookings-runbook.md). Production receiving and sending stay off pending hosted CPU/queue acceptance, O-23 and the rollout-specific finance grants. |
+| Rebirth production sync | Candidate `0332818` separates the one-minute payment schedule from the two-minute Workspace trigger. The hosted shadow drained five test bookings in 11.75–33.75 minutes and passed exact replay and environment checks. One of 15 Workspace invocations reached 11 ms CPU. Production receiving and sending stay off pending hosted headroom under representative financial work, O-23 and the rollout-specific finance grants. See the [Rebirth runbook](../integrations/rebirth-bookings-runbook.md). |
 | CRM-native Razorpay payments | CRM and Patron test fixtures use independent storage and remain disabled or unrouted. The existing Rebirth Test Mode credential is present as a Worker binding. No reusable export was found in the authorised storage. Provision the original pair securely before recording genuine three-flow provider evidence under O-32. The separate Patron candidate `273f5ce` remains preserved because the underlying branch has a migration-number collision and unmerged intake changes. |
 
 - **Production data.** Exact D1 export made read-only on 2 December at 22:20 IST, held outside Git. SHA-256
@@ -124,6 +124,13 @@ The Workspace production Worker is still on version `b5a721cc-f543-4252-ab4b-a4a
   across Chromium, Firefox and WebKit. Targeted D1 and Assistant registry passed 93/93, including the SI-01 and SI-02
   files and native-payment redirect coverage. Existing serial fixture configuration is kept. No comprehensive P6
   matrix was rerun. Evidence is under `.artifacts/production-readiness/`.
+- **Exact isolated deployment.** `991a1b2` is running in the existing CRM test Worker as Cloudflare version
+  `e190429c-b7b3-4109-8317-9eedc9560a79`. The worker modules were byte-identical to the prior staged receiver.
+  Authenticated checks returned CRM Home, 11 reports and the three unified operational registry tools. Unauthenticated
+  reports and an unauthorised integration request returned 401. The native webhook returned 404 with transport off,
+  and the provider settings confirmed hosted AI was disabled. Evidence is in
+  `.artifacts/production-readiness/crm-stage-991a1b2/read-back.json`. Both Rebirth shadow triggers were removed after
+  verification. The production Workspace migration ledger was read back at `0003` after staging.
 - **Accessibility scope.** Native macOS Safari exposed Reports headings, report selector and skip link on a
   fixture-authenticated session. Desktop Chromium's browser-native 400% zoom passed layout and keyboard focus
   checks on CRM Reports, Workspace Settings, Inbox and AI Workflows. Physical handsets/tablets and human

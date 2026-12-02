@@ -198,7 +198,17 @@ and appears in Workspace after the switch is released.
    Cloudflare's 10 ms Free limit can tolerate occasional overages, so a successful run alone does not establish
    headroom. Prove the CPU budget and accepted queue delay under a representative workload before live sync.
    [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
-6. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
+6. The `0332818` sender ran in the same isolated shadow with both triggers on 2 December. Five synthetic bookings
+   reached CRM in 11.75–33.75 minutes from enqueue, including trigger propagation. Replay returned `duplicate`
+   without adding a revision, no token returned 401, and a test token with a live envelope returned 403. The CRM
+   held three INR and two USD bookings in `test`. Native bookings, allocations, ledger and canonical records stayed
+   empty. The Tail captured 15 successful Workspace invocations including all four maintenance turns and 31
+   successful invocations of the otherwise idle payment schedule. Workspace used at most six D1 plus network calls.
+   Fourteen Workspace invocations used at most 6 ms CPU, and one snapshot freeze reached 11 ms. GraphQL minute
+   p99 peaked at 11.050 ms. The sample shows improved performance and no termination. It does not establish
+   hosted headroom under concurrent provider work. Live sync remains off. Both test schedules were removed and
+   read back empty. Evidence is under `.artifacts/p6-razorpay-sandbox/rebirth-shadow/dual-trigger-0332818c4efe/`.
+7. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
    deployment evidence and reconcile against a protected export and initial real settlements. Retention actions
    stay in the Rebirth admin, require distinct approval, and need their own production release.
 
