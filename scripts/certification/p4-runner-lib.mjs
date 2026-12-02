@@ -44,6 +44,14 @@ export const PRESERVED_BASELINE_DIRS = Object.freeze([
 
 export const CRM_P4_BASELINE_DIR = '.artifacts/ux-lab/crm-p4-baselines';
 export const CRM_CORE_P4_BASELINE_DIR = '.artifacts/ux-lab/crm-core-p4-baselines';
+export const CRM_P6_BASELINE_DIR = '.artifacts/ux-lab/crm-p6-baselines';
+export const CRM_P4_P6_BASELINE_DIR = '.artifacts/ux-lab/crm-p4-p6-baselines';
+export const CRM_CORE_P6_BASELINE_DIR = '.artifacts/ux-lab/crm-core-p6-baselines';
+
+export const CRM_P6_REQUIRED_CASES = Object.freeze([
+  'P5A Rebirth bookings: CRM view, coordination, person link, Workspace event arrivals, reflow and accessibility',
+  'P5B native payments: links, verified evidence, review queue, booking block, reflow and accessibility',
+]);
 
 /**
  * Discover all applicable certification and access selftest files dynamically
@@ -310,6 +318,7 @@ export function evaluateIsolatedSi01Retry(file, report, root) {
  * - 'crm_core':  CRM S0/P1/P2 18-project matrix (requires recordMode === false & >= 6 expected rows/project)
  * - 'crm_p4_record': CRM P3/P4 baseline capture (requires recordMode === true & >= 2 expected rows/project)
  * - 'crm_p4_verify': Independent CRM P3/P4 verification (requires recordMode === false & >= 2 expected rows/project)
+ * - 'crm_p6_record' and 'crm_p6_verify': P5A/P5B/P6 in each browser project, by exact named case
  */
 export function validateMatrixSummary(kind, summary, opts) {
   const reasons = [];
@@ -336,7 +345,8 @@ export function validateMatrixSummary(kind, summary, opts) {
     reasons.push(`unexpected_baseline_review_claim:${String(summary.baselineReview ?? 'missing')}`);
   }
 
-  const expectRecord = kind === 'crm_p4_record' || kind === 'crm_core_record';
+  const isP6 = kind === 'crm_p6_record' || kind === 'crm_p6_verify';
+  const expectRecord = kind === 'crm_p4_record' || kind === 'crm_core_record' || kind === 'crm_p6_record';
   if (Boolean(summary.recordMode) !== expectRecord) {
     reasons.push(`matrix_record_mode_mismatch:expected_${expectRecord}_got_${Boolean(summary.recordMode)}`);
   }
@@ -349,6 +359,14 @@ export function validateMatrixSummary(kind, summary, opts) {
   }
   if ((kind === 'crm_p4_record' || kind === 'crm_p4_verify') && (summary.crmMode !== true || summary.crmP4Mode !== true)) {
     reasons.push('crm_p4_matrix_mode_mismatch');
+  }
+  if (isP6 && (summary.crmMode !== true || summary.crmP6Mode !== true || summary.crmP4Mode === true)) {
+    reasons.push('crm_p6_matrix_mode_mismatch');
+  }
+  if (!isP6 && summary.crmP6Mode === true) reasons.push('unexpected_crm_p6_mode');
+  const expectedBaselineDir = opts?.expectedBaselineDir ?? (isP6 ? 'crm-p6-baselines' : null);
+  if (expectedBaselineDir && summary.baselineDirName !== expectedBaselineDir) {
+    reasons.push(`matrix_baseline_directory_mismatch:${summary.baselineDirName ?? 'missing'}`);
   }
 
   const stats = summary.stats ?? {};
@@ -370,7 +388,9 @@ export function validateMatrixSummary(kind, summary, opts) {
   }
 
   const minPerProject =
-    kind === 'workspace'
+    isP6
+      ? CRM_P6_REQUIRED_CASES.length
+      : kind === 'workspace'
       ? Math.max(1, Math.floor(Number(summary.coverage?.required ?? 0) / Math.max(1, projects.length)))
       : kind === 'crm_core' || kind === 'crm_core_record'
         ? 6
@@ -380,6 +400,19 @@ export function validateMatrixSummary(kind, summary, opts) {
     const cnt = perProjectCounts.get(proj) ?? 0;
     if (cnt < minPerProject) {
       reasons.push(`project_insufficient_coverage:${proj}:${cnt}<${minPerProject}`);
+    }
+    if (isP6) {
+      const tested = rows.filter((row) => row?.project === proj && row?.status === 'expected');
+      for (const namedCase of CRM_P6_REQUIRED_CASES) {
+        const count = tested.filter((row) => row.surface === namedCase).length;
+        if (count !== 1) reasons.push(`crm_p6_case_count:${proj}:${namedCase}:${count}`);
+      }
+    }
+  }
+  if (isP6) {
+    const expected = projects.length * CRM_P6_REQUIRED_CASES.length;
+    if (rows.length !== expected || stats.expected !== expected) {
+      reasons.push(`crm_p6_case_total:rows=${rows.length},expected=${stats.expected},required=${expected}`);
     }
   }
 

@@ -146,7 +146,41 @@ test('P5B native payments: links, verified evidence, review queue, booking block
   await health(page, 'crm-p5b-booking-block', info);
   await page.keyboard.press('Escape');
 
-  // 4. 320px reflow and 200% text on the panel.
+  // Person overview uses current native payment evidence even though the Workspace projection was not updated.
+  await navigateReady(page, fixture.base + `/crm/people/${people[0]}`);
+  const personPayments = page.getByRole('region', { name: 'Recent payment statuses', exact: true });
+  await expect(personPayments.getByText(`Commons Lab ${suffix}`, { exact: false })).toBeVisible({ timeout: 20_000 });
+  await expect(personPayments.getByText('paid', { exact: true })).toBeVisible();
+  const refresh = personPayments.getByRole('button', { name: 'Refresh' });
+  await refresh.focus();
+  await page.keyboard.press('Enter');
+  await expect(personPayments.getByText('paid', { exact: true })).toBeVisible();
+  await health(page, 'crm-p6-person-payments', info);
+
+  // 4. Reports drill from separate financial figures to the records behind each figure.
+  await navigateReady(page, fixture.base + '/crm/reports?report=ledger');
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
+  const ledger = page.getByRole('region', { name: 'Recorded ledger activity and payment evidence', exact: true });
+  await expect(ledger.getByText('Bank settlements unrecorded', { exact: true })).toBeVisible();
+  const captures = ledger.getByRole('button', { name: /Simulated provider captures.*1,000/ }).first();
+  await captures.focus();
+  await page.keyboard.press('Enter');
+  await expect(ledger.getByRole('list', { name: 'Simulated provider captures records' })).toBeVisible();
+  await expect(ledger.getByRole('list', { name: 'Simulated provider captures records' }).getByRole('link').first()).toBeVisible();
+  await page.keyboard.press('Enter');
+  await health(page, 'crm-p6-ledger', info);
+
+  await page.getByRole('combobox', { name: 'Report', exact: true }).selectOption('occupancy');
+  const occupancy = page.getByRole('region', { name: 'Edition occupancy', exact: true });
+  await expect(occupancy.getByRole('heading', { name: new RegExp(`Commons Lab ${suffix}`) })).toBeVisible();
+  if (process.env.UX_CRM_P6 === '1') await expect(occupancy).toHaveScreenshot('crm-p6-occupancy.png');
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  const style = await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await health(page, 'crm-p6-reports-320-200pct', info);
+  await style.evaluate((node) => node.remove());
+
+  // 5. 320px reflow and 200% text on the payments panel.
   await page.setViewportSize({ width: 320, height: 568 });
   await navigateReady(page, fixture.base + '/crm/money');
   await page.getByRole('tab', { name: 'Payment links & review' }).click();

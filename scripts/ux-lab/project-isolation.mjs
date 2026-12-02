@@ -88,7 +88,7 @@ export function aggregateProjects(source,children,unchanged,interrupted=false,re
 const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
 
 /** Separate fixture lifetimes preserve real per-user quotas and test isolation. */
-export async function runIsolatedProjects({root,output,source,plan,record,skipBuild,crmMode=false,crmP4Mode=false,originalArgs}){
+export async function runIsolatedProjects({root,output,source,plan,record,skipBuild,crmMode=false,crmP4Mode=false,crmP6Mode=false,baselineDirName,originalArgs}){
  const concurrency=resolveConcurrency(originalArgs,process.env);
  const activeChildren=new Set();
  let interrupted=false;
@@ -119,7 +119,7 @@ export async function runIsolatedProjects({root,output,source,plan,record,skipBu
     const childSkipBuild=skipBuild||concurrency>1||index>0;
     const args=[resolve(root,'scripts/qa-ux.mjs'),...plan.childArgs,'--project='+project,...(childSkipBuild?['--skip-build']:[])];
     const result=await new Promise((resolveDone,reject)=>{
-     const proc=spawn(process.execPath,args,{cwd:root,env:{...process.env,UX_OUTPUT:directory},stdio:'inherit'});
+     const proc=spawn(process.execPath,args,{cwd:root,env:{...process.env,UX_OUTPUT:directory,UX_ISOLATED_PROJECT:'1'},stdio:'inherit'});
      activeChildren.add(proc);
      proc.once('error',err=>{activeChildren.delete(proc);reject(err);});
      proc.once('exit',(code,signal)=>{activeChildren.delete(proc);resolveDone({exitCode:code??1,signal});});
@@ -138,8 +138,7 @@ export async function runIsolatedProjects({root,output,source,plan,record,skipBu
  }finally{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);}
 
  const combined=aggregateProjects(source,children,fingerprint(root)===source.fingerprint,interrupted,plan.projects);
- const baselineDirName=crmP4Mode?'crm-p4-baselines':crmMode?'crm-core-p4-baselines':'baselines';
- const summary={...combined,recordMode:record,crmMode,crmP4Mode,selection:originalArgs,explorations:children.flatMap(c=>c.summary?.explorations??[]),surfaces:surfaces.map(s=>s.id),baselineReview:'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',notCovered,scope:'Fresh disposable loopback HTTPS/D1 per engine/layout/theme project; only executed named states count. No physical-device or genuine human-approval claim.',report:join(output,'html/index.html'),projectIsolation:{strategy:'fresh_disposable_fixture_per_project',concurrency,requested:plan.projects,children:children.map(c=>({project:c.project,exitCode:c.exitCode,signal:c.signal,summary:c.summaryPath,...(c.summary?{sha256:hash(c.summaryPath)}:{})}))}};
+ const summary={...combined,recordMode:record,crmMode,crmP4Mode,crmP6Mode,baselineDirName,selection:originalArgs,explorations:children.flatMap(c=>c.summary?.explorations??[]),surfaces:surfaces.map(s=>s.id),baselineReview:'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',notCovered,scope:'Fresh disposable loopback HTTPS/D1 per engine/layout/theme project; only executed named states count. No physical-device or genuine human-approval claim.',report:join(output,'html/index.html'),projectIsolation:{strategy:'fresh_disposable_fixture_per_project',concurrency,requested:plan.projects,children:children.map(c=>({project:c.project,exitCode:c.exitCode,signal:c.signal,summary:c.summaryPath,...(c.summary?{sha256:hash(c.summaryPath)}:{})}))}};
  coverage(summary,output);
  if(!record&&!crmMode&&!crmP4Mode&&!originalArgs.some(a=>/^--(?:project|grep)/.test(a))&&!summary.coverage.complete)summary.exitCode=1;
  writeFileSync(join(output,'summary.json'),JSON.stringify(summary,null,2));

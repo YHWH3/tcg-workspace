@@ -150,7 +150,7 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(dialog.getByRole('link', { name: /open in Rebirth admin/ })).toHaveAttribute('href', 'https://bookings.thecommonground.living/admin/booking/RG-UXP5A001');
   await dialog.getByLabel('Arrival').selectOption('expected');
   await dialog.getByLabel('Team note').fill('Meet at the gate on arrival');
-  await dialog.getByLabel('Follow up on').fill('2026-12-20');
+  await dialog.getByLabel('Follow up on').fill('2026-11-20');
   const assignee = await dialog.getByLabel('Assigned to').locator('option').nth(1).getAttribute('value');
   await dialog.getByLabel('Assigned to').selectOption(assignee);
   await dialog.getByRole('button', { name: 'Save coordination' }).click();
@@ -166,6 +166,20 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await page.getByRole('tab', { name: 'Rebirth bookings' }).click();
   await expect(page.getByText('RG-UXP5A001')).toBeVisible({ timeout: 20_000 });
 
+  await page.getByRole('tab', { name: 'Timeline' }).click();
+  await expect(page.getByText('Rebirth booking confirmed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Rebirth booking created', { exact: true })).toBeVisible();
+  await expect(page.getByText('Rebirth arrival status: Expected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Rebirth booking in CRM' }).first()).toHaveAttribute('href', '/crm/bookings/external?environment=test&booking=RG-UXP5A001');
+
+  await navigateReady(page, fixture.base + '/crm');
+  const followUps = page.getByRole('region', { name: 'Rebirth follow-ups' });
+  await expect(followUps.getByText(/1 with collection paused/)).toBeVisible();
+  const due = followUps.getByRole('link', { name: /Lena Fictional.*Assigned to you.*Test/ });
+  await due.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Participants' })).toBeVisible();
+
   // 4. Workspace: the mapped Event record shows registrations and a touch-friendly arrival check.
   await navigateReady(page, fixture.base + `/boards/${boards.events}/tasks/ux-p5a-event`);
   await expect(page.getByRole('heading', { name: /Registrations · managed in Rebirth/ })).toBeVisible({ timeout: 25_000 });
@@ -174,7 +188,7 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(page.getByTestId('ext-event-freshness')).toContainText(/Last update from the source/);
   await expect(page.getByTestId('ext-event-coverage')).toContainText('Some balances are not tracked by the source');
   await expect(page.getByText(/Collection paused in Rebirth/).filter({ visible: true }).first()).toBeVisible();
-  await expect(page.getByText(/Assigned to .* · follow up 2026-12-20/)).toBeVisible();
+  await expect(page.getByText(/Assigned to .* · follow up 2026-11-20/)).toBeVisible();
   const arrive = page.getByRole('button', { name: /Mark arrived|Arrived/ }).first();
   const before = await arrive.getAttribute('aria-pressed');
   await arrive.click();

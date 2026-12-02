@@ -8,13 +8,14 @@ import {fileURLToPath} from 'node:url';
 import {createHmac} from 'node:crypto';
 import {startFixture,fixtureEnvironment} from './phase4-fixture.mjs';
 import {freePort,fingerprint} from './certification/core.mjs';
-import {surfaces,notCovered,requiredProjects} from './ux-lab/catalog.mjs';
+import {crmBaselineDirectory,surfaces,notCovered,requiredProjects} from './ux-lab/catalog.mjs';
 import {partitionProjects,runIsolatedProjects} from './ux-lab/project-isolation.mjs';
 import {coverage} from './ux-lab/coverage.mjs';
 import {ensureLabTls} from './ux-lab/tls.mjs';
 const root=resolve(import.meta.dirname,'..'),output=resolve(process.env.UX_OUTPUT??join(root,'.artifacts/ux-lab',new Date().toISOString().replaceAll(':','-')));
 mkdirSync(output,{recursive:true});
-const args=process.argv.slice(2),record=args.includes('--record'),skipBuild=args.includes('--skip-build'),crmP4Mode=args.includes('--crm-p4'),crmP5aMode=args.includes('--crm-p5a'),crmP5bMode=args.includes('--crm-p5b'),crmMode=crmP4Mode||crmP5aMode||crmP5bMode||args.includes('--crm');
+const args=process.argv.slice(2),record=args.includes('--record'),skipBuild=args.includes('--skip-build'),crmP4Mode=args.includes('--crm-p4'),crmP5aMode=args.includes('--crm-p5a'),crmP5bMode=args.includes('--crm-p5b'),crmP6Mode=args.includes('--crm-p6'),crmMode=crmP4Mode||crmP5aMode||crmP5bMode||crmP6Mode||args.includes('--crm');
+const baselineDirName=crmMode?crmBaselineDirectory({crmP4Mode,crmP5aMode,crmP5bMode,crmP6Mode,p6References:process.env.UX_P6_REFERENCES==='1'}):'baselines';
 // P5A: the external booking integration is switched on only in its own isolated mode, so the certified P4 and
 // core CRM suites (and their pixel baselines) keep running with it off.
 const UX_EXT_TOKEN='ux-lab-disposable-rebirth-test-token-0000000000';
@@ -32,13 +33,13 @@ if(process.env.NODE_EXTRA_CA_CERTS!==tls.cert||tlsRenewed){
 const source={sha:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),fingerprint:fingerprint(root)};
 const projectPlan=partitionProjects(args,requiredProjects);
 if(projectPlan.projects.length>1){
-  process.exitCode=await runIsolatedProjects({root,output,source,plan:projectPlan,record,skipBuild,crmMode,crmP4Mode,originalArgs:args});
+  process.exitCode=await runIsolatedProjects({root,output,source,plan:projectPlan,record,skipBuild,crmMode,crmP4Mode,crmP6Mode,baselineDirName,originalArgs:args});
   process.exit(process.exitCode);
 }
 let owned,child,exitCode=1;
 const cleanup=()=>{child?.kill('SIGTERM');void owned?.stop();};process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);
 try{
-  owned=await startFixture({port:await freePort(),build:!skipBuild,tls,artifactDirectory:join(output,'fixture'),vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'ux-lab-disposable',...(crmMode?{CRM_ENABLED:'true',WORKSPACE_ENV:'local-test'}:{}),...(crmP5aMode?{EXT_BOOKINGS_ENABLED:'true',EXT_BOOKINGS_REBIRTH_TEST_TOKEN:UX_EXT_TOKEN}:{}),...(crmP5bMode?{CRM_PAY_SIM_WEBHOOK:UX_PAY_WEBHOOK_SECRET}:{})}});
+  owned=await startFixture({port:await freePort(),build:!skipBuild,tls,artifactDirectory:join(output,'fixture'),vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'ux-lab-disposable',...(crmMode?{CRM_ENABLED:'true',WORKSPACE_ENV:'local-test'}:{}),...(crmP5aMode||crmP6Mode?{EXT_BOOKINGS_ENABLED:'true',EXT_BOOKINGS_REBIRTH_TEST_TOKEN:UX_EXT_TOKEN}:{}),...(crmP5bMode||crmP6Mode?{CRM_PAY_SIM_WEBHOOK:UX_PAY_WEBHOOK_SECRET}:{})}});
   const req=async(path,body,token)=>{
     const r=await fetch(owned.base+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(`Fixture setup ${path}: ${r.status}`);return j;
   };
@@ -77,10 +78,10 @@ try{
   const authFile=join(output,'fixture-session.json');writeFileSync(authFile,JSON.stringify({base:owned.base,admin,disposable:true,owner:{config:owned.config,state:owned.state,directory:owned.directory,fixtureId:owned.fixtureId}}),{mode:0o600});
   // These ignored local reports can contain disposable session credentials in
   // traces. Never attach raw reports/traces to a public PR.
-  const env={...fixtureEnvironment(),UX_OUTPUT:output,UX_FIXTURE:authFile,NODE_EXTRA_CA_CERTS:tls.cert,PLAYWRIGHT_HTML_OPEN:'never',...(crmMode?{UX_CRM:'1'}:{}),...(crmP4Mode?{UX_CRM_P4:'1'}:{}),...(crmP5aMode?{UX_CRM_P5A:'1',UX_EXT_TOKEN}:{}),...(crmP5bMode?{UX_CRM_P5B:'1',UX_PAY_WEBHOOK_SECRET}:{})};
+  const env={...fixtureEnvironment(),UX_OUTPUT:output,UX_FIXTURE:authFile,NODE_EXTRA_CA_CERTS:tls.cert,PLAYWRIGHT_HTML_OPEN:'never',UX_BASELINE_DIR:baselineDirName,...(crmMode?{UX_CRM:'1'}:{}),...(crmP4Mode?{UX_CRM_P4:'1'}:{}),...(crmP5aMode||crmP6Mode?{UX_CRM_P5A:'1',UX_EXT_TOKEN}:{}),...(crmP5bMode||crmP6Mode?{UX_CRM_P5B:'1',UX_PAY_WEBHOOK_SECRET}:{}),...(crmP6Mode?{UX_CRM_P6:'1'}:{})};
   const pwArgs=[];
   for(let i=0;i<args.length;i++){
-    if(['--record','--skip-build','--crm','--crm-p4','--crm-p5a','--crm-p5b','--serial'].includes(args[i]))continue;
+    if(['--record','--skip-build','--crm','--crm-p4','--crm-p5a','--crm-p5b','--crm-p6','--serial'].includes(args[i]))continue;
     if(args[i].startsWith('--concurrency='))continue;
     if(args[i]==='--concurrency'){i+=1;continue;}
     pwArgs.push(args[i]);
@@ -95,12 +96,12 @@ try{
   const attachments=[];
   function readMetadata(suites){for(const s of suites??[]){for(const spec of s.specs??[])for(const t of spec.tests??[])for(const r of t.results??[])for(const a of r.attachments??[])if(a.body&&['runtime.json','exploration-replay.json'].includes(a.name))attachments.push({project:t.projectName,name:a.name,data:JSON.parse(Buffer.from(a.body,'base64').toString())});readMetadata(s.suites);}}
   readMetadata(report?.suites);
-  const summary={source,recordMode:record,crmMode,selection:args,exitCode,stats:report?.stats??null,rows,runtimes:[...new Map(attachments.filter(a=>a.name==='runtime.json').map(a=>[a.project,a.data])).entries()].map(([project,data])=>({project,...data})),explorations:attachments.filter(a=>a.name==='exploration-replay.json'),surfaces:surfaces.map(s=>s.id),baselineReview:'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',notCovered,scope:'Matrix: 3 engines × 3 viewport sizes × 2 themes. Only executed named states and bounded generated interactions count. No claim of all features/devices.',report:join(output,'html/index.html')};
+  const summary={source,recordMode:record,crmMode,crmP6Mode,baselineDirName,selection:args,exitCode,stats:report?.stats??null,rows,runtimes:[...new Map(attachments.filter(a=>a.name==='runtime.json').map(a=>[a.project,a.data])).entries()].map(([project,data])=>({project,...data})),explorations:attachments.filter(a=>a.name==='exploration-replay.json'),surfaces:surfaces.map(s=>s.id),baselineReview:'GENERATED_REFERENCE_NOT_HUMAN_ACCEPTANCE',notCovered,scope:'Matrix: 3 engines × 3 viewport sizes × 2 themes. Only executed named states and bounded generated interactions count. No claim of all features/devices.',report:join(output,'html/index.html')};
   if(!rows.length)summary.exitCode=exitCode=1;
   coverage(summary,output);
   if(!record&&!crmMode&&!args.some(a=>/^--(?:project|grep)/.test(a))&&!summary.coverage.complete)summary.exitCode=exitCode=1;
   writeFileSync(join(output,'summary.json'),JSON.stringify(summary,null,2));
-  if(record&&summary.exitCode===0){const dir=join(root,'.artifacts/ux-lab',crmP4Mode?'crm-p4-baselines':crmMode?'crm-core-p4-baselines':'baselines');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output},null,2));}
+  if(record&&summary.exitCode===0&&process.env.UX_ISOLATED_PROJECT!=='1'){const dir=join(root,'.artifacts/ux-lab',baselineDirName);mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'provenance.json'),JSON.stringify({source,recordedAt:new Date().toISOString(),review:'UNREVIEWED',output},null,2));}
   writeFileSync(join(output,'README.md'),`# UX lab results\n\nSource ${source.sha}; fingerprint ${source.fingerprint}.\n\nExit: ${exitCode}. Baselines: generated references, no human acceptance implied.\n\nOpen html/index.html for screenshots, accessibility failures and replay traces. Reports are local only: synthetic sessions may appear in traces.\n\nUncovered:\n${notCovered.map(s=>'- '+s).join('\n')}\n`);
   console.log(`UX lab exit ${exitCode}; local report ${summary.report}`);
 }finally{await owned?.stop();process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);}

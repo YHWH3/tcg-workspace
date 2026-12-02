@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requiredProjects } from '../ux-lab/catalog.mjs';
 import {
+  CRM_P6_REQUIRED_CASES,
   SI01_ALLOWLIST,
   discoverCertificationSelftests,
   evaluateIsolatedSi01Retry,
@@ -253,6 +254,33 @@ test('validateMatrixSummary enforces record-then-verify separation and exact 18-
   const skippedSummary = makeMatrixSummary('crm_p4_verify', 2);
   skippedSummary.stats.skipped = 1;
   assert.equal(validateMatrixSummary('crm_p4_verify', skippedSummary, opts).ok, false);
+});
+
+test('P6 matrix validates the exact named cases per project and its independent screenshot mode', () => {
+  const opts = { expectedSha: 'abc123', expectedFingerprint: 'fp123' };
+  const p6 = {
+    ...makeMatrixSummary('crm_p6_verify', 2),
+    crmP6Mode: true,
+    baselineDirName: 'crm-p6-baselines',
+    rows: requiredProjects.flatMap((project) => CRM_P6_REQUIRED_CASES.map((surface) => ({
+      project, surface, status: 'expected',
+    }))),
+  };
+  assert.equal(validateMatrixSummary('crm_p6_verify', p6, opts).ok, true);
+  assert.equal(validateMatrixSummary('crm_p6_record', { ...p6, recordMode: true }, opts).ok, true);
+  assert.equal(validateMatrixSummary('crm_p6_verify', { ...p6, recordMode: true }, opts).ok, false);
+  assert.equal(validateMatrixSummary('crm_p6_verify', { ...p6, crmP6Mode: false }, opts).ok, false);
+  assert.equal(validateMatrixSummary('crm_p6_verify', { ...p6, baselineDirName: 'crm-p5b-baselines' }, opts).ok, false);
+  assert.equal(validateMatrixSummary('crm_core', p6, opts).ok, false);
+
+  const wrongCase = { ...p6, rows: [...p6.rows] };
+  wrongCase.rows[0] = { ...wrongCase.rows[0], surface: CRM_P6_REQUIRED_CASES[1] };
+  const result = validateMatrixSummary('crm_p6_verify', wrongCase, opts);
+  assert.equal(result.ok, false);
+  assert.ok(result.reasons.some((reason) => reason.startsWith(`crm_p6_case_count:${requiredProjects[0]}`)));
+
+  const extraCase = { ...p6, rows: [...p6.rows, { ...p6.rows[0], project: 'unexpected-project' }] };
+  assert.ok(validateMatrixSummary('crm_p6_verify', extraCase, opts).reasons.some((reason) => reason.startsWith('crm_p6_case_total')));
 });
 
 test('snapshotBaselineProvenance and verifyPreservedBaselinesUnchanged detect baseline tampering', () => {

@@ -28,7 +28,7 @@ const { CATALOGUE, EVENT } = await load('src/booking/pricing.js');
 const { createHold, createManual, bookingView } = await load('src/booking/store.js');
 const { handleSharedGroundEvent } = await load('src/booking/webhook.js');
 const { syncOutbox } = await load('src/booking/sync.js');
-const { HOLD_KINDS, handleRefundEvent } = await load('src/booking/refunds.js');
+const { HOLD_KINDS, handleRefundEvent, approveRequest, requestRetainedFundsDecision, decideRetainedFunds } = await load('src/booking/refunds.js');
 // Workspace mirrors the source's collection-hold kinds (shared/crm/externalBookings.ts); a drift here would hide or
 // invent paused collections, so the run stops before anything else. Node strips the TypeScript types.
 const { REBIRTH_COLLECTION_HOLD_KINDS } = await import(pathToFileURL(join(root, 'shared/crm/externalBookings.ts')).href);
@@ -246,6 +246,38 @@ try {
     }
     const live = await realFetch(workspaceUrl, { method: 'PUT', headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(live.status, 401);
+  });
+
+  await test('approved retained funds reconcile in the original currency without a cash or CRM ledger effect', async () => {
+    const now = clock += 1000;
+    const booking = await createHold(env, {
+      version: CATALOGUE.version, currency: 'INR', plan: 'full', terms: true,
+      lead: { name: 'Retained Funds Fixture', email: 'demo-retained@example.org', phone: '+91 90000 00001' },
+      attendees: [{ name: 'Retained Funds Fixture', rate: 'low' }],
+    }, { now });
+    const before = await bookingView(env.PATRON_DB, booking.id);
+    await handleSharedGroundEvent(env, pay(before.requests[0].provider_link_id), now + 1);
+    sender.prepare(`INSERT INTO booking_refund_requests
+      (id, booking_id, kind, amount_minor, currency, reason, status, requested_by, created_at)
+      VALUES ('fixture-cancel', ?, 'cancel', 0, 'INR', 'Synthetic cancellation', 'requested', 'maker@example.org', ?)`).run(booking.id, now + 2);
+    const cancellation = sender.prepare(`SELECT * FROM booking_refund_requests WHERE id = 'fixture-cancel'`).get();
+    await approveRequest(env, cancellation, { actor: 'reviewer@example.org', now: now + 3 });
+    await requestRetainedFundsDecision(env.PATRON_DB, booking.id, {
+      kind: 'retain', amount: 750000, reason: 'Synthetic approved cancellation terms', actor: 'maker@example.org', now: now + 4,
+    });
+    const retention = sender.prepare(`SELECT id FROM booking_retained_funds_decisions WHERE booking_id = ? AND status = 'requested'`).get(booking.id);
+    await decideRetainedFunds(env.PATRON_DB, retention.id, { approve: true, actor: 'reviewer@example.org', now: now + 5 });
+    await sync(5);
+    const detail = (await read(`/read/external-booking/rebirth-booking/test/${booking.id}`)).booking;
+    assert.equal(detail.status, 'cancelled');
+    assert.equal(detail.money.retainedMinor, 750000);
+    assert.equal(detail.money.capturedMinor, 750000);
+    assert.equal(detail.money.refundedMinor, 0);
+    assert.equal(detail.money.owedMinor, 0);
+    const { report, completeness } = await read(`/read/external-bookings/report?environment=test&event=${EVENT.id}`);
+    assert.deepEqual(report.retainedByCurrency, [{ currency: 'INR', retainedMinor: { minor: 750000, counted: 1, missing: 1 } }]);
+    assert.ok(completeness.reasons.includes('retained_unavailable'), 'the cancelled legacy booking has no retained-funds figure');
+    assert.equal((await sql('SELECT COUNT(*) n FROM crm_ledger_entries'))[0].n, 0);
   });
 
   writeFileSync(join(out, 'report.json'), JSON.stringify({ when: new Date().toISOString(), website: site, results }, null, 2));

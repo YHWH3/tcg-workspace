@@ -1,4 +1,11 @@
 // Named states, not a claim that visiting a route covers all its workflows.
+export function crmBaselineDirectory({ crmP4Mode, crmP5aMode, crmP5bMode, crmP6Mode, p6References }) {
+  if (crmP6Mode) return 'crm-p6-baselines';
+  if (crmP5bMode) return 'crm-p5b-baselines';
+  if (crmP5aMode) return 'crm-p5a-baselines';
+  return crmP4Mode ? `crm-p4${p6References ? '-p6' : ''}-baselines` : `crm-core-${p6References ? 'p6' : 'p4'}-baselines`;
+}
+
 export const surfaces = [
   {id:'home',path:'/',ready:{placeholder:'Untitled'}},
   {id:'page',path:'/pages/ux-page',ready:{placeholder:'Untitled'}},
