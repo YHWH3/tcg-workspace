@@ -86,6 +86,49 @@ synchronisation and deployment are separate authorisations. Release evidence sti
 migration and rollback, hosted CPU and acceptable recovery delay, genuine three-flow Test Mode transactions,
 physical devices and assistive technology, and owner acceptance.
 
+## Progressive production readiness — 2 December 2026
+
+A-31 accepts P6 development and authorises progressive release after the applicable gates pass. The four release
+scopes are assessed independently below. Product revision `991a1b2528471fb771b0f347dde70685a1d932bb`
+continues the accepted `f2aef7f` checkpoint. It prevents the Board menu from shrinking below the WCAG 2.2 AA
+target-size minimum at tablet width. `76127dd` mirrors the Rebirth contract and changes no executable CRM code.
+The Workspace production Worker is still on version `b5a721cc-f543-4252-ab4b-a4a73f8e108c` with migrations
+`0001`–`0003`. The live Rebirth release remains website `a388245`.
+
+| Scope | Readiness |
+|---|---|
+| CRM core | Protected-copy migration and rollback pass. Board menu correction passes all 21 release-UI checks. `CRM_ENABLED` remains off in production pending the physical-device and human assistive-technology acceptance in S0 §5.2 and the O-17 decision before processing real CRM data. Prepare the production maintenance window before applying remote migrations. |
+| Reporting and unified AI | Reporting and permission-gated MCP/Assistant tools passed P6 certification and the targeted release checks. Reporting shares `CRM_ENABLED`. Hosted AI remains disabled by its existing provider controls. A scoped real-host reconnect is still external evidence for MCP activation. No optional paid provider is enabled. |
+| Rebirth production sync | Isolated candidate `0332818` leaves the live one-minute payment schedule intact and runs one bounded Workspace action per two-minute trigger. Isolated and local evidence is recorded in the [Rebirth runbook](../integrations/rebirth-bookings-runbook.md). Production receiving and sending stay off pending hosted CPU/queue acceptance, O-23 and the rollout-specific finance grants. |
+| CRM-native Razorpay payments | CRM and Patron test fixtures use independent storage and remain disabled or unrouted. The existing Rebirth Test Mode credential is present as a Worker binding. No reusable export was found in the authorised storage. Provision the original pair securely before recording genuine three-flow provider evidence under O-32. The separate Patron candidate `273f5ce` remains preserved because the underlying branch has a migration-number collision and unmerged intake changes. |
+
+- **Production data.** Exact D1 export made read-only on 2 December at 22:20 IST, held outside Git. SHA-256
+  `8d3ee3b23e4c7d9a2d53447a8421ba7c6710568830f1ac623a5908d085630c06`. `991a1b2` applied 52 pending migrations
+  on a protected copy and restored the original 3-migration state. The 219 records, original columns in eight legacy
+  tables, one active owner and zero attachment bytes were preserved. Foreign-key and quick integrity checks passed.
+  Search and date backfills took at most eight D1 binding calls per request. There is no installed TCG pack or People
+  board to reconcile yet. The protected report is `.artifacts/prod-copy-rehearsal/59afdeb0-9555-4831-aea6-3ee7e13b1e02/report.json`.
+- **Hosted restoration drill.** An unbound disposable D1 in the Workspace account had only synthetic records and
+  attachment bytes. Wrangler applied the same 52 migrations, Cloudflare Time Travel restored the exact original
+  three-migration state, and the undo bookmark returned it to the migrated state. File bytes were identical at both
+  steps. The disposable database was removed after the drill. Aggregate evidence is in
+  `.artifacts/production-readiness/tcg-crm-recovery-rehearsal-5936a8a0/result.json`.
+- **Production bindings.** Read-back verified exact D1, KV and SQLite LiveRoom identities. The Worker has no current
+  cron. The candidate dry run packages one 15-minute cron for separately reviewed activation and preserves the running
+  Worker's D1, KV, Durable Object and AI bindings. The OAuth inventory is one legacy grant and four client records.
+  The grant belongs to the verified owner and has no connection ID. The current MCP handler accepts this form only
+  with Workspace permissions off. Preserve the namespace and verify a scoped reconnect without changing the grant
+  during preparation. The D1 rehearsal report's historical estimate of two grants is superseded by this read-back.
+- **Release verification.** `npm run release:preflight` passed 17/17. Wrangler `versions upload --dry-run` completed.
+  The release UI initially failed WebKit at 768 px with a 23.4 px Board menu target. Its corrected run passed 21/21
+  across Chromium, Firefox and WebKit. Targeted D1 and Assistant registry passed 93/93, including the SI-01 and SI-02
+  files and native-payment redirect coverage. Existing serial fixture configuration is kept. No comprehensive P6
+  matrix was rerun. Evidence is under `.artifacts/production-readiness/`.
+- **Accessibility scope.** Native macOS Safari exposed Reports headings, report selector and skip link on a
+  fixture-authenticated session. Desktop Chromium's browser-native 400% zoom passed layout and keyboard focus
+  checks on CRM Reports, Workspace Settings, Inbox and AI Workflows. Physical handsets/tablets and human
+  assistive technology remain unverified. Follow the existing [hardware acceptance packet](../releases/hardware-acceptance.md).
+
 ## Completed Work
 
 1. **Workspace takeover & input archive verification (24 Nov 2026)**

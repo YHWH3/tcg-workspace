@@ -94,6 +94,15 @@ unexpected signed events. Record provider and ledger counts, queue ages, and fal
 accepting the shared account. Test fixtures use fictional data, disabled provider notifications and separate
 webhook signatures.
 
+**Release credential check (2 Dec 2026, A-31).** The existing Rebirth Test Mode API pair is a write-only Worker
+secret. The authorised corrective-release storage, matching Keychain metadata and account Secret Store yielded no
+reusable copy. To provision the rehearsal, put the original Test Mode key export in an owner-only local file (mode
+`0600`) outside the repositories, or put the pair in a named macOS Keychain item. Share only the protected path or
+item name. Use an additional Test Mode secret only if the dashboard allows it without rotating the current Rebirth
+credential. The sandbox helper authenticates with a read-only provider request before binding that pair and verifies the
+CRM and Patron binding names. Configure separate webhook signing secrets and record provider delivery/replay evidence
+before accepting the shared merchant. The CRM payment transport remains off and the Patron sandbox is unrouted.
+
 ## 5. Isolation
 
 Rebirth bookings (`crm_ext_*`) never enter these tables or the CRM ledger. Provider evidence without the CRM `cpl_`

@@ -169,15 +169,18 @@ and appears in Workspace after the switch is released.
 
 1. Apply sender `0011`/ `0012` and receiver migrations through `0055` only to approved isolated copies. Verify
    the local shadow against each source system and confirm paused, unreachable and replay behavior.
-2. Confirm the hosted one-minute trigger before enabling the candidate's revised rotation. Keep sync off if the
-   trigger differs. Record queue age, pending revisions, competing payment workload and hosted Worker CPU. The
-   candidate adds no trigger and uses seven sync slots per 71 ticks with a maximum 11-minute gap on the
-   one-minute trigger and one revision per slot.
-3. The controlled 50-refund outage run drained refunds at simulated minute 782 (721 with sync off) and all
-   Workspace revisions by minute 1,193 after three injected Workspace failures. Other fixture orderings finished
-   in 1,138–1,149 minutes. Those runs peaked at 19 combined calls and 7.378 ms of local Node CPU for Workspace
-   slots. A local run of `20e7f29` drained refunds at minute 782 and both queues at minute 1,171 with a peak of
-   17 calls. Hosted CPU is measured independently.
+2. Keep the hosted `* * * * *` payment trigger. Candidate `0332818` reads the actual trigger expression and runs
+   sync only for `1-59/2 * * * *` (odd UTC minutes). It has 11 delivery and four maintenance turns per 30 minutes.
+   Delivery freezes one revision or sends its frozen bytes. Event checks, drift and native and hosted backfill retain
+   reserved turns. Check the account trigger count, hosted CPU, queue age and competing payment work before activation.
+   Add the Workspace trigger only with verified sender/receiver bindings and source migration `0011` in place.
+3. In the `0332818` local 50-refund outage fixture, refunds completed by simulated minute 721 and both queues
+   by minute 723 after three injected Workspace failures. The separate Workspace trigger used up to six combined
+   D1 and network calls (peak across both triggers was 12 per invocation). The exact test process recorded a peak
+   8.099 ms of Node CPU for Workspace. The local budget probe also discovered and delivered 53 native, legacy and
+   event rows and verified durable pending work during HTTP 500, unavailable host and timeout fixtures. Hosted CPU
+   is measured separately. The earlier interleaved `20e7f29` needed simulated minute 782 for refunds and 1,171
+   for both queues, with a peak of 17 calls.
 4. The isolated hosted run used `tcg-rebirth-p6-shadow-sender` and `tcg-crm-payments-test-65121d7` on the existing
    Free account with distinct synthetic D1 databases. Four bookings and one event were queued. An intentional
    mismatched token produced HTTP 401 and left the complete queue durable. After restoring the token and moving
@@ -188,7 +191,7 @@ and appears in Workspace after the switch is released.
    login. The rerun used the established Node client and completed against the same synthetic records. The
    hosted probe and Cron analytics are under `.artifacts/p6-razorpay-sandbox/rebirth-shadow/`. The sender was
    paused after the check and its empty schedule was verified by read-back.
-5. Hosted delivery succeeded, but sustained Free-plan CPU headroom remains open. The four Workspace slots on
+5. The initial hosted delivery succeeded, but sustained Free-plan CPU headroom remained open. The four Workspace slots on
    `9daa908` peaked at 17.564 ms. Two slots on `20e7f29` measured 19.544 and 11.897 ms. All 56 sampled Cron
    invocations reported success, including the handled 401. Two of the scheduled slots used the optimized
    build and worked on different remaining revisions. The comparison cannot establish a CPU improvement.
