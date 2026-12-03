@@ -88,11 +88,42 @@ The isolated Worker versions and route, binding and schedule read-back are recor
 `.artifacts/p6-razorpay-sandbox/final-hosted-readback.json`. This directory also holds the corrected CRM and
 Patron bundles. The CRM Test Mode fixture is in `.artifacts/crm-razorpay-sandbox/65121d77146b/`.
 
-The existing merchant remains the candidate. Use the prepared fixtures to verify a full CRM control payment,
-a configured first-partial minimum and two captures, Patron and Rebirth transactions, provider replay and
-unexpected signed events. Record provider and ledger counts, queue ages, and false-positive alerts before
-accepting the shared account. Test fixtures use fictional data, disabled provider notifications and separate
-webhook signatures.
+### Three-flow Test Mode rehearsal, 3 December 2026
+
+The same Razorpay merchant served the existing Rebirth Test callback and two isolated callbacks for
+CRM and Patron. Separate signing secrets were checked by signature refusal and successful provider
+delivery. The CRM stage ran executable `2013d9a` with its Test Mode transport, Worker version
+`10d4bee6-6f0d-4317-9010-091bf89e62e2`. The Patron Worker used its isolated `273f5ce` candidate.
+No Live Mode credentials, webhooks or records were used.
+
+- The CRM control booking received one ₹1 Test Mode capture. The ₹2 CRM membership link showed a ₹1
+  first minimum, then ₹1 remaining after the first capture. A second ₹1 capture completed it. CRM
+  retained three unique provider payment IDs and three receipts; the payment events did not confirm
+  the test booking or activate the membership.
+- Patron recorded one captured test payment, one patron record and one edition. Rebirth recorded one
+  captured sandbox balance payment and one original-currency ledger receipt. Exact Razorpay payment-ID
+  comparison found each of the five captures only in its source system.
+- A ₹1 Test Mode refund on the CRM control was created while the CRM test callback was paused. The CRM
+  store had no matching row at the pause checkpoint. Once restored, Worker Tail observed two signed
+  callbacks and CRM recorded the genuine `refund.created` and `refund.processed` deliveries. The gateway
+  refund was processed and linked to the exact Test Mode payment. CRM kept it as provider evidence
+  pending human approval, with zero refund ledger entries. The initial failed provider attempt and the
+  dashboard's replay operation were outside observed evidence.
+- An earlier-dated `refund.created` fixture was signed for the same isolated CRM callback and submitted
+  twice after processing. The second delivery was deduplicated. The refund remained processed and
+  the existing receipts and payment identities were preserved. This was a controlled replay at the receiver.
+- A separate, unpaid Test Mode link reproduced the durable state after provider acceptance and before
+  the response was committed. The real CRM recovery command recovered the original Razorpay identity
+  by reference. Razorpay reported one link before and after recovery, with zero captures. The local
+  checkpoint was injected for the exercise. Razorpay independently confirmed the unpaid fixture was cancelled.
+
+Evidence is retained in the protected provider-delivery folder under `.artifacts/p6-razorpay-sandbox/`.
+After the rehearsal, the two new Test Mode webhook registrations were disabled, the Patron route was
+closed and the CRM stage was restored to version `9222e0d6-e5b3-4468-a355-65d18b74cc64` with payment
+transport off. The existing Rebirth Test Mode subscription remained active.
+The shared merchant passed the tested isolation and partial-collection scenarios. Live credentials,
+live scope approval, financial policy and a live cutover remain independent. The combined Patron
+release candidate and CRM core retain their own production conditions.
 
 **Release credential check (2 Dec 2026, A-31).** The existing Rebirth Test Mode API pair is a write-only Worker
 secret. The authorised corrective-release storage, matching Keychain metadata and account Secret Store yielded no
@@ -100,8 +131,8 @@ reusable copy. To provision the rehearsal, put the original Test Mode key export
 `0600`) outside the repositories, or put the pair in a named macOS Keychain item. Share only the protected path or
 item name. Use an additional Test Mode secret only if the dashboard allows it without rotating the current Rebirth
 credential. The sandbox helper authenticates with a read-only provider request before binding that pair and verifies the
-CRM and Patron binding names. Configure separate webhook signing secrets and record provider delivery/replay evidence
-before accepting the shared merchant. The CRM payment transport remains off and the Patron sandbox is unrouted.
+CRM and Patron binding names. The 3 December rehearsal above reused that protected credential and verified separate signatures. CRM staging
+payment transport and Patron public routing are for the isolated rehearsal only.
 
 The owner can place the original export in a private local directory and run `chmod 600` on that CSV. For Keychain,
 create a password item under the login keychain with the service name `TCG Razorpay Test Mode` and enter the Test Mode

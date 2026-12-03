@@ -44,6 +44,18 @@ existing CRM ledger, P6 release bundle and native payment-creation conditions ar
   and sample volumes do not establish natural queue delay or adequate headroom in the production Worker.
   Native payment creation and merchant visibility remain disabled in production.
 
+## Razorpay three-flow Test Mode verification — 3 December 2026
+
+The genuine hosted rehearsal recorded five captures on the same merchant, across CRM control and
+two instalments, Patron edition issuance, and a Rebirth balance. Each ID appeared only in the
+owning system. CRM recorded one processed provider refund after its sandbox callback recovered and
+left the ledger unchanged. A controlled stale and repeated delivery preserved the processed state
+and all receipts. A separate unpaid fixture recovered the real provider link by reference from an
+injected lost-response checkpoint, with one provider link before and after. See the
+[native-payments runbook](../integrations/native-payments-runbook.md#three-flow-test-mode-rehearsal-3-december-2026).
+Live native payments and Live Mode merchant reads remain disabled. A-33 human accessibility remains
+the separate CRM production pilot acceptance requirement.
+
 ## Limited internal production rollout — 3 December 2026
 
 A-33 revises acceptance for the internal pilot. One essential native screen-reader and keyboard session is
