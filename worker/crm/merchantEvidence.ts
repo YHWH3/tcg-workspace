@@ -6,9 +6,11 @@ import {
   type MerchantEvidenceFilter,
   type MerchantEvidenceKind,
   type MerchantEvidenceResponse,
+  type MerchantSecondaryStream,
 } from '../../shared/crm/merchantEvidence';
 import type { Env } from '../auth';
-import { sha256Hex } from '../password';
+import { fetchMerchantJson, merchantCredentials, merchantHistoryStart, merchantMode, type MerchantMode } from './merchantProvider';
+import { merchantSourceProgressStatement } from './merchantSources';
 import { finalizeCrmReadAuth, loadCrmReadContext } from './read';
 
 const PATHS: Record<MerchantEvidenceKind, string> = {
@@ -18,7 +20,6 @@ const ID_PREFIX = { payment: 'pay_', refund: 'rfnd_', settlement: 'setl_', dispu
 const PAGE = 20;
 const MAX_OFFSET = 1000;
 const DAY = 86400;
-const PROVIDER_DEADLINE_MS = 8000;
 const LEASE_MS = 30_000;
 const LIST_LIMIT = 30;
 const UNAVAILABLE = { status: 404, body: { error: 'not_found' } } as const;
@@ -28,7 +29,6 @@ const RECENT_SWEEP_INTERVAL_MS = 6 * 60 * 60_000;
 const providerMinor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const providerCurrency = z.string().regex(/^[A-Z]{3}$/);
 const providerId = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
-type Mode = 'test' | 'live';
 type Lease = {
   kind: MerchantEvidenceKind;
   lane: 'history' | 'recent';
@@ -67,20 +67,6 @@ const ProviderListSchema = z.object({
   items: z.array(ProviderEntitySchema).max(PAGE).optional(),
 });
 const CursorSchema = z.tuple([z.number().int().nonnegative(), MerchantEvidenceKindSchema, providerId]);
-
-function merchantMode(env: Env): Mode | null {
-  return env.CRM_MERCHANT_EVIDENCE_MODE === 'test' || env.CRM_MERCHANT_EVIDENCE_MODE === 'live'
-    ? env.CRM_MERCHANT_EVIDENCE_MODE
-    : null;
-}
-
-function historyStart(env: Env): number | null {
-  const value = env.CRM_MERCHANT_EVIDENCE_FROM;
-  if (!value || !/^20\d\d-\d\d-\d\d$/.test(value)) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
-  return date.getTime() / 1000;
-}
 
 export function normalizeMerchantPage(input: unknown, lease: Lease, now: number) {
   const list = ProviderListSchema.safeParse(input);
@@ -124,52 +110,7 @@ export function normalizeMerchantPage(input: unknown, lease: Lease, now: number)
   return { rows, more: has_more ?? entities.length === PAGE };
 }
 
-async function fetchMerchantJson(url: URL, key: string): Promise<{ error: string | null; body?: unknown }> {
-  try {
-    const response = await fetch(url, {
-      // The pinned Workers compatibility date supports manual redirects.
-      // Every redirect is refused below before any second request.
-      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(PROVIDER_DEADLINE_MS),
-      headers: { Authorization: `Basic ${btoa(key)}`, Accept: 'application/json' },
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      const error = response.status >= 300 && response.status < 400 ? 'provider_redirect_rejected'
-        : response.status === 401 || response.status === 403 ? 'provider_access_denied' : 'provider_unavailable';
-      return { error };
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return { error: 'provider_page_invalid' };
-    const decoder = new TextDecoder();
-    let body = '';
-    let bytes = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > 256_000) {
-          await reader.cancel();
-          return { error: 'provider_page_too_large' };
-        }
-        body += decoder.decode(value, { stream: true });
-      }
-      body += decoder.decode();
-    } finally {
-      reader.releaseLock();
-    }
-    try {
-      return { error: null, body: JSON.parse(body) as unknown };
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      return { error: 'provider_page_invalid' };
-    }
-  } catch {
-    return { error: 'provider_unavailable' };
-  }
-}
-
-async function refreshOlderMerchantException(env: Env, mode: Mode, fingerprint: string, key: string, now: number) {
+async function refreshOlderMerchantException(env: Env, mode: MerchantMode, fingerprint: string, key: string, now: number) {
   const token = crypto.randomUUID();
   const row = await env.DB.prepare(`UPDATE crm_merchant_evidence SET
     next_watch_at = ?, watch_token = ?
@@ -214,14 +155,11 @@ async function refreshOlderMerchantException(env: Env, mode: Mode, fingerprint: 
 /** One dated provider page per scheduled invocation. Never uses a write method or follows a redirect. */
 export async function runMerchantEvidenceSweep(env: Env, now = Date.now()): Promise<void> {
   const mode = merchantMode(env);
-  const start = historyStart(env);
+  const start = merchantHistoryStart(env);
   const cutoff = Math.floor(now / 1000) - 120;
   if (!mode || start === null || start > cutoff) return;
-  const key = env.CRM_MERCHANT_EVIDENCE_KEYS;
-  const credentialValid = key && new RegExp(`^rzp_${mode}_[a-zA-Z0-9_-]{6,40}:[a-zA-Z0-9_-]{8,128}$`).test(key);
-  // Razorpay Basic auth has no merchant ID in collection responses. Pin the
-  // verified key identity so an accidental rebind cannot blend two merchants.
-  const fingerprint = credentialValid ? await sha256Hex(key.split(':', 1)[0]) : null;
+  const credential = await merchantCredentials(env);
+  const { key, fingerprint } = credential ?? {};
   // Reserve one quarter of provider opportunities for unresolved old evidence.
   // A vacant watch slot immediately proceeds with normal historical work.
   if (key && fingerprint && Math.floor(now / RUN_INTERVAL_MS) % 4 === 0
@@ -332,7 +270,7 @@ export async function runMerchantEvidenceSweep(env: Env, now = Date.now()): Prom
   ]);
 }
 
-function merchantProgressStatement(db: D1Database, mode: Mode) {
+function merchantProgressStatement(db: D1Database, mode: MerchantMode) {
   return db.prepare(`SELECT kind,
     MAX(CASE WHEN lane = 'history' THEN history_start * 1000 END) historyStart,
     MAX(CASE WHEN lane = 'history' THEN complete_through * 1000 END) completeThrough,
@@ -341,7 +279,7 @@ function merchantProgressStatement(db: D1Database, mode: Mode) {
 }
 
 function merchantStreams(env: Env, rows: MerchantEvidenceResponse['streams']) {
-  const configuredStart = historyStart(env);
+  const configuredStart = merchantHistoryStart(env);
   return MERCHANT_EVIDENCE_KINDS.map(kind => {
     const stream = rows.find(row => row.kind === kind)
       ?? { kind, historyStart: null, completeThrough: null, lastSuccessAt: null, lastError: null };
@@ -353,13 +291,28 @@ function merchantStreams(env: Env, rows: MerchantEvidenceResponse['streams']) {
   });
 }
 
+function secondaryMerchantStreams(env: Env, rows: MerchantSecondaryStream[]): MerchantSecondaryStream[] {
+  const configuredStart = merchantHistoryStart(env);
+  return (['settlement_recon', 'payment_link'] as const).map(kind => {
+    const row = rows.find(stream => stream.kind === kind) ?? {
+      kind, historyStart: null, completeThrough: null, lastSuccessAt: null, lastError: null, lastQueueDelayMs: null,
+    };
+    if (configuredStart === null) return { ...row, lastError: 'history_start_invalid' };
+    if (row.historyStart !== null && row.historyStart !== configuredStart * 1000) {
+      return { ...row, lastError: 'history_configuration_changed' };
+    }
+    return row;
+  });
+}
+
 /** Dataset freshness has no provider amounts, transaction identities or other customer data. */
 export async function readMerchantCoverage(env: Env) {
   const mode = merchantMode(env);
   if (!mode) return { status: 'disabled' } as const;
-  const { results } = await merchantProgressStatement(env.DB, mode)
-    .all<MerchantEvidenceResponse['streams'][number]>();
-  return { status: 'enabled', mode, streams: merchantStreams(env, results) } as const;
+  const [progress, secondary] = await env.DB.batch([merchantProgressStatement(env.DB, mode),
+    merchantSourceProgressStatement(env.DB, mode)]);
+  return { status: 'enabled', mode, streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
+    secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]) } as const;
 }
 
 export async function readMerchantEvidence(env: Env, actorId: string, tokenHash: string, filter: MerchantEvidenceFilter) {
@@ -385,28 +338,45 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
   if (filter.currency) { predicates.push('currency = ?'); bindings.push(filter.currency); }
   if (filter.source) { predicates.push('source = ?'); bindings.push(filter.source); }
   if (cursor) { predicates.push('(created_at,kind,id) < (?,?,?)'); bindings.push(...cursor); }
-  const [progress, page] = await env.DB.batch([
+  const [progress, secondary, paymentLinks, page] = await env.DB.batch([
     merchantProgressStatement(env.DB, mode),
+    merchantSourceProgressStatement(env.DB, mode),
+    env.DB.prepare(`SELECT id, status, currency, amount_minor amountMinor, amount_paid_minor amountPaidMinor,
+      accept_partial, created_at createdAt, observed_at observedAt FROM crm_merchant_payment_links
+      WHERE mode = ? ORDER BY created_at DESC, id DESC LIMIT 10`).bind(mode),
     env.DB.prepare(`WITH matched AS (
       SELECT e.*, COALESCE(NULLIF(e.currency,'XXX'), NULLIF(p.currency,'XXX'), 'XXX') original_currency,
         EXISTS (SELECT 1 FROM crm_provider_payments pay JOIN crm_payment_accounts a ON a.id = pay.account_id
           WHERE pay.provider = 'razorpay' AND pay.provider_payment_id = e.payment_id AND a.mode = e.mode) native_found,
         EXISTS (SELECT 1 FROM crm_ext_payments x WHERE x.source_system = 'rebirth-booking' AND x.environment = e.mode
-          AND x.payment_ref = e.payment_id) rebirth_found
+          AND x.payment_ref = e.payment_id) rebirth_found,
+        EXISTS (SELECT 1 FROM crm_patron_payment_identities x
+          WHERE x.environment = e.mode AND x.payment_id = e.payment_id) patron_found
       FROM crm_merchant_evidence e
       LEFT JOIN crm_merchant_evidence p ON p.mode = e.mode AND p.kind = 'payment' AND p.id = e.payment_id
       WHERE e.mode = ?
     ), classified AS (
       SELECT mode, kind, id, payment_id, status, original_currency AS currency, amount_minor, payment_captured, payment_refunded_minor,
         fee_minor, tax_minor, fee_currency, base_amount_minor, base_currency, reference, created_at, observed_at,
-        CASE WHEN native_found AND rebirth_found THEN 'conflict'
-          WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth' ELSE 'unmatched' END AS source
+        CASE WHEN native_found + rebirth_found + patron_found > 1 THEN 'conflict'
+          WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth'
+          WHEN patron_found THEN 'patron' ELSE 'unmatched' END AS source
       FROM matched
     )
     SELECT id, kind, payment_id paymentId, source, status, currency, amount_minor amountMinor, payment_captured,
       payment_refunded_minor paymentRefundedMinor,
       fee_minor feeMinor, tax_minor taxMinor, fee_currency feeCurrency, base_amount_minor baseAmountMinor,
-      base_currency baseCurrency, reference, created_at createdAt, observed_at observedAt
+      base_currency baseCurrency, reference, created_at createdAt, observed_at observedAt,
+      (SELECT json_group_array(settlement_id) FROM (
+        SELECT settlement_id FROM crm_merchant_settlement_associations a
+        WHERE a.mode = classified.mode AND a.kind = classified.kind AND a.id = classified.id
+          AND (a.kind <> 'refund' OR a.payment_id IS NULL OR a.payment_id = classified.payment_id)
+        ORDER BY settlement_id LIMIT 10
+      )) settlement_matches,
+      (SELECT json_group_array(link_id) FROM (
+        SELECT link_id FROM crm_merchant_payment_link_associations l
+        WHERE l.mode = classified.mode AND l.payment_id = classified.payment_id ORDER BY link_id LIMIT 10
+      )) payment_link_matches
     FROM classified ${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''}
     ORDER BY created_at DESC, kind DESC, id DESC LIMIT ?`).bind(...bindings, LIST_LIMIT + 1),
   ]);
@@ -415,11 +385,18 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
   if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
 
   const streams = merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']);
-  const rows = (page.results as (MerchantEvidenceResponse['rows'][number] & { payment_captured: number | null })[])
-    .slice(0, LIST_LIMIT).map(({ payment_captured, ...row }) => ({
+  const rows = (page.results as (MerchantEvidenceResponse['rows'][number] & { payment_captured: number | null; settlement_matches: string; payment_link_matches: string })[])
+    .slice(0, LIST_LIMIT).map(({ payment_captured, settlement_matches, payment_link_matches, ...row }) => ({
+      settlementMatches: JSON.parse(settlement_matches) as string[],
+      paymentLinkMatches: JSON.parse(payment_link_matches) as string[],
       ...row, paymentCaptured: payment_captured === null ? null : payment_captured === 1,
     }));
   const last = rows.at(-1);
   const nextCursor = page.results.length > LIST_LIMIT && last ? JSON.stringify([last.createdAt, last.kind, last.id]) : null;
-  return { status: 200, body: { mode, streams, rows, nextCursor } satisfies MerchantEvidenceResponse } as const;
+  type PaymentLink = NonNullable<MerchantEvidenceResponse['recentPaymentLinks']>[number];
+  const recentPaymentLinks = (paymentLinks.results as (Omit<PaymentLink, 'acceptsPartial'> & { accept_partial: number })[])
+    .map(({ accept_partial, ...link }) => ({ ...link, acceptsPartial: accept_partial === 1 }));
+  const secondaryStreams = secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]);
+  const body = { mode, streams, secondaryStreams, recentPaymentLinks, rows, nextCursor } satisfies MerchantEvidenceResponse;
+  return { status: 200, body } as const;
 }

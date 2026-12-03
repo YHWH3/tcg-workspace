@@ -52,6 +52,8 @@ export interface Env {
   WEBSITE_INGEST_SECRET?: string;
   /** '1' or 'true' turns the website inbox on; anything else answers 503. */
   WEBSITE_INGEST_ENABLED?: string;
+  /** Razorpay mode of the relay authenticated by WEBSITE_INGEST_SECRET. Absent accepts legacy lifecycle events only. */
+  WEBSITE_PATRON_PAYMENT_ENVIRONMENT?: string;
   /** '1' or 'true' enables CRM routes and UI (SC-9); absent or any other value is off. */
   CRM_ENABLED?: string;
   /** P5A: '1' or 'true' accepts PUT /api/integrations/bookings and shows imported bookings; default off (404). */

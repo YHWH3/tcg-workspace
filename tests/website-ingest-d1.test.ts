@@ -101,6 +101,76 @@ describe('schema and contract versions',()=>{
   });
 });
 
+describe('Patron merchant evidence identity', () => {
+  it('requires the signed relay and the explicitly configured matching payment mode', async () => {
+    const event = patronEvent('patron.paid', 'pa_capture', { payment_id: 'pay_Receipt01', payment_environment: 'test' });
+    const raw = JSON.stringify(event);
+    const signature = sign(raw);
+    expect(await post(f, raw, signature)).toMatchObject({ status: 503, body: { error: 'patron_payment_environment_unconfigured' } });
+    const live = { ...f.env, WEBSITE_PATRON_PAYMENT_ENVIRONMENT: 'live' };
+    expect(await post(f, raw.replace('"test"', '"live"'), signature, live)).toMatchObject({ status: 401 });
+    expect(await post(f, raw, signature, live)).toMatchObject({ status: 403, body: { error: 'patron_payment_environment_mismatch' } });
+    expect(await f.db.prepare('SELECT COUNT(*) n FROM website_ingest').first()).toMatchObject({ n: 0 });
+    f.env.WEBSITE_PATRON_PAYMENT_ENVIRONMENT = 'test';
+    expect((await send(f, event)).status).toBe(200);
+  });
+
+  it.each([
+    ['missing mode', patronEvent('patron.paid', 'pa_capture', { payment_id: 'pay_Receipt01' })],
+    ['wire ID', patronEvent('patron.paid', 'pa_capture', { payment_id: 'wire:pa_capture', payment_environment: 'test' })],
+    ['wrong lifecycle event', patronEvent('patron.approved', 'pa_capture', { payment_id: 'pay_Receipt01', payment_environment: 'test' })],
+    ['wrong event ID', patronEvent('patron.paid', 'pa_capture', { payment_id: 'pay_Receipt01', payment_environment: 'test' }, { id: 'different-id' })],
+  ])('rejects %s before recording a claim', async (_label, event) => {
+    f.env.WEBSITE_PATRON_PAYMENT_ENVIRONMENT = 'test';
+    expect((await send(f, event)).status).toBe(400);
+    expect(await f.db.prepare('SELECT COUNT(*) n FROM crm_patron_payment_identities').first()).toMatchObject({ n: 0 });
+  });
+
+  it('keeps refund-needed identity private, idempotent and separate from refund or ledger evidence', async () => {
+    f.env.WEBSITE_PATRON_PAYMENT_ENVIRONMENT = 'test';
+    const identity = { payment_id: 'pay_Overflow01', payment_environment: 'test' };
+    const event = patronEvent('patron.refund_needed', 'pa_durable', identity);
+    const accepted = await send(f, event);
+    const recordId = String(accepted.body.recordId);
+    expect(accepted.status).toBe(200);
+    expect(await send(f, event)).toEqual(accepted);
+    expect(await f.db.prepare(`
+      SELECT p.environment,p.payment_id,p.record_id,p.event_kind,r.state
+      FROM crm_patron_payment_identities p JOIN website_ingest r USING(event_id)
+    `).all()).toMatchObject({ results: [{
+      environment: 'test', payment_id: identity.payment_id, record_id: recordId, event_kind: 'patron.refund_needed', state: 'accepted',
+    }] });
+    expect(await rec(f, recordId)).toMatchObject({ p_wi_stage: 'refund_needed' });
+    expect(JSON.stringify([accepted.body, await rec(f, recordId), await body(recordId)])).not.toContain(identity.payment_id);
+    expect(await f.db.prepare('SELECT COUNT(*) n FROM crm_ledger_entries').first()).toMatchObject({ n: 0 });
+    const conflict = await send(f, patronEvent('patron.paid', 'pa_wrong', identity));
+    expect(conflict).toMatchObject({ status: 409, body: { error: 'patron_payment_conflict' } });
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('commits one exact claim when separate applications race to claim the same payment', async () => {
+    f.env.WEBSITE_PATRON_PAYMENT_ENVIRONMENT = 'test';
+    const identity = { payment_id: 'pay_Racing01', payment_environment: 'test' };
+    const first = patronEvent('patron.paid', 'pa_first', identity);
+    const second = patronEvent('patron.paid', 'pa_second', identity);
+    await send(f, patronEvent('patron.applied', 'pa_first'));
+    await send(f, patronEvent('patron.applied', 'pa_second'));
+
+    const attempts = await Promise.all([send(f, first), send(f, second)]);
+    expect(attempts.filter(response => response.status === 200)).toHaveLength(1);
+    const winner = attempts.findIndex(response => response.status === 200);
+    expect((await send(f, winner === 0 ? second : first)).status).toBe(409);
+    expect(await f.db.prepare('SELECT record_id FROM crm_patron_payment_identities').all()).toMatchObject({
+      results: [{ record_id: attempts[winner]!.body.recordId }],
+    });
+    const { results } = await f.db.prepare(`
+      SELECT json_extract(data,'$.p_wi_stage') stage FROM records
+      WHERE collection='tasks' AND json_extract(data,'$.boardId')=? ORDER BY stage
+    `).bind(WEBSITE_INBOX_ID).all();
+    expect(results).toEqual([{ stage: 'applied' }, { stage: 'paid' }]);
+  });
+});
+
 describe('idempotency',()=>{
   it('the same id and body re-signed later returns the first result once',async()=>{
     const first=await send(f,v1Form(),nowS()-100);

@@ -1,3 +1,4 @@
+import { isCrmEnabled } from './crm/rules';
 import {ideaConversionApi} from './ideaConversion';
 import {aiConfigApi} from './aiConfig';
 import {aiSuggestionsApi} from './aiSuggestions';
@@ -166,7 +167,22 @@ export default {
    * `wrangler dev --test-scheduled` then POST /cdn-cgi/handler/scheduled.
    */
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): void {
-    ctx.waitUntil(runScheduled(withD1Budget(env), event.scheduledTime));
+    const budgeted = withD1Budget(env);
+    if (event.cron === '*/3 * * * *') {
+      if (isCrmEnabled(env)) {
+        ctx.waitUntil(import('./crm/merchantSources').then(({ runMerchantSourceSweep }) =>
+          runMerchantSourceSweep(budgeted, event.scheduledTime)));
+      }
+      return;
+    }
+    if (event.cron === '2,17,32,47 * * * *') {
+      if (isCrmEnabled(env)) {
+        ctx.waitUntil(import('./crm/merchantEvidence').then(({ runMerchantEvidenceSweep }) =>
+          runMerchantEvidenceSweep(budgeted)));
+      }
+      return;
+    }
+    ctx.waitUntil(runScheduled(budgeted, event.scheduledTime));
   },
 } satisfies ExportedHandler<Env>;
 

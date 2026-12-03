@@ -1,8 +1,8 @@
 # The Common Ground website and the team workspace: how they connect
 
-The single reference for anyone working on either side: the website (`the-common-ground`, branch `site-patron`) or the
-workspace app (`/Users/trinity/Desktop/notion mock`). A copy lives in the workspace at
-`docs/integrations/the-common-ground.md`. **If you change the contract, change both copies in the same change.**
+The website release candidate is maintained in `YHWH3/the-common-ground` on `codex/patron-lifecycle-rebirth`.
+The Workspace copy is `docs/integrations/the-common-ground.md` in `YHWH3/tcg-workspace`.
+**Maintain both copies together when the contract changes.**
 
 Written 22 October 2026. Contract version: **2**.
 
@@ -17,7 +17,7 @@ team ── thecommonground.living/notion  (or /admin) ──▶ 302 to the work
 AI (Claude, ChatGPT, Gemini) ── workspace MCP connector (/mcp) ──▶ reads, triages and summarises the Website inbox
 ```
 
-- The website never stores submissions; the relay emails them and forwards them.
+- The static website does not keep a submission database. The relay submits email and stores its durable delivery and Patron records in its own D1 database.
 - The workspace is where the team works on them: status, triage, replies, patron pipeline, AI summaries.
 - Email and Workspace delivery have independent outcomes. The Workspace outbox retains failed deliveries for authorized replay.
 
@@ -32,7 +32,7 @@ AI (Claude, ChatGPT, Gemini) ── workspace MCP connector (/mcp) ──▶ rea
 - **Secret:** the relay's `FORWARD_SECRET` and the workspace's `WEBSITE_INGEST_SECRET` hold the same long random
   value. It never travels in a URL and is never logged.
 - **Responses:** 200 `{ok, recordId, action}`; 401 bad or expired signature; 409 same id with a different body;
-  400 schema; 413 over 64 KB; 503 not configured.
+  400 schema; 403 wrong configured Patron payment mode; 413 over 64 KB; 503 retryable configuration or authority failure. A contradictory payment attribution also returns 409.
 - **Retries:** the relay tries three times (immediately, then after 0.5 s, then after 2 s). The `id` makes every
   retry idempotent.
 
@@ -77,18 +77,24 @@ AI (Claude, ChatGPT, Gemini) ── workspace MCP connector (/mcp) ──▶ rea
   - Each patron application sends its own `patron.applied` event, separate from the `form.submitted` email path.
     One patron is one record, updated by each later event.
   - Only `patron.applied` carries `answers`. The other patron events carry no `form` block either.
-  - `patron.refund_needed` carries no `edition`, because a refunded application never receives one.
+  - `patron.refund_needed` carries no `edition`. It flags a capture requiring review, with refund completion determined by provider evidence.
 
-## 4. The forms (from `content/forms.json`; 20 forms in 6 families)
+  - New `patron.paid` or `patron.refund_needed` events for captures can send the pair `payment_id` (Razorpay `pay_…`) and `payment_environment` (`test` or `live`). The relay takes both from its validated payment transition and configured Razorpay key mode. Wires and all other lifecycle events omit the pair. The existing event ID is still `<application_id>:<event>`.
+  - Apply Workspace migration `0059_crm_patron_payment_identities.sql` and set `WEBSITE_PATRON_PAYMENT_ENVIRONMENT` to the mode of the relay authenticated by `WEBSITE_INGEST_SECRET` before enabling the updated sender. Use distinct relay and Workspace signing secrets in test and live. Legacy v1/v2 events without the pair still work, and retained event bodies are never rewritten.
+  - The receiver stores the exact association in a server-only table, atomically with the accepted event. This provides source attribution for merchant evidence behind finance and record access checks. Captures, completed refunds, settlements and bank receipts still require their respective evidence.
+
+## 4. The forms (from `content/forms.json`; 19 current forms in 6 families)
 
 | Family | Forms (`form_id`: subject) |
 |---|---|
 | `patrons` | `patron`: Patron application |
 | `consulting` | `consulting`: Project application; `arch`: Architecture consultation |
-| `join` | `roots`: Common Roots membership; `intern`: Internship application; `ws`: Workshop application; `events`: Event enquiry; `vol-long-term`, `vol-regular`, `vol-short-term`, `vol-filmmaking`, `vol-fashion`, `vol-online`: Volunteer, by kind |
+| `join` | `roots`: Common Roots membership; `intern`: Internship application; `events`: Event enquiry; `vol-long-term`, `vol-regular`, `vol-short-term`, `vol-filmmaking`, `vol-fashion`, `vol-online`: Volunteer, by kind |
 | `community` | `community`: Community connection; `space`: Space connection; `collab`: Collaboration; `lab`: Lab research |
 | `culture` | `book`: Culture Book submission; `ff`: Fashion Flow application |
 | `general` | `general`: Hello |
+
+Workspace still recognizes the historical `ws` Workshop application as part of the `join` family.
 
 The full field list of every form is in `content/forms.json` on the website. It is sent with `form.submitted` and `patron.applied` events in `form`; later lifecycle events refer to the application ID.
 
@@ -167,7 +173,7 @@ codebase.
 
 The event-body contract remains v2 and the receiver still accepts v1. Operational changes below do not introduce v3.
 
-- Apply Workspace migrations through `0034_website_source_authority.sql` (the ingest migration is now `0033_website_ingest.sql`); retain the release's `0032_assistant_conversations.sql`. Apply relay migrations through `0004_patron_receipt_recovery.sql`. These are deployment prerequisites, not authorization to run remote migrations.
+- Apply Workspace migrations through `0034_website_source_authority.sql` (the ingest migration is now `0033_website_ingest.sql`); retain the release's `0032_assistant_conversations.sql`. Apply only `0001_patrons.sql`, `0002_privacy.sql`, `0003_delivery_outbox.sql` and `0013_patron_receipt_recovery.sql` to the separate relay database. The same migration directory contains the unrelated Rebirth booking migrations `0004`–`0012`. Use the release’s scoped migration configuration for each database. These are deployment prerequisites, not authorization to run remote migrations.
 - An administrator configures `/api/admin/website-ingest` (GET/PUT/DELETE). Ingest requires the active sponsored grant, its configured Inbox/People destinations and current canonical editing rights. Revocation, sponsor disablement or destination loss returns retryable 503. Every record transaction fences current authority. There is no synthetic privileged `website` account.
 - D1 `relay_deliveries` stores immutable payloads before success. A one-minute scheduled sweep claims at most 10 due rows using two-minute leases. Retry network errors, 429 and 5xx with exponential backoff from one minute, capped at one day; after 10 attempts retain a failed, replayable row. Other 4xx are terminal. Sign anew on each delivery; retain the original event ID, body and `occurred_at`.
 - Existing bearer-token relay administration adds `delivery-list`, `delivery-replay`, `delivery-export` and `delivery-erase`. Listing excludes payloads. Replay cannot change the stored body or choose another destination. Use `tools/patron_admin.py` for these operations.

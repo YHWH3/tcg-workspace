@@ -226,5 +226,13 @@
   {
     "name": "0057_crm_merchant_evidence.sql",
     "sha256": "c6b31f9ce47134e8fb010fd5f7522b8f9e1923002ee235f4e64b23611e29d37c"
+  },
+  {
+    "name": "0058_crm_merchant_sources.sql",
+    "sha256": "f70854002dddfaf58bad53b204184d7274ef289de253b374beadd3cc860ca28e"
+  },
+  {
+    "name": "0059_crm_patron_payment_identities.sql",
+    "sha256": "1cc759d715bf62800f46b5784f3dbc6cf354275e1de3af2b26b6279a363ca613"
   }
 ]

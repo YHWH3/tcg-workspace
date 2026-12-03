@@ -2,7 +2,7 @@
 // Actual relay handler + actual Miniflare D1 -> HTTPS built Workspace Worker.
 // Node trusts only the fixture CA via NODE_EXTRA_CA_CERTS. No global trust changes.
 import assert from 'node:assert/strict';
-import {readFileSync,readdirSync,mkdirSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:https';
@@ -20,13 +20,13 @@ const {default:relay,forwardSweep}=await import(pathToFileURL(join(site,'service
 let worker,mf,server,providers;
 const results=[];const test=async(name,fn)=>{await fn();results.push({test:name,status:'PASS'});console.log('PASS '+name);};
 try{
- worker=await startFixture({port:await freePort(),build:!process.argv.includes('--skip-build'),artifactDirectory:join(out,'workspace'),tls,vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'fixture-integration-signing-key'}});
+ worker=await startFixture({port:await freePort(),build:!process.argv.includes('--skip-build'),artifactDirectory:join(out,'workspace'),tls,vars:{WEBSITE_INGEST_ENABLED:'true',WEBSITE_INGEST_SECRET:'fixture-integration-signing-key',WEBSITE_PATRON_PAYMENT_ENVIRONMENT:'test'}});
  const signup=await fetch(worker.base+'/api/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',name:'Fixture Admin',password:PASSWORD})});
  const admin=await signup.json();assert.ok(admin.token,'HTTPS fixture signup');const auth={Authorization:'Bearer '+admin.token,'Content-Type':'application/json'};
  const configured=await fetch(worker.base+'/api/admin/website-ingest',{method:'PUT',headers:auth,body:JSON.stringify({spaceId:'space-core'})});assert.equal(configured.status,200,await configured.clone().text());
  mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'relay-d1',modules:true,script:'export default {fetch(){return new Response("fixture")}}',compatibilityDate:'2026-09-25',d1Databases:{PATRON_DB:'isolated-relay'}}]}));
  const db=await mf.getD1Database('PATRON_DB');
- for(const file of readdirSync(join(site,'services/form-relay/migrations')).filter(f=>f.endsWith('.sql')).sort()){
+ for(const file of ['0001_patrons.sql','0002_privacy.sql','0003_delivery_outbox.sql','0013_patron_receipt_recovery.sql']){
   const sql=readFileSync(join(site,'services/form-relay/migrations',file),'utf8').replace(/--[^\n]*/g,'');
   await db.batch((sql.match(/\s*CREATE\s+TRIGGER\b[\s\S]*?END\s*;|[^;]+;/gi)??[]).map(s=>db.prepare(s.trim())));
  }
@@ -76,6 +76,8 @@ try{
   const row=await db.prepare("SELECT COUNT(*) n FROM relay_deliveries WHERE state='delivered'").first();assert.equal(row.n,5);
   const state=await worker.sql("SELECT COUNT(*) n FROM records WHERE collection='tasks' AND json_extract(data,'$.boardId')='board-website-inbox'");assert.equal(state[0].results[0].n,2);
   const patron=await worker.sql("SELECT json_extract(data,'$.p_wi_stage') stage FROM records WHERE collection='tasks' AND json_extract(data,'$.p_wi_application')='"+app+"'");assert.equal(patron[0].results[0].stage,'minted');
+  const identity=await worker.sql("SELECT p.environment,p.payment_id FROM crm_patron_payment_identities p JOIN website_ingest i USING (event_id) WHERE i.state='accepted' AND p.record_id=i.record_id");
+  assert.deepEqual(identity[0].results,[{environment:'test',payment_id:'pay_fixture'}]);
  });
  await test('scheduled Patron receipt recovery reuses the two stored provider intents',async()=>{
   receiptOutage=false;

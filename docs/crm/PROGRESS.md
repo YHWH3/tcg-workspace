@@ -44,6 +44,14 @@ existing CRM ledger, P6 release bundle and native payment-creation conditions ar
   and sample volumes do not establish natural queue delay or adequate headroom in the production Worker.
   Native payment creation and merchant visibility remain disabled in production.
 
+## Integration follow-through — 3 December 2026
+
+- The owner accepted `4bcb894` as the completed three-flow Razorpay Test Mode rehearsal. Existing P1–P6, browser and recovery evidence is retained.
+- The refreshed protected Rebirth source reconciled seven bookings and revisions, seven replays, 27 attendee identities and two captures with original-currency, fee, tax and conversion controls. This was a protected-copy run. The production sender and receiver remain disabled.
+- Merchant follow-through adds durable Payment Links and exact payment or refund to settlement associations, signed environment-bound Patron identities, independent merchant triggers and owner-only Money visibility. The existing MCP Operational Summary can show coverage and freshness without exposing unscoped financial identities. No ledger or bank entries are posted.
+- A protected seven-day Live Mode payment export yielded three distinct INR payments. Two exact captures match Rebirth amount and currency; one failed payment remains unmatched against the Rebirth copy. No live merchant credential was used and no rows were imported into production.
+- The focused A-33 staging walkthrough was prepared against the original frozen pilot. Native screen-reader observations and the human approval check remain outstanding. The frozen production pilot and its migration set 0001–0056 are independent from the later merchant and Patron migrations 0057–0059.
+
 ## Razorpay three-flow Test Mode verification — 3 December 2026
 
 The genuine hosted rehearsal recorded five captures on the same merchant, across CRM control and

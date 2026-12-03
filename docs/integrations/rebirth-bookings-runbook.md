@@ -1,18 +1,18 @@
 # Rebirth bookings → Workspace: activation and rollback runbook
 
-Contract: [`rebirth-bookings.md`](rebirth-bookings.md). Written 1 December 2026 (P5A), revised at the P5A review
-closure the same day and at the P5A reconciliation (P5A-R, 2 December 2026) against the released Rebirth corrective
-release (website `main` `a388245`, PR 27). **Nothing here has been executed by the Workspace team.**
-Every step that touches production needs the owner's explicit go-ahead at that step. All commands are read-only unless a
-step says otherwise.
+Contract: [`rebirth-bookings.md`](rebirth-bookings.md). The Rebirth corrective release (website `main` `a388245`,
+PR 27) shipped the original sender with live sync off. The staged activation steps below use the combined
+website candidate `5753fdf`, which contains the measured sender corrections through `5baa08d`. The
+[integration coverage register](coverage.md) records production status and remaining activation requirements.
+Section 7a preserves each earlier rehearsal with its own source and measurements.
 
 Systems:
 
-| System | Production name | Change in P5A |
+| System | Production name | Activation change |
 |---|---|---|
-| Booking Worker | `tcg-booking-live` (`services/form-relay/wrangler.booking-live.jsonc`) | None. Sender v2 (`src/booking/sync.js`) and the leader-only resync control (`admin.js`) shipped in the Rebirth corrective release (`a388245`, deployed 2 December 2026 15:16 IST as reported by the owner) and stay off until `WORKSPACE_SYNC_*` is set |
-| Booking database | D1 `tcg-bookings-live` | None. `0008_workspace_sync.sql` is one of the release's own migrations `0008`–`0010` (scoped migration configuration, see website `docs/shared-ground/FINAL-RELEASE-PREFLIGHT.md`) |
-| Workspace Worker | Workspace production Worker (separate Cloudflare account) | Receiver, CRM views, migrations `0051_crm_external_bookings.sql` and `0052_crm_external_bookings_integrity.sql` |
+| Booking Worker | `tcg-booking-live` (`services/form-relay/wrangler.booking-live.jsonc`) | Bounded sender v2 with its own schedule, a fair queue and the existing leader-only resync control |
+| Booking database | D1 `tcg-bookings-live` | Scoped migrations `0011_workspace_sync_queue_age.sql` and `0012_booking_retained_funds.sql` after the corrective release's `0008`–`0010` |
+| Workspace Worker | Workspace production Worker (separate Cloudflare account) | CRM receiver and views. Rebirth uses `0051`, `0052`, `0055` and `0056` from the compatible Workspace migration sequence |
 | Razorpay, Resend, Cloudflare Access, DNS | unchanged | none |
 
 ## Prerequisites on the Rebirth side (P5A-R status)
@@ -28,13 +28,10 @@ Systems:
 
 ## 0. Guarantees to re-check before each step
 
-- The booking Worker takes bookings and payments with Workspace off, paused, unreachable or misconfigured: sync runs in
-  its own slot of the rotating schedule (one of 65 groups chosen by the minute), never in the same invocation as capture,
-  refund, expiry, balance-link, reminder or delivery recovery, inside the shared work ceiling, and only writes
-  `booking_sync_outbox`. P5A-R measured it on the released code (fictional data): peak 32 D1 + network calls with a
-  healthy receiver, 12 with a failing or unreachable one (timeouts simulated as immediate errors; the real bound per
-  slot is the sender's 8-second request timeout), one outbound request per slot
-  (`WEBSITE_REPOSITORY_PATH=… node scripts/rebirth-sync-budget.mjs`).
+- Booking and payment processing continues with Workspace off, paused, unreachable or misconfigured. The candidate
+  uses independent scheduled invocations for payment recovery and Workspace sync. A delivery turn freezes one
+  immutable revision or sends its frozen bytes. Maintenance turns reserve event, drift and historical backfill work.
+  Use the hosted measurements in §7a for CPU and queue acceptance.
 - With `WORKSPACE_SYNC_URL` unset the sender does nothing. With `EXT_BOOKINGS_ENABLED` unset Workspace answers 404 and
   the sender keeps every revision pending.
 - No private statement/invoice tokens, link URLs, phone numbers or raw bank references are sent.
@@ -46,12 +43,13 @@ Systems:
 
 1. Record the deployed booking Worker version and compare its source with the commit you intend to deploy:
    `npx wrangler@4.158.0 deployments list --config services/form-relay/wrangler.booking-live.jsonc` (read-only; use the
-   Common Ground account login described in `HANDOVER-WEBSITE.md`, never a personal login). Record the deployed cron
-   trigger (Cloudflare dashboard → Worker → Settings → Triggers, read-only): the committed configuration is
-   `* * * * *` (Workspace slot every 65 minutes); a `*/2` trigger doubles every timing below.
+   Common Ground account login described in `HANDOVER-WEBSITE.md`, never a personal login). Record the deployed
+   triggers (Cloudflare dashboard → Worker → Settings → Triggers, read-only). The corrective release has the
+   existing payment trigger `* * * * *`. The candidate adds `1-59/2 * * * *` for Workspace sync.
 2. Confirm the release migrations `0008`–`0010` are applied, using the release's scoped migration configuration (the
-   live database was bootstrapped manually and its general ledger lists `0001`–`0010` as pending; never apply the whole
-   directory): `npx wrangler d1 migrations list tcg-bookings-live --remote --config <scoped config>` (read-only).
+   live database was bootstrapped manually and the source directory also contains relay-only migrations):
+   `npx wrangler d1 migrations list tcg-bookings-live --remote --config <scoped config>` (read-only). Confirm that
+   `0011`/ `0012` are the only intended additions.
 3. Aggregate counts only (no personal data leaves the console):
    `SELECT status, COUNT(*), SUM(places) FROM bookings GROUP BY status;`
    `SELECT kind, COUNT(*) FROM hosted_bookings GROUP BY kind;`
@@ -61,42 +59,41 @@ Systems:
    `SELECT COUNT(*) FROM booking_legacy_dispositions;`
    `SELECT step, last_success_at, consecutive_failures FROM booking_schedule_health WHERE step = 'workspace';`
    Record the numbers; they are the reconciliation baseline in §4.
-4. Workspace: confirm production is at the migration before `0051` (neither `0051` nor `0052` applied), `CRM_ENABLED` state, and that
-   `EXT_BOOKINGS_ENABLED` and the token secrets are absent.
+4. Workspace: record the current migration ledger, exact deployed revision and `CRM_ENABLED` state. Confirm
+   `EXT_BOOKINGS_ENABLED` stays off until the live receiver is ready for protected reconciliation.
 
 ## 2. Backup and restore rehearsal (before any migration)
 
 1. Export both databases with D1 Time Travel bookmarks noted and an owner-held SQL export
    (`npx wrangler d1 export … --remote --output <owner-only path>`). Never commit exports.
-2. Rehearse on fresh local D1: apply the export, then the new migration (`0008` for bookings, `0051` for Workspace),
+2. Rehearse on fresh local D1: restore the export, then apply the scoped sender migrations `0011` and `0012` and
+   the pending Workspace migrations through `0056`,
    run the booking Worker tests and `node scripts/verify-rebirth-integration.mjs` against the restored copy, then restore
    the bookmark/export again and confirm row counts match §1.3.
-3. Workspace already has `scripts/prod-copy-rehearsal.mjs` for owner-exported copies; extend its migration list with
-   `0051` when the rehearsal is approved.
+3. Use `scripts/prod-copy-rehearsal.mjs` for owner-exported Workspace copies. Verify the rehearsal against the
+   exact deployable revisions and the current migration ledgers.
 
-## 3. Staged activation (each step separately approved)
+## 3. Staged activation under the applicable release authorisation
 
-1. **Workspace migrations and code** (switch stays off): deploy Workspace with `0051` and `0052` applied and
+1. **Workspace migrations and code** (switch stays off): deploy Workspace with the compatible migrations through `0056` applied and
    `EXT_BOOKINGS_ENABLED` unset. Verify `PUT /api/integrations/bookings` returns 404.
 2. **Credentials:** generate one random token (≥ 32 characters) **per environment, never the same value twice**
    (Workspace refuses every request while one secret serves two environments). Store it as the Workspace secret
    `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN` (or `_TEST_TOKEN`) and as the booking Worker secret `WORKSPACE_SYNC_TOKEN`. Never
    put it in a var, a file in Git, a log or chat.
-3. **Booking database migration:** none for this integration. Verify (§1.2) that the release applied `0008`.
-4. **Booking Worker:** none for this integration. Verify (§1.1) that the deployed version is the release and that
-   `WORKSPACE_SYNC_URL`/`WORKSPACE_SYNC_ENVIRONMENT` are unset. Do not deploy a Worker for Workspace.
+3. **Booking database migration:** verify §1.2, refresh the protected recovery point and apply only `0011` and `0012`.
+4. **Booking Worker:** deploy the verified sender candidate with `WORKSPACE_SYNC_URL` unset. Preserve production
+   bindings, custom domain and the payment cron. Verify booking and payment operation before adding the separate
+   Workspace trigger and recipient bindings.
 5. **Shadow synchronisation (test environment first):** point the sandbox booking Worker (`tcg-booking-sandbox`,
    `tcg-bookings-test`) at Workspace with `WORKSPACE_SYNC_ENVIRONMENT=test` and the test token, with
    `EXT_BOOKINGS_ENABLED=true` in Workspace. Verify in CRM → Bookings → Rebirth: counts, places, money per currency,
    hosted backfill, review lists, report completeness. Change the sandbox capacity and pause sales in the sandbox
-   booking admin with no booking change: Workspace shows the new capacity and "sales paused" within one Workspace slot
-   (up to about 65 minutes; event message). Plan the backfill: it sends one outbox row per slot, so N rows take about
-   N × 65 minutes under the one-minute trigger (50 bookings plus legacy rows and the event row: about 2.5 days; about
-   5 days under `*/2`). During the backfill the slot's
-   drift pass can reach the shared ceiling and record the step as deferred in `booking_schedule_health`; that is
-   expected and clears once the backfill is done (measured: 12 of 53 runs). Start the live shadow early enough that
-   the backfill finishes well before anyone relies on Workspace figures. Pause/resume once from the CRM and confirm the sandbox keeps taking test bookings. Confirm a
-   `WORKSPACE_SYNC_ENVIRONMENT=live` value on the sandbox Worker switches sync off with the leader warning.
+   booking admin with no booking change and verify that Workspace shows the new capacity and "sales paused" after
+   the event check and delivery. Measure oldest pending time, retry age and queue drain on the hosted triggers
+   under active payment work. Allow for separate snapshot and delivery turns and for reserved maintenance turns.
+   Pause and resume from CRM and confirm the sandbox keeps taking test bookings. Confirm that
+   `WORKSPACE_SYNC_ENVIRONMENT=live` on the sandbox switches sync off with the leader warning.
 6. **Live shadow:** set `WORKSPACE_SYNC_URL`, `WORKSPACE_SYNC_ENVIRONMENT=live` and the live token on `tcg-booking-live`.
    Keep CRM capabilities limited to the owner until §4 reconciles.
 7. **Map the event:** an account with `crm.configure` links `rebirth-2026-27` to the canonical Workspace Event record.
@@ -120,13 +117,12 @@ Differences are investigated in the booking admin; Workspace is never edited to 
 
 ## 5. Recovery and replay of missed updates
 
-- **Workspace was off, paused or failing:** nothing to do. Pending revisions stay in `booking_sync_outbox` and are
-  resent by later Workspace slots (rows retried after 5 minutes; failing rows sort last). The booking admin overview shows
-  pending and retrying counts to leaders. One pending row is sent per Workspace slot (about every 65 minutes); a failed
-  row waits at least 5 minutes and sorts after rows that have not failed.
-- **A booking changed without a revision bump:** the drift pass re-hashes up to 10 synced rows per slot and bumps the
-  ones that differ; a full pass over N bookings takes about N/10 slots (65 minutes each), and the bumped revision is
-  sent in a later slot.
+- **Workspace was off, paused or failing:** pending revisions stay in `booking_sync_outbox` and resume on later
+  delivery turns. The booking admin overview shows pending and retrying counts to leaders. Inspect the oldest
+  pending item and the most recent delivery before intervening. A failed revision rejoins behind older pending
+  work when its backoff ends.
+- **A booking changed without a revision bump:** the reserved drift turn checks synced rows and bumps revisions
+  where the source snapshot changed. Confirm the new revision arrives on a subsequent delivery turn.
 - **Resend everything:** booking admin → "TCG Workspace sync" → "Resend everything to Workspace" (leader only; audited).
 - **After restoring `tcg-bookings-live` from a backup:** revisions may restart below Workspace's. Read the highest stored
   revision from `GET /api/crm/read/external-bookings/report` (`maxRevision`) and enter it as the floor in "Resend
@@ -159,10 +155,11 @@ and appears in Workspace after the switch is released.
 
 ## 7. Rollback
 
-- Workspace: unset `EXT_BOOKINGS_ENABLED` (immediate). Keep migrations `0051` and `0052` and their tables (additive;
-  the CRM never writes ledger or booking rows from them). Dropping them is unnecessary and loses the revision log.
-- Booking Worker: unset `WORKSPACE_SYNC_URL`, or redeploy the previous version. Migration `0008` stays (additive; the
-  previous code ignores the new columns).
+- Workspace: unset `EXT_BOOKINGS_ENABLED` (immediate). Keep the additive Rebirth migrations and their tables;
+  the CRM never writes native ledger or booking rows from them. Dropping them loses the revision log.
+- Booking Worker: unset `WORKSPACE_SYNC_URL` or remove only the Workspace trigger. If code rollback is required,
+  restore the pinned previous Worker version and check the original payment trigger and bindings. Keep the
+  additive source migrations.
 - Nothing in Razorpay, Resend, Cloudflare Access or DNS changes in either direction.
 
 ## 7a. P6 shadow and activation checklist

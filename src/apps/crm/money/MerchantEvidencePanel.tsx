@@ -18,6 +18,7 @@ const kinds = {
 const sources = {
   native: 'CRM native',
   rebirth: 'Rebirth',
+  patron: 'Patron',
   unmatched: 'Unmatched · needs review',
   conflict: 'Conflicting matches · needs review',
 } satisfies Record<NonNullable<MerchantEvidenceFilter['source']>, string>;
@@ -110,6 +111,9 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
         <p className="break-all">{row.id}</p>
         {row.paymentId && row.paymentId !== row.id && <p className="break-all">Payment {row.paymentId}</p>}
         {row.reference && <p className="break-all">Reference {row.reference}</p>}
+        {row.settlementMatches?.map((id) => <p key={id} className="break-all">Provider settlement {id}</p>)}
+        {row.paymentLinkMatches?.map((id) => <p key={id} className="break-all">Payment link {id}</p>)}
+        {(row.paymentLinkMatches?.length ?? 0) > 1 && <p>Conflicting payment links · needs review</p>}
       </div>,
       sources[row.source],
       <div className="space-y-1">
@@ -160,9 +164,10 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
           <h3 id="crm-merchant-coverage" className="text-sm font-semibold">Sync coverage</h3>
           {!data.streams.length && <p>No scanning checkpoints recorded.</p>}
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {data.streams.map((stream) => (
+            {[...data.streams, ...(data.secondaryStreams ?? [])].map((stream) => (
               <li key={stream.kind} className="space-y-1">
-                <h4 className="font-semibold">{kinds[stream.kind]}</h4>
+                <h4 className="font-semibold">{stream.kind === 'settlement_recon' ? 'Settlement reconciliation'
+                  : stream.kind === 'payment_link' ? 'Payment links' : kinds[stream.kind]}</h4>
                 <dl>
                   <dt className="text-[var(--crm-text-muted)]">History starts</dt>
                   <dd>{stream.historyStart === null ? 'Not recorded' : <EvidenceTime value={stream.historyStart} />}</dd>
@@ -176,6 +181,25 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
             ))}
           </ul>
         </section>
+      )}
+
+      {data?.recentPaymentLinks && data.recentPaymentLinks.length > 0 && (
+        <details className="crm-panel p-4 text-xs">
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold">Recent payment links</summary>
+          <ul className="divide-y divide-[var(--crm-border)]">
+            {data.recentPaymentLinks.map((link) => (
+              <li key={link.id} className="space-y-1 py-3">
+                <p className="font-semibold">{link.id} · {link.status.replaceAll('_', ' ')}</p>
+                <dl className="grid grid-cols-2 gap-1">
+                  <dt>Link amount</dt><dd><EvidenceMoney amount={link.amountMinor} currency={link.currency} /></dd>
+                  <dt>Paid against link</dt><dd><EvidenceMoney amount={link.amountPaidMinor} currency={link.currency} /></dd>
+                  <dt>Partial payments</dt><dd>{link.acceptsPartial ? 'Allowed' : 'Unavailable'}</dd>
+                  <dt>Last observed</dt><dd><EvidenceTime value={link.observedAt} /></dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <form aria-label="Filter provider records" onSubmit={applyFilters} className="crm-panel flex flex-wrap items-end gap-3 p-4 text-xs">

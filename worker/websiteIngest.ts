@@ -40,6 +40,7 @@ import { stableJson } from '../shared/stablejson';
 import { fnv1a64hex, linkId } from '../shared/linkid';
 import { orderBetween } from '../shared/order';
 import { fieldsOf, type FieldDef } from '../shared/fields';
+import { PROVIDER_PAYMENT_ID_RE } from '../shared/crm/payments';
 import type { ViewConfig } from '../shared/views';
 import { markdownBlockPatch, markdownToBlocks, type MdBlock } from '../shared/markdown';
 import {
@@ -125,11 +126,20 @@ export const IngestBody = z
         edition: idLike(16),
         tx: optText(128),
         token_id: idLike(78),
+        payment_id: z.string().regex(PROVIDER_PAYMENT_ID_RE).optional(),
+        payment_environment: z.enum(['test', 'live']).optional(),
       })
       .optional(),
   })
   .superRefine((body, ctx) => {
     if (body.event.startsWith('patron.') && !body.patron) ctx.addIssue({ code: 'custom', path: ['patron'], message: 'patron events need patron' });
+    const patron = body.patron;
+    if ((patron?.payment_id || patron?.payment_environment) &&
+      (!patron.payment_id || !patron.payment_environment || body.v !== 2 || body.form_id !== 'patron' ||
+        (body.event !== 'patron.paid' && body.event !== 'patron.refund_needed') ||
+        body.id !== `${patron.application_id}:${body.event}`)) {
+      ctx.addIssue({ code: 'custom', path: ['patron', 'payment_id'], message: 'payment identity requires a complete Patron capture event' });
+    }
   });
 export type IngestBody = z.infer<typeof IngestBody>;
 
@@ -467,13 +477,20 @@ export async function ingestWebsiteEvent(env: Env, body: IngestBody, ctx: Ctx): 
   const bodyHash = await sha256Hex(stableJson(body));
   const recordId = websiteRecordId(body);
   const family = websiteFamily(body);
+  const paymentId = body.patron?.payment_id;
+  const paymentEnvironment = body.patron?.payment_environment;
   const reserve = await env.DB.batch([
     env.DB.prepare("INSERT OR IGNORE INTO website_ingest(event_id,body_hash,event,state,created_at) VALUES(?,?,?,'pending',?)").bind(body.id, bodyHash, body.event, now),
     env.DB.prepare('SELECT body_hash,state,result FROM website_ingest WHERE event_id=?').bind(body.id),
+    ...(paymentId ? [env.DB.prepare(`
+      SELECT 1 FROM crm_patron_payment_identities
+      WHERE environment=? AND (payment_id=? OR record_id=?) AND event_id<>?
+    `).bind(paymentEnvironment, paymentId, recordId, body.id)] : []),
   ]);
   const row = reserve[1]!.results[0] as { body_hash: string; state: string; result: string | null } | undefined;
   if (!row) return retryable('ingest_unavailable');
   if (row.body_hash !== bodyHash) return { status: 409, body: { ok: false, error: 'ingest_conflict' } };
+  if (reserve[2]?.results.length) return { status: 409, body: { ok: false, error: 'patron_payment_conflict' } };
   if (row.state === 'accepted' && row.result) {
     const result=JSON.parse(row.result) as Record<string,unknown>;
     const current=await env.DB.prepare("SELECT id FROM records WHERE id=? AND collection='tasks' AND json_extract(data,'$.boardId')=? AND space_id=? AND COALESCE(json_extract(data,'$.deleted'),0)=0").bind(result.recordId as string,grant.inbox_id,grant.space_id).first();
@@ -636,17 +653,6 @@ export async function ingestWebsiteEvent(env: Env, body: IngestBody, ctx: Ctx): 
     }
   }
 
-  const written = await applyChanges(env, sponsor, ops.map((o) => ({ ...o, patch:{...o.patch,...(o.patch.createdBy===null?{createdBy:sponsor}:{})}, ts: now })), {
-    serverTs: true,
-    atomic: true,
-    fences,
-    createOnly,
-    ...(expect.size ? { expect } : {}),
-    event: { source: 'website', ctx },
-  });
-  if (failed(written)) return retryable('write_failed');
-  pokeLive(env, ctx);
-
   // Admin notifications ride the durable outbox (processOutbox delivers them
   // through the notification kernel's fences), committed with the receipt.
   const notifications: NewNotification[] = admins.map((userId) => ({
@@ -662,11 +668,35 @@ export async function ingestWebsiteEvent(env: Env, body: IngestBody, ctx: Ctx): 
   }));
   const result = { ok: true, id: body.id, recordId: plan.recordId, action: plan.action, family, matchingStatus, ...(personId ? { personId } : {}) };
   const outboxId = `ev_web_${fnv1a64hex(body.id)}`;
-  await env.DB.batch([
-    websiteGrantFence(env,grant),
+  const receiptStatements = () => [
     env.DB.prepare('INSERT OR IGNORE INTO event_outbox(id,payload,created_at) VALUES(?,?,?)').bind(outboxId, JSON.stringify({ source: 'website', userId: sponsor, changesetId: null, applied: [], extra: [], notifications }), now),
     env.DB.prepare("UPDATE website_ingest SET state='accepted',record_id=?,result=?,updated_at=? WHERE event_id=?").bind(plan.recordId, JSON.stringify(result), Date.now(), body.id),
-  ]);
+  ];
+  const written = await applyChanges(env, sponsor, ops.map((o) => ({ ...o, patch:{...o.patch,...(o.patch.createdBy===null?{createdBy:sponsor}:{})}, ts: now })), {
+    serverTs: true,
+    atomic: true,
+    fences,
+    createOnly,
+    ...(expect.size ? { expect } : {}),
+    event: { source: 'website', ctx },
+    ...(paymentId ? { commit: () => [
+      env.DB.prepare(`
+        INSERT INTO crm_patron_payment_identities(environment,payment_id,record_id,event_id,event_kind,occurred_at)
+        VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING
+      `).bind(paymentEnvironment, paymentId, plan.recordId, body.id, body.event, Date.parse(body.occurred_at)),
+      env.DB.prepare(`
+        SELECT CASE WHEN EXISTS (
+          SELECT 1 FROM crm_patron_payment_identities
+          WHERE environment=? AND payment_id=? AND record_id=? AND event_id=?
+            AND EXISTS (SELECT 1 FROM website_ingest WHERE event_id=? AND state='pending')
+        ) THEN 1 ELSE json_extract('{','$') END
+      `).bind(paymentEnvironment, paymentId, plan.recordId, body.id, body.id),
+      ...receiptStatements(),
+    ] } : {}),
+  });
+  if (failed(written) || (paymentId && !written.committed)) return retryable('write_failed');
+  if (!paymentId) await env.DB.batch([websiteGrantFence(env,grant), ...receiptStatements()]);
+  pokeLive(env, ctx);
   scheduleOutbox(env, ctx, [outboxId]);
   return { status: 200, body: result };
 }
@@ -693,6 +723,12 @@ websiteIngestApi.post('/', async (c) => {
   if (!parsed.success) {
     // Paths and codes only: never echo visitor values back.
     return c.json({ ok: false, error: 'invalid_body', issues: parsed.error.issues.slice(0, 20).map((i) => ({ path: i.path.join('.'), code: i.code })) }, 400);
+  }
+  const paymentEnvironment = parsed.data.patron?.payment_environment;
+  if (paymentEnvironment) {
+    const configured = c.env.WEBSITE_PATRON_PAYMENT_ENVIRONMENT;
+    if (configured !== 'test' && configured !== 'live') return c.json({ ok: false, error: 'patron_payment_environment_unconfigured', retryable: true }, 503);
+    if (paymentEnvironment !== configured) return c.json({ ok: false, error: 'patron_payment_environment_mismatch' }, 403);
   }
   const outcome = await ingestWebsiteEvent(c.env, parsed.data, c.executionCtx);
   return c.json(outcome.body, outcome.status);
