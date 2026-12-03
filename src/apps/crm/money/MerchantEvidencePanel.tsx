@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Upload } from 'lucide-react';
 import {
   MerchantEvidenceFilterSchema,
   type MerchantEvidenceFilter,
   type MerchantEvidenceResponse,
+  type MerchantExportImportInput,
 } from '../../../../shared/crm/merchantEvidence';
 import { formatMinorMoney } from '../../../../shared/crm/operations';
-import { CrmTransportError, fetchMerchantEvidence } from '../api';
+import { CrmTransportError, fetchMerchantEvidence, importMerchantEvidenceCsv } from '../api';
 
 const kinds = {
   payment: 'Payment',
@@ -50,6 +51,72 @@ type EvidenceResult = { request: EvidenceRequest } & (
 export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; offline: boolean }) {
   const [request, setRequest] = useState<EvidenceRequest>({ filters: {}, cursors: [undefined] });
   const [result, setResult] = useState<EvidenceResult | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  async function handleExportImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (offline || importing) return;
+    const form = event.currentTarget;
+    const fd = new FormData(form);
+    const readFile = async (name: string) => {
+      const entry = fd.get(name);
+      if (!(entry instanceof File) || entry.size === 0) return undefined;
+      return entry.text();
+    };
+    setImporting(true);
+    setImportError(null);
+    setImportStatus('Importing protected Razorpay CSV exports…');
+    try {
+      const payload: MerchantExportImportInput = {
+        paymentsCsv: await readFile('paymentsCsv'),
+        refundsCsv: await readFile('refundsCsv'),
+        settlementsCsv: await readFile('settlementsCsv'),
+        settlementReconCsv: await readFile('settlementReconCsv'),
+        disputesCsv: await readFile('disputesCsv'),
+        paymentPagesCsv: await readFile('paymentPagesCsv'),
+        paymentLinksCsv: await readFile('paymentLinksCsv'),
+        timeZoneOffsetMinutes: Number(fd.get('timeZoneOffsetMinutes') ?? 330),
+      };
+      if (
+        !payload.paymentsCsv
+        && !payload.refundsCsv
+        && !payload.settlementsCsv
+        && !payload.settlementReconCsv
+        && !payload.disputesCsv
+        && !payload.paymentPagesCsv
+        && !payload.paymentLinksCsv
+      ) {
+        setImportStatus(null);
+        setImportError('Select at least one Razorpay CSV export file before importing.');
+        return;
+      }
+      const res = await importMerchantEvidenceCsv(payload);
+      const parts: string[] = [];
+      if (res.paymentsImported) parts.push(`${res.paymentsImported} payments`);
+      if (res.refundsImported) parts.push(`${res.refundsImported} refunds`);
+      if (res.settlementsImported) parts.push(`${res.settlementsImported} settlements`);
+      if (res.settlementReconImported) parts.push(`${res.settlementReconImported} settlement matches`);
+      if (res.disputesImported) parts.push(`${res.disputesImported} disputes`);
+      if (res.paymentPagesAttributed || res.paymentPagesUnresolved) {
+        parts.push(`${res.paymentPagesAttributed} payment page matches (${res.paymentPagesUnresolved} blank-ID rows preserved unresolved)`);
+      }
+      if (res.paymentLinksImported) parts.push(`${res.paymentLinksImported} payment links`);
+      setImportStatus(
+        parts.length
+          ? `Imported ${parts.join(', ')} with PII stripped and zero CRM ledger writes.`
+          : 'Import completed with zero new rows (PII stripped; zero CRM ledger writes).',
+      );
+      form.reset();
+      setRequest((previous) => ({ filters: previous.filters, cursors: [undefined] }));
+    } catch (error) {
+      setImportStatus(null);
+      setImportError(error instanceof CrmTransportError ? error.userMessage : 'Could not import Razorpay CSV export.');
+    } finally {
+      setImporting(false);
+    }
+  }
 
   useEffect(() => {
     if (offline) {
@@ -154,6 +221,11 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
           <p className="text-xs text-[var(--crm-text-muted)]">
             Provider evidence is read-only and separate from CRM ledger entries. Confirm bank receipts against bank evidence.
           </p>
+          {data?.mode === 'live' && (
+            <p className="text-xs text-[var(--crm-text-muted)]">
+              Live Mode updates use protected Razorpay Dashboard CSV exports (Partner OAuth read-only is unavailable on standard merchant accounts; payment-capable Basic Live API keys are refused by design).
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -164,6 +236,55 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
           <RefreshCw size={14} aria-hidden="true" /> Refresh evidence
         </button>
       </div>
+
+      {data && (
+        <details className="crm-panel p-4 text-xs">
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold">
+            Import protected Razorpay CSV export
+          </summary>
+          <form onSubmit={handleExportImport} className="mt-3 space-y-3">
+            <p className="text-[var(--crm-text-muted)]">
+              Upload one or more CSV reports downloaded directly from Razorpay Dashboard → Reports (without email delivery). Customer contact details, cards, notes, and custom form responses are stripped server-side; zero CRM ledger entries are written.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[
+                ['paymentsCsv', 'Payments CSV'],
+                ['refundsCsv', 'Refunds CSV'],
+                ['settlementsCsv', 'Settlements CSV'],
+                ['settlementReconCsv', 'Settlement Recon CSV'],
+                ['disputesCsv', 'Disputes CSV'],
+                ['paymentPagesCsv', 'Payment Pages CSV'],
+                ['paymentLinksCsv', 'Payment Links CSV'],
+              ].map(([name, label]) => (
+                <label key={name} className="block space-y-1">
+                  <span className="font-medium">{label}</span>
+                  <input
+                    type="file"
+                    name={name}
+                    accept=".csv,text/csv"
+                    disabled={offline || importing}
+                    className="crm-input min-h-11 w-full text-xs"
+                  />
+                </label>
+              ))}
+              <label className="block space-y-1">
+                <span className="font-medium">Report timezone</span>
+                <select name="timeZoneOffsetMinutes" defaultValue="330" disabled={offline || importing} className="crm-select min-h-11 w-full">
+                  <option value="330">Asia/Kolkata (UTC+05:30)</option>
+                  <option value="0">UTC (UTC+00:00)</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="submit" className="crm-btn-primary min-h-11" disabled={offline || importing}>
+                <Upload size={14} aria-hidden="true" /> {importing ? 'Importing…' : 'Import CSV export'}
+              </button>
+              {importStatus && <p role="status" className="text-[var(--crm-text-muted)]">{importStatus}</p>}
+              {importError && <p role="alert" className="text-[var(--crm-err-text)]">{importError}</p>}
+            </div>
+          </form>
+        </details>
+      )}
 
       {data && (
         <section aria-labelledby="crm-merchant-coverage" className="crm-panel space-y-3 p-4 text-xs">

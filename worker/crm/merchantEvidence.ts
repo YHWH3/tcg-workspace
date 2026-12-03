@@ -6,12 +6,16 @@ import {
   type MerchantEvidenceFilter,
   type MerchantEvidenceKind,
   type MerchantEvidenceResponse,
+  type MerchantEvidenceSummary,
+  type MerchantExportImportInput,
+  type MerchantExportImportResponse,
   type MerchantSecondaryStream,
 } from '../../shared/crm/merchantEvidence';
 import type { Env } from '../auth';
+import { importProtectedMerchantExport } from './merchantExports';
 import { fetchMerchantJson, merchantCredentials, merchantHistoryStart, merchantMode, type MerchantMode } from './merchantProvider';
 import { merchantSourceProgressStatement } from './merchantSources';
-import { finalizeCrmReadAuth, loadCrmReadContext } from './read';
+import { finalizeCrmReadAuth, loadCrmReadContext, type MCP_CRM_READER } from './read';
 
 const PATHS: Record<MerchantEvidenceKind, string> = {
   payment: 'payments', refund: 'refunds', settlement: 'settlements', dispute: 'disputes',
@@ -403,5 +407,141 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
     .map(({ accept_partial, ...link }) => ({ ...link, acceptsPartial: accept_partial === 1 }));
   const secondaryStreams = secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]);
   const body = { mode, streams, secondaryStreams, recentPaymentLinks, rows, nextCursor } satisfies MerchantEvidenceResponse;
+  return { status: 200, body } as const;
+}
+
+/**
+ * Owner-only protected Razorpay Dashboard CSV export import.
+ * Strictly strips PII, records non-PII stream checkpoints, and never posts to crm_ledger_entries.
+ */
+export async function importMerchantEvidenceExport(
+  env: Env,
+  actorId: string,
+  tokenHash: string,
+  input: MerchantExportImportInput,
+) {
+  const mode = merchantMode(env);
+  if (!mode) return UNAVAILABLE;
+  const auth = await loadCrmReadContext(env, actorId, tokenHash, 'crm.finance.read');
+  if (!auth.ok) return auth;
+  if (auth.actor.role !== 'owner') return FORBIDDEN;
+
+  const totalBytes = [
+    input.paymentsCsv,
+    input.refundsCsv,
+    input.settlementsCsv,
+    input.settlementReconCsv,
+    input.disputesCsv,
+    input.paymentPagesCsv,
+    input.paymentLinksCsv,
+  ].reduce((sum, s) => sum + (s ? s.length : 0), 0);
+  if (totalBytes > 2_000_000) {
+    return { status: 413, body: { error: 'export_too_large' } } as const;
+  }
+
+  let result;
+  try {
+    result = await importProtectedMerchantExport(env.DB, mode, {
+      ...input,
+      historyStartSec: merchantHistoryStart(env),
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'invalid_export_csv';
+    return { status: 400, body: { error: msg } } as const;
+  }
+
+  const lastAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { requiredCap: 'crm.finance.read' });
+  if (!lastAuth.ok) return lastAuth;
+  if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
+
+  const body: MerchantExportImportResponse = { mode, ...result };
+  return { status: 200, body } as const;
+}
+
+/**
+ * Owner-only consolidated merchant evidence summary in original currencies.
+ * Separated from CRM ledger entries and bank receipts; safe for owner-authorised MCP/Assistant reads.
+ */
+export async function readMerchantEvidenceSummary(env: Env, actorId: string, tokenHash: string | typeof MCP_CRM_READER) {
+  const mode = merchantMode(env);
+  if (!mode) return UNAVAILABLE;
+  const auth = await loadCrmReadContext(env, actorId, tokenHash, 'crm.finance.read');
+  if (!auth.ok) return auth;
+  if (auth.actor.role !== 'owner') return FORBIDDEN;
+
+  const [progress, secondary, byKindCurr, bySource, counts] = await env.DB.batch([
+    merchantProgressStatement(env.DB, mode),
+    merchantSourceProgressStatement(env.DB, mode),
+    env.DB.prepare(`WITH resolved AS (
+      SELECT e.kind, COALESCE(NULLIF(e.currency,'XXX'), NULLIF(p.currency,'XXX'), 'XXX') AS currency,
+        e.amount_minor, COALESCE(e.payment_captured, 0) AS payment_captured,
+        COALESCE(e.payment_refunded_minor, 0) AS payment_refunded_minor,
+        COALESCE(e.fee_minor, 0) AS fee_minor, COALESCE(e.tax_minor, 0) AS tax_minor
+      FROM crm_merchant_evidence e
+      LEFT JOIN crm_merchant_evidence p ON p.mode = e.mode AND p.kind = 'payment' AND p.id = e.payment_id
+      WHERE e.mode = ?
+    )
+    SELECT kind, currency, COUNT(*) AS count,
+      SUM(CASE WHEN kind = 'payment' AND payment_captured = 1 THEN 1 ELSE 0 END) AS capturedCount,
+      SUM(amount_minor) AS amountMinor,
+      SUM(payment_refunded_minor) AS refundedMinor,
+      SUM(fee_minor) AS feeMinor,
+      SUM(tax_minor) AS taxMinor
+    FROM resolved
+    GROUP BY kind, currency
+    ORDER BY kind, currency`).bind(mode),
+    env.DB.prepare(`WITH matched AS (
+      SELECT
+        EXISTS (SELECT 1 FROM crm_provider_payments pay JOIN crm_payment_accounts a ON a.id = pay.account_id
+          WHERE pay.provider = 'razorpay' AND pay.provider_payment_id = e.payment_id AND a.mode = e.mode) native_found,
+        EXISTS (SELECT 1 FROM crm_ext_payments x WHERE x.source_system = 'rebirth-booking' AND x.environment = e.mode
+          AND x.payment_ref = e.payment_id) rebirth_found,
+        EXISTS (SELECT 1 FROM crm_patron_payment_identities x
+          WHERE x.environment = e.mode AND x.payment_id = e.payment_id) patron_found
+      FROM crm_merchant_evidence e
+      WHERE e.mode = ?
+    )
+    SELECT CASE WHEN native_found + rebirth_found + patron_found > 1 THEN 'conflict'
+      WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth'
+      WHEN patron_found THEN 'patron' ELSE 'unmatched' END AS source,
+      COUNT(*) AS count
+    FROM matched GROUP BY source`).bind(mode),
+    env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM crm_merchant_payment_page_associations WHERE mode = ?) AS paymentPageAssociations,
+      (SELECT COUNT(*) FROM crm_merchant_payment_links WHERE mode = ?) AS paymentLinks,
+      (SELECT COUNT(*) FROM crm_merchant_settlement_associations WHERE mode = ?) AS settlementAssociations`).bind(mode, mode, mode),
+  ]);
+
+  const lastAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { requiredCap: 'crm.finance.read' });
+  if (!lastAuth.ok) return lastAuth;
+  if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
+
+  const sourceCounts = { native: 0, rebirth: 0, patron: 0, unmatched: 0, conflict: 0 };
+  for (const row of bySource.results as { source: keyof typeof sourceCounts; count: number }[]) {
+    if (row.source in sourceCounts) sourceCounts[row.source] = Number(row.count) || 0;
+  }
+  const cRow = (counts.results[0] as { paymentPageAssociations: number; paymentLinks: number; settlementAssociations: number } | undefined)
+    ?? { paymentPageAssociations: 0, paymentLinks: 0, settlementAssociations: 0 };
+
+  const body: MerchantEvidenceSummary = {
+    mode,
+    byKindAndCurrency: (byKindCurr.results as MerchantEvidenceSummary['byKindAndCurrency']).map((r) => ({
+      kind: r.kind,
+      currency: r.currency,
+      count: Number(r.count) || 0,
+      capturedCount: Number(r.capturedCount) || 0,
+      amountMinor: Number(r.amountMinor) || 0,
+      refundedMinor: Number(r.refundedMinor) || 0,
+      feeMinor: Number(r.feeMinor) || 0,
+      taxMinor: Number(r.taxMinor) || 0,
+    })),
+    bySource: sourceCounts,
+    paymentPageAssociations: Number(cRow.paymentPageAssociations) || 0,
+    paymentLinks: Number(cRow.paymentLinks) || 0,
+    settlementAssociations: Number(cRow.settlementAssociations) || 0,
+    streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
+    secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]),
+    note: 'Provider observations only in original currencies. Separate from CRM ledger entries and verified bank receipts.',
+  };
   return { status: 200, body } as const;
 }

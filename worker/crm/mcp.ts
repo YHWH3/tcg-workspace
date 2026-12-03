@@ -28,7 +28,7 @@ import {
 import { readCrmHome } from './applications';
 import { MCP_EXTERNAL_REPORT_BOOKING_LIMIT, readExternalEventReport, readRebirthPersonSummary, readRebirthPreArrivalSource, visibleIndicators } from './externalBookings';
 import { NATIVE_PAYMENT_LIST_LIMIT, readNativePayments } from './paymentReads';
-import { readMerchantCoverage } from './merchantEvidence';
+import { readMerchantCoverage, readMerchantEvidenceSummary } from './merchantEvidence';
 import type { CrmCommandPreviewPlan } from './previewExecutor';
 import { isCrmEnabled, type CrmActor } from './rules';
 import { mapFactRow, type FactRow } from './facts';
@@ -271,6 +271,25 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         refundStates: countBy(providerRefunds.map((row) => row.status)),
         openReviewKinds: countBy(reviews.filter((row) => row.status === 'open').map((row) => row.kind)),
         coverage: { limitPerList: NATIVE_PAYMENT_LIST_LIMIT, authorizedSample: true },
+        url: `${ctx.origin}/crm/money`,
+      });
+    },
+  );
+
+  server.registerTool(
+    'crm_merchant_evidence_summary',
+    {
+      description: 'Owner-only read-only summary of Razorpay merchant-wide evidence in original currencies, grouped by kind, currency, and source attribution (CRM-native, Rebirth, Patron, Unmatched, Conflict), plus Payment Page and settlement counts. Never exposes customer PII and remains separate from CRM ledger entries and verified bank receipts.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const outcome = await readMerchantEvidenceSummary(ctx.env, ctx.userId, MCP_CRM_READER);
+      if (outcome.status !== 200) {
+        return err(outcome.status === 404 ? 'crm_disabled' : 'crm_forbidden');
+      }
+      return txt({
+        ...outcome.body,
         url: `${ctx.origin}/crm/money`,
       });
     },

@@ -49,8 +49,8 @@ import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from '.
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
 import { createP5bPaymentCommandDefs } from './paymentCommands';
 import { readNativePayments } from './paymentReads';
-import { MerchantEvidenceFilterSchema } from '../../shared/crm/merchantEvidence';
-import { readMerchantEvidence } from './merchantEvidence';
+import { MerchantEvidenceFilterSchema, MerchantExportImportInputSchema } from '../../shared/crm/merchantEvidence';
+import { importMerchantEvidenceExport, readMerchantEvidence, readMerchantEvidenceSummary } from './merchantEvidence';
 import { CrmReportQuerySchema } from '../../shared/crm/reports';
 import { readCrmReports } from './reports';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
@@ -325,6 +325,21 @@ crmApi.get('/read/merchant-evidence', async (c) => {
   const filter = MerchantEvidenceFilterSchema.safeParse(c.req.query());
   if (!filter.success) return c.json({ error: 'invalid_filter' }, 400);
   const outcome = await readMerchantEvidence(c.env, user.id, user.tokenHash, filter.data);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/merchant-evidence/summary', async (c) => {
+  const user = c.get('user');
+  const outcome = await readMerchantEvidenceSummary(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.post('/merchant-evidence/import', async (c) => {
+  const user = c.get('user');
+  const raw = await c.req.json().catch(() => null);
+  const parsed = MerchantExportImportInputSchema.safeParse(raw);
+  if (!parsed.success) return c.json({ error: 'invalid_export_payload', detail: parsed.error.issues[0]?.message }, 400);
+  const outcome = await importMerchantEvidenceExport(c.env, user.id, user.tokenHash, parsed.data);
   return c.json(outcome.body, outcome.status);
 });
 

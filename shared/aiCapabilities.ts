@@ -86,7 +86,7 @@ export const CAPABILITIES: readonly Capability[] = [
   R('list_templates', 'templates'), W('create_from_template', 'templates'), W('install_template', 'templates'),
   // TCG CRM (read & proposal-only; outbound sending and access controls remain human-only)
   R('crm_find_people', 'crm'), R('crm_person_profile', 'crm'), R('crm_conversations', 'crm'), R('crm_home', 'crm'), R('crm_facts', 'crm'),
-  R('crm_operational_summary', 'crm'), R('crm_native_payments_summary', 'crm'), R('crm_external_bookings_report', 'crm'),
+  R('crm_operational_summary', 'crm'), R('crm_native_payments_summary', 'crm'), R('crm_external_bookings_report', 'crm'), R('crm_merchant_evidence_summary', 'crm'),
   P('crm_draft_message', 'crm'), P('crm_propose_triage', 'crm'), P('crm_propose_fact', 'crm'),
 ];
 

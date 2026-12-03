@@ -1,5 +1,10 @@
 import { afterEach, expect, it } from 'vitest';
-import { MerchantEvidenceResponseSchema } from '../shared/crm/merchantEvidence';
+import {
+  MerchantEvidenceResponseSchema,
+  MerchantEvidenceSummarySchema,
+  MerchantExportImportResponseSchema,
+} from '../shared/crm/merchantEvidence';
+import { openBridge } from '../worker/assistant/bridge';
 import { crmApi } from '../worker/crm';
 import {
   importProtectedMerchantExport,
@@ -103,4 +108,116 @@ it('imports protected Razorpay exports with strict PII stripping, exact Payment 
   ]);
   const failedRow = parsed.rows.find((r) => r.id === 'pay_LiveFailed1');
   expect(failedRow?.paymentPageMatches).toEqual([]);
+});
+
+it('enforces owner-only protected CSV import for all 7 Razorpay report types and owner-only MCP summary', async () => {
+  const { auth, db, env } = fixture = await openAuditFixture(
+    [
+      { id: 'owner', role: 'admin' },
+      { id: 'fin', role: 'admin' },
+    ],
+    {
+      CRM_ENABLED: 'true',
+      WORKSPACE_ENV: 'local-test',
+      CRM_MERCHANT_EVIDENCE_MODE: 'live',
+      CRM_MERCHANT_EVIDENCE_FROM: '2026-11-26',
+    },
+  );
+  await db.prepare(`UPDATE users SET workspace_role = 'owner' WHERE id = 'owner'`).run();
+  await db.prepare(`UPDATE users SET workspace_role = 'admin' WHERE id = 'fin'`).run();
+  await db.prepare(
+    `INSERT INTO crm_capability_grants (user_id, capability, scope, granted_by, granted_at, reason)
+     VALUES ('fin', 'crm.access', 'global', 'owner', 1, 'test'),
+            ('fin', 'crm.finance.read', 'global', 'owner', 1, 'test')`,
+  ).run();
+
+  const importBody = {
+    paymentsCsv: [
+      'id,amount,currency,status,order_id,captured,amount_refunded,fee,tax,email,contact,created_at',
+      'pay_LiveAll1,3750.00,INR,captured,order_All1,1,0,75.00,13.50,hidden@example.invalid,+919111111111,02/12/2026 09:32:00',
+    ].join('\n'),
+    refundsCsv: [
+      'id,payment_id,amount,currency,status,created_at',
+      'rfnd_LiveAll1,pay_LiveAll1,500.00,INR,processed,03/12/2026 10:00:00',
+    ].join('\n'),
+    settlementsCsv: [
+      'id,amount,currency,status,fees,tax,utr,created_at',
+      'setl_LiveAll1,3661.50,INR,processed,75.00,13.50,UTR123456789,03/12/2026 12:00:00',
+    ].join('\n'),
+    settlementReconCsv: [
+      'entity_id,settlement_id,payment_id',
+      'pay_LiveAll1,setl_LiveAll1,pay_LiveAll1',
+      'rfnd_LiveAll1,setl_LiveAll1,pay_LiveAll1',
+    ].join('\n'),
+    disputesCsv: [
+      'id,payment_id,amount,currency,status,created_at',
+      'disp_LiveAll1,pay_LiveAll1,3750.00,INR,open,03/12/2026 13:00:00',
+    ].join('\n'),
+    timeZoneOffsetMinutes: 330,
+  };
+
+  // Non-owner finance holder is refused on import and summary!
+  const nonOwnerImport = await crmApi.request(
+    '/merchant-evidence/import',
+    { method: 'POST', headers: { ...auth('fin'), 'Content-Type': 'application/json' }, body: JSON.stringify(importBody) },
+    env,
+    ctx,
+  );
+  expect(nonOwnerImport.status).toBe(403);
+  const nonOwnerSummary = await crmApi.request('/read/merchant-evidence/summary', { headers: auth('fin') }, env, ctx);
+  expect(nonOwnerSummary.status).toBe(403);
+
+  // Owner import succeeds with strict PII stripping, coverage checkpoints, and zero ledger writes
+  const ownerImport = await crmApi.request(
+    '/merchant-evidence/import',
+    { method: 'POST', headers: { ...auth('owner'), 'Content-Type': 'application/json' }, body: JSON.stringify(importBody) },
+    env,
+    ctx,
+  );
+  expect(ownerImport.status).toBe(200);
+  const importRes = MerchantExportImportResponseSchema.parse(await ownerImport.json());
+  expect(importRes).toMatchObject({
+    mode: 'live',
+    paymentsImported: 1,
+    refundsImported: 1,
+    settlementsImported: 1,
+    settlementReconImported: 2,
+    disputesImported: 1,
+  });
+  expect(await db.prepare('SELECT COUNT(*) c FROM crm_ledger_entries').first('c')).toBe(0);
+
+  // Owner HTTP summary returns original-currency totals + coverage checkpoints
+  const ownerSummaryRes = await crmApi.request('/read/merchant-evidence/summary', { headers: auth('owner') }, env, ctx);
+  expect(ownerSummaryRes.status).toBe(200);
+  const summary = MerchantEvidenceSummarySchema.parse(await ownerSummaryRes.json());
+  expect(summary.mode).toBe('live');
+  expect(summary.settlementAssociations).toBe(2);
+  expect(summary.byKindAndCurrency.find((r) => r.kind === 'payment' && r.currency === 'INR')).toMatchObject({
+    count: 1,
+    capturedCount: 1,
+    amountMinor: 375000,
+    feeMinor: 7500,
+    taxMinor: 1350,
+  });
+  expect(summary.streams.find((s) => s.kind === 'payment')?.lastSuccessAt).not.toBeNull();
+
+  // MCP/Assistant bridge: owner sees and calls crm_merchant_evidence_summary; non-owner finance admin does not
+  const finBridge = await openBridge(env, ctx, { userId: 'fin', userRole: 'admin', origin: 'https://example.test', provider: 'simulated', model: 'test' });
+  try {
+    expect((await finBridge.listTools()).some((t) => t.name === 'crm_merchant_evidence_summary')).toBe(false);
+    expect((await finBridge.call('crm_merchant_evidence_summary', {})).json).toMatchObject({ error: 'crm_forbidden' });
+  } finally {
+    await finBridge.close();
+  }
+
+  const ownerBridge = await openBridge(env, ctx, { userId: 'owner', userRole: 'admin', origin: 'https://example.test', provider: 'simulated', model: 'test' });
+  try {
+    expect((await ownerBridge.listTools()).some((t) => t.name === 'crm_merchant_evidence_summary')).toBe(true);
+    const mcpOut = await ownerBridge.call('crm_merchant_evidence_summary', {});
+    expect(mcpOut.ok).toBe(true);
+    expect(mcpOut.text).not.toMatch(/hidden@example|9111111111/i);
+    expect(mcpOut.json).toMatchObject({ mode: 'live', settlementAssociations: 2 });
+  } finally {
+    await ownerBridge.close();
+  }
 });

@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import {
   MerchantEvidenceResponseSchema,
+  MerchantExportImportResponseSchema,
   type MerchantEvidenceFilter,
   type MerchantEvidenceResponse,
+  type MerchantExportImportInput,
+  type MerchantExportImportResponse,
 } from '../../../shared/crm/merchantEvidence';
 import {
   CapabilityAuditPageSchema,
@@ -1366,6 +1369,45 @@ export function fetchMerchantEvidence(filters: MerchantEvidenceFilter): Promise<
   const q = qs.toString();
   // Merchant evidence can be disabled independently of CRM access.
   return fetchCrmRead(`/api/crm/read/merchant-evidence${q ? `?${q}` : ''}`, MerchantEvidenceResponseSchema, true);
+}
+
+export async function importMerchantEvidenceCsv(
+  input: MerchantExportImportInput,
+): Promise<MerchantExportImportResponse> {
+  const binding = captureCrmSessionBinding();
+  try {
+    const raw = await api<unknown>('/api/crm/merchant-evidence/import', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    assertSameSession(binding);
+    const parsed = MerchantExportImportResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new CrmTransportError({
+        kind: 'bad_response',
+        status: 200,
+        retryable: false,
+        userMessage: 'The server returned an unexpected response.',
+      });
+    }
+    assertSameSession(binding);
+    return parsed.data;
+  } catch (error) {
+    assertSameSession(binding);
+    if (error instanceof CrmTransportError) throw error;
+    const status = (error as { status?: number })?.status;
+    if (status === 404) {
+      throw new CrmTransportError({ kind: 'not_found', status, retryable: false, userMessage: 'Razorpay evidence is disabled for this environment.' });
+    }
+    if (status === 403) {
+      throw new CrmTransportError({ kind: 'forbidden', status, retryable: false, userMessage: 'Only the workspace owner can import Razorpay exports.' });
+    }
+    if (status === 401) {
+      throw new CrmTransportError({ kind: 'unauthenticated', status, retryable: false, userMessage: 'Your session expired. Sign in again to continue.' });
+    }
+    const detail = error instanceof Error ? error.message : 'Import failed. Verify the selected CSV files.';
+    throw new CrmTransportError({ kind: 'bad_response', status: status ?? 0, retryable: false, userMessage: detail });
+  }
 }
 
 export function createPaymentRequest(

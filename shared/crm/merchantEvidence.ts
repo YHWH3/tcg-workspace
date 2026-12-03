@@ -75,8 +75,87 @@ export const MerchantEvidenceFilterSchema = z.object({
   cursor: z.string().max(130).optional(),
 });
 
+const CsvTextSchema = z.string().max(1_000_000).optional();
+
+export const MerchantExportImportInputSchema = z.object({
+  paymentsCsv: CsvTextSchema,
+  refundsCsv: CsvTextSchema,
+  settlementsCsv: CsvTextSchema,
+  settlementReconCsv: CsvTextSchema,
+  disputesCsv: CsvTextSchema,
+  paymentPagesCsv: CsvTextSchema,
+  paymentLinksCsv: CsvTextSchema,
+  timeZoneOffsetMinutes: z.number().int().min(-720).max(840).default(330),
+}).refine(
+  (data) => Boolean(
+    data.paymentsCsv?.trim()
+    || data.refundsCsv?.trim()
+    || data.settlementsCsv?.trim()
+    || data.settlementReconCsv?.trim()
+    || data.disputesCsv?.trim()
+    || data.paymentPagesCsv?.trim()
+    || data.paymentLinksCsv?.trim(),
+  ),
+  { message: 'At least one Razorpay CSV export is required.' },
+);
+
+export const MerchantExportImportResponseSchema = z.object({
+  mode: z.enum(['test', 'live']),
+  paymentsImported: z.number().int().nonnegative(),
+  paymentsSkipped: z.number().int().nonnegative(),
+  paymentsSha256: z.string().nullable(),
+  refundsImported: z.number().int().nonnegative(),
+  refundsSkipped: z.number().int().nonnegative(),
+  refundsSha256: z.string().nullable(),
+  settlementsImported: z.number().int().nonnegative(),
+  settlementsSkipped: z.number().int().nonnegative(),
+  settlementsSha256: z.string().nullable(),
+  settlementReconImported: z.number().int().nonnegative(),
+  settlementReconSkipped: z.number().int().nonnegative(),
+  settlementReconSha256: z.string().nullable(),
+  disputesImported: z.number().int().nonnegative(),
+  disputesSkipped: z.number().int().nonnegative(),
+  disputesSha256: z.string().nullable(),
+  paymentPagesAttributed: z.number().int().nonnegative(),
+  paymentPagesUnresolved: z.number().int().nonnegative(),
+  paymentPageCount: z.number().int().nonnegative(),
+  paymentPagesSha256: z.string().nullable(),
+  paymentLinksImported: z.number().int().nonnegative(),
+  paymentLinksHasPaymentIdColumn: z.boolean().nullable(),
+  paymentLinksSha256: z.string().nullable(),
+});
+
+export const MerchantEvidenceSummarySchema = z.object({
+  mode: z.enum(['test', 'live']),
+  byKindAndCurrency: z.array(z.object({
+    kind: MerchantEvidenceKindSchema,
+    currency: CurrencySchema,
+    count: z.number().int().nonnegative(),
+    capturedCount: z.number().int().nonnegative(),
+    amountMinor: MinorSchema,
+    refundedMinor: MinorSchema,
+    feeMinor: MinorSchema,
+    taxMinor: MinorSchema,
+  })),
+  bySource: z.object({
+    native: z.number().int().nonnegative(),
+    rebirth: z.number().int().nonnegative(),
+    patron: z.number().int().nonnegative(),
+    unmatched: z.number().int().nonnegative(),
+    conflict: z.number().int().nonnegative(),
+  }),
+  paymentPageAssociations: z.number().int().nonnegative(),
+  paymentLinks: z.number().int().nonnegative(),
+  settlementAssociations: z.number().int().nonnegative(),
+  streams: MerchantEvidenceResponseSchema.shape.streams,
+  secondaryStreams: z.array(MerchantSecondaryStreamSchema),
+  note: z.string(),
+});
+
 export type MerchantEvidenceResponse = z.infer<typeof MerchantEvidenceResponseSchema>;
 export type MerchantEvidenceKind = z.infer<typeof MerchantEvidenceKindSchema>;
 export type MerchantEvidenceFilter = z.infer<typeof MerchantEvidenceFilterSchema>;
-
+export type MerchantExportImportInput = z.infer<typeof MerchantExportImportInputSchema>;
+export type MerchantExportImportResponse = z.infer<typeof MerchantExportImportResponseSchema>;
+export type MerchantEvidenceSummary = z.infer<typeof MerchantEvidenceSummarySchema>;
 export type MerchantSecondaryStream = z.infer<typeof MerchantSecondaryStreamSchema>;
