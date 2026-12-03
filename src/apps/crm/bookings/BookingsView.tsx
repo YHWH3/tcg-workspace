@@ -1670,7 +1670,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                               <input
                                 type="text"
                                 aria-label="Review note"
-                                className="crm-input min-h-11 flex-1"
+                                className="crm-input min-h-11 min-w-[12rem] flex-1"
                                 placeholder="Review note"
                                 value={screeningReviewNote}
                                 onChange={(e) => setScreeningReviewNote(e.target.value)}

@@ -155,13 +155,31 @@ function ReportsPage({ status }: { status: CrmStatus }) {
   }, [online, request, reload]);
 
   const report = online && !loading ? data?.reports.find((r) => r.id === selected) : undefined;
+  const statusAnnouncement = !online
+    ? 'Reconnect to load live reports.'
+    : loading
+      ? 'Loading reports…'
+      : error
+        ? `Report error: ${error}`
+        : report
+          ? `${labels[report.id]} loaded. ${
+              report.coverage === 'restricted'
+                ? 'This report requires finance access.'
+                : report.groups.length === 0
+                  ? 'No matching records.'
+                  : `${report.groups.length} ${report.groups.length === 1 ? 'section' : 'sections'} shown.`
+            }`
+          : '';
   return (
     <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[28px] font-semibold leading-tight tracking-tight">Reports</h1>
         {status.externalBookings && <Link to="/crm/bookings/external" className="crm-btn-secondary">Rebirth event reports <ArrowRight size={15} aria-hidden="true" /></Link>}
       </header>
-      {!online ? <p role="status" className="text-sm text-[var(--crm-text-muted)]">Reconnect to load live reports.</p> : (
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {statusAnnouncement}
+      </p>
+      {!online ? <p className="text-sm text-[var(--crm-text-muted)]">Reconnect to load live reports.</p> : (
         <>
           <div className="crm-panel flex min-w-0 flex-wrap items-end gap-3 p-4">
             <label className="grid min-w-0 gap-1 text-sm font-medium">
@@ -200,7 +218,7 @@ function ReportsPage({ status }: { status: CrmStatus }) {
             {data && !periodReport && !renewalReport && <p className="pb-2 text-sm text-[var(--crm-text-muted)]">Current snapshot</p>}
             {validation && <p role="alert" className="basis-full text-sm text-[var(--crm-err-text)]">{validation}</p>}
           </div>
-          {loading && <p role="status" className="text-sm text-[var(--crm-text-muted)]">Loading reports…</p>}
+          {loading && <p aria-hidden="true" className="text-sm text-[var(--crm-text-muted)]">Loading reports…</p>}
           {error && <div><p role="alert" className="text-sm text-[var(--crm-err-text)]">{error}</p><button type="button" className="crm-btn-secondary mt-2" onClick={() => setReload((value) => value + 1)}>Retry</button></div>}
           {report && <ReportResults key={`${report.id}:${data?.asOf}`} report={report} />}
         </>
