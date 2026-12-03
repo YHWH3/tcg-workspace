@@ -36,7 +36,7 @@ it('runs one bounded provider request per job and preserves exact metadata throu
   const fetch = vi.fn(async (url: URL, init: RequestInit) => {
     expect(url.origin).toBe('https://api.razorpay.com');
     expect(init.method).toBe('GET');
-    expect(url.searchParams.get('count')).toBe('10');
+    expect(url.searchParams.get('count')).toBe('5');
     if (url.pathname === '/v1/payment_links') {
       const created = dayOf(-1) / 1000;
       return Response.json({ payment_links: created >= Number(url.searchParams.get('from')) &&

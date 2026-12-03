@@ -3,7 +3,7 @@ import type { Env } from '../auth';
 import { fetchMerchantJson, merchantCredentials, merchantHistoryStart, type MerchantMode } from './merchantProvider';
 import { normalizeMerchantPaymentLinkPage } from './merchantMetadata';
 
-const PAGE = 10;
+const PAGE = 5;
 const DAY = 86400;
 const LEASE_MS = 30_000;
 const MAX_OFFSET = 1000;
