@@ -103,6 +103,12 @@ credential. The sandbox helper authenticates with a read-only provider request b
 CRM and Patron binding names. Configure separate webhook signing secrets and record provider delivery/replay evidence
 before accepting the shared merchant. The CRM payment transport remains off and the Patron sandbox is unrouted.
 
+The owner can place the original export in a private local directory and run `chmod 600` on that CSV. For Keychain,
+create a password item under the login keychain with the service name `TCG Razorpay Test Mode` and enter the Test Mode
+key ID and secret as a single value, separated by a colon. Only the pathname or service name is needed for handoff.
+If the original pair is unavailable, leave the existing Test Mode credential active and the rehearsal pending.
+Existing Razorpay sign-in and live settings stay in place.
+
 ## 5. Isolation
 
 Rebirth bookings (`crm_ext_*`) never enter these tables or the CRM ledger. Provider evidence without the CRM `cpl_`

@@ -22,6 +22,45 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 
 ---
 
+## Progressive production release — 3 December 2026
+
+A-32 records the approved O-17 privacy policy and O-23 quarantine retention. `80b3239` adds the CRM Home
+notice based on the current Workspace permissions configuration, operational review defaults and bounded
+quarantine housekeeping. Resolved Rebirth payloads and resolution free text become eligible for removal
+after 30 days. Structured audit evidence is retained and open items are marked for escalation after seven
+days. The review steps and legal-hold safeguards are in [CRM security](10-AI-MCP-SECURITY.md#10-privacy-and-retention)
+and the [Rebirth runbook](../integrations/rebirth-bookings-runbook.md#9-quarantine-retention-and-escalation).
+`2013d9a` adds accessible names to three restricted screening controls after the hosted axe check found an
+unnamed participant picker. Both commits leave the comprehensive `65121d7` evidence intact.
+
+| Scope | Verified state |
+|---|---|
+| CRM core | `2013d9a` is on the isolated staging origin, Worker `196042bd-0ba9-4989-83ff-455100d68192`. Hosted Chromium verified the privacy notice and A/B separation for canonical records and screening. Focused hosted axe and the three screening-control name assertions passed. Physical-device and human assistive-technology acceptance remains open under S0 §5.2. |
+| Reporting | Staging returned all 11 reports. Hosted tests verified A/B finance and canonical-record gating. Reporting activates with CRM core. |
+| Unified AI and MCP | Four real Codex CLI 0.172.0 sessions against isolated staging made genuine PKCE and dynamic registration connections. The 40 assertions passed across finance and non-finance read scopes, cross-space denial, revocation and the human-approval boundary. All fixture grants were revoked. The Worker modules are byte-identical on `80b3239` and `2013d9a`. No inference ran. The live legacy connector was left in place. |
+| CRM-native payments | Transport remains off. CRM and Patron test bindings are isolated. Owner provisioning of the original Razorpay Test Mode pair is required for real partial collection, replay, payment identity and cross-flow isolation checks. Preserve `273f5ce` without merging the Patron candidate into the website release. |
+
+- The latest protected production D1 export was taken at 14:25 IST, with the prior SHA-256 reproduced.
+  Exact executable `2013d9a` applied 53 pending migrations to a disposable copy (`0003` to `0056`), retained
+  all 219 legacy records and original field values, and restored the original backup. One owner and zero stored
+  attachment bytes were verified. Search and date backfills stayed within eight binding calls. See exact-copy
+  report `.artifacts/prod-copy-rehearsal/fd2671cd-984a-443d-8749-7de44cfa4ecb/report.json`. The hosted synthetic
+  Time Travel and undo drill from 2 December is retained below.
+- Targeted testing covers the 30-day cutoff, 25-row limit, open and other-source cases, scheduler, escalation
+  and idempotent replay after purge. Typecheck, build, preflight (17/17, 56 migration hashes) and the production
+  package dry run passed with CRM on and Rebirth intake, website intake, payments and hosted inference off.
+  A read-only production ledger check still lists all 53 pending migrations. The six changed-surface browser
+  checks passed on Chromium compact, Firefox tablet
+  and WebKit desktop. Reports are under `.artifacts/ux-lab/2026-12-03T09-06-41.383Z/` and
+  `.artifacts/ux-lab/2026-12-03T09-07-24.450Z/`. Earlier targeted failures are retained in `.artifacts/production-readiness/`.
+- The [hardware acceptance packet](../releases/hardware-acceptance.md#consolidated-p6-staging-session) is ready.
+  Exact stage results and device-session evidence template are under `.artifacts/production-readiness/hardware-p6-20261203/2013d9a/`.
+  Hosted synthetic approval tests covered denial before approval, one applied change, replay, undo and
+  cancellation. H01–H08 human observations remain unrecorded.
+- Production cutover requires an ingress freeze and a fresh recovery point, preserving the current D1, OAuth KV
+  and LiveRoom DO. Leave permission activation, public-form provider flows and optional hosted inference off at
+  this cutover. Native payments and Rebirth receiving are separately gated.
+
 ## P6 development checkpoint — 2 December 2026
 
 P6 continues `crm/p5-payments` from `537e326` with P5A-R `cdf037d` in ancestry.
