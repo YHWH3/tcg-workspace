@@ -299,6 +299,7 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
               </p>
               <p className="text-[var(--crm-text-muted)]">
                 Applied: {data.webhookStatus.appliedCount} · Duplicates skipped: {data.webhookStatus.duplicateCount}
+                {(data.webhookStatus.conflictCount ?? 0) > 0 && ` · Conflicting event IDs flagged: ${data.webhookStatus.conflictCount}`}
                 {data.webhookStatus.lastAppliedAt ? <> · Last applied: <EvidenceTime value={data.webhookStatus.lastAppliedAt} /></> : ' · No deliveries received yet'}
                 {data.webhookStatus.lastEventName ? ` (${data.webhookStatus.lastEventName})` : ''}
               </p>

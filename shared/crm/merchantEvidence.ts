@@ -55,6 +55,7 @@ export const MerchantWebhookStatusSchema = z.object({
   duplicateCount: z.number().int().nonnegative(),
   ignoredCount: z.number().int().nonnegative(),
   mismatchCount: z.number().int().nonnegative(),
+  conflictCount: z.number().int().nonnegative().optional(),
   limitations: z.array(z.string()),
 });
 

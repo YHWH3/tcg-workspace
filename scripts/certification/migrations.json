@@ -242,5 +242,9 @@
   {
     "name": "0061_crm_merchant_webhooks.sql",
     "sha256": "cc0f5f636d38161c71e0c56b4321bef837dbc25cec4b6c44428c749133e73ddf"
+  },
+  {
+    "name": "0062_crm_merchant_webhook_atomicity.sql",
+    "sha256": "44d5dabc14783564c9b9f162fba8d7aa86282e7eabdbf7d494fea44b64aafad0"
   }
 ]

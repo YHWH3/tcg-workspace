@@ -87,7 +87,7 @@ it('verifies observation-only Razorpay merchant webhooks across all 5 event fami
   expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_evidence WHERE id = 'pay_Foreign1'`).first('c')).toBe(0);
 
   // 3. Payment captured (signed with previous secret for zero-downtime rotation!) + PII stripped
-  const capturedRes = await sendSignedWebhook(env, 'live', prevSecret, 'evt_pay_cap_01', {
+  const capturedPayload = {
     entity: 'event',
     account_id: 'acc_U5IAPwIw2cJdKE',
     event: 'payment.captured',
@@ -112,18 +112,13 @@ it('verifies observation-only Razorpay merchant webhooks across all 5 event fami
         },
       },
     },
-  });
+  };
+  const capturedRes = await sendSignedWebhook(env, 'live', prevSecret, 'evt_pay_cap_01', capturedPayload);
   expect(capturedRes.status).toBe(200);
   expect(await capturedRes.json()).toMatchObject({ ok: true, status: 'applied', observed: 1 });
 
   // 4. Duplicate X-Razorpay-Event-Id -> deduplicated cleanly
-  const dupRes = await sendSignedWebhook(env, 'live', prevSecret, 'evt_pay_cap_01', {
-    entity: 'event',
-    account_id: 'acc_U5IAPwIw2cJdKE',
-    event: 'payment.captured',
-    created_at: 1796326000,
-    payload: { payment: { entity: { id: 'pay_WhCap1', amount: 375000, currency: 'INR', status: 'captured', captured: true } } },
-  });
+  const dupRes = await sendSignedWebhook(env, 'live', prevSecret, 'evt_pay_cap_01', capturedPayload);
   expect(dupRes.status).toBe(200);
   expect(await dupRes.json()).toMatchObject({ ok: true, duplicate: true });
 
@@ -246,4 +241,119 @@ it('verifies observation-only Razorpay merchant webhooks across all 5 event fami
     unmatchedProviderSettlements: 0,
   });
   expect(await db.prepare('SELECT COUNT(*) c FROM crm_ledger_entries').first('c')).toBe(0);
+});
+
+it('guarantees atomic rollback on mid-batch failure, concurrent duplicate safety, conflicting event ID isolation, and preservation of newer verified financial data', async () => {
+  const secret = 'whsec_atomic_test_0123456789abcdef';
+  const { db, env } = fixture = await openAuditFixture(
+    [{ id: 'owner', role: 'admin' }],
+    {
+      CRM_ENABLED: 'true',
+      WORKSPACE_ENV: 'local-test',
+      CRM_MERCHANT_EVIDENCE_MODE: 'live',
+      CRM_MERCHANT_EVIDENCE_FROM: '2026-11-26',
+      CRM_MERCHANT_WEBHOOK_ACCOUNT_ID: 'acc_U5IAPwIw2cJdKE',
+      CRM_MERCHANT_WEBHOOK_SECRET: secret,
+    },
+  );
+  await db.prepare(`UPDATE users SET workspace_role = 'owner' WHERE id = 'owner'`).run();
+
+  // 1. Failure between event receipt and observation persistence:
+  // Install a temporary BEFORE INSERT trigger on crm_merchant_evidence that aborts the observation write.
+  // Because event receipt and observation writes execute in ONE atomic db.batch(), the event row must NOT persist.
+  await db.prepare(
+    `CREATE TRIGGER test_fail_obs BEFORE INSERT ON crm_merchant_evidence
+     WHEN NEW.id = 'pay_FailOnce1'
+     BEGIN SELECT RAISE(ABORT, 'injected_observation_failure'); END`,
+  ).run();
+
+  const failPayload = {
+    entity: 'event',
+    account_id: 'acc_U5IAPwIw2cJdKE',
+    event: 'payment.captured',
+    created_at: 1796330000,
+    payload: {
+      payment: {
+        entity: { id: 'pay_FailOnce1', amount: 375000, currency: 'INR', status: 'captured', captured: true, fee: 7500, tax: 1350, created_at: 1796329900 },
+      },
+    },
+  };
+  const failedAttempt = await sendSignedWebhook(env, 'live', secret, 'evt_fail_retry_01', failPayload);
+  expect(failedAttempt.status).toBe(500);
+
+  // Atomic rollback guarantee: neither event nor observation was partially committed!
+  expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_webhook_events WHERE event_key = 'evt_fail_retry_01'`).first('c')).toBe(0);
+  expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_evidence WHERE id = 'pay_FailOnce1'`).first('c')).toBe(0);
+
+  // Remove injected fault; Razorpay's retry with the exact same X-Razorpay-Event-Id now succeeds cleanly!
+  await db.prepare('DROP TRIGGER test_fail_obs').run();
+  const recovered = await sendSignedWebhook(env, 'live', secret, 'evt_fail_retry_01', failPayload);
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({ ok: true, status: 'applied', observed: 1 });
+  expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_evidence WHERE id = 'pay_FailOnce1'`).first('c')).toBe(1);
+
+  // 2. Concurrent duplicate deliveries with the same X-Razorpay-Event-Id
+  const concPayload = {
+    entity: 'event',
+    account_id: 'acc_U5IAPwIw2cJdKE',
+    event: 'payment.captured',
+    created_at: 1796330100,
+    payload: {
+      payment: {
+        entity: { id: 'pay_Conc1', amount: 500000, currency: 'INR', status: 'captured', captured: true, fee: 10000, tax: 1800, created_at: 1796330050 },
+      },
+    },
+  };
+  const [r1, r2] = await Promise.all([
+    sendSignedWebhook(env, 'live', secret, 'evt_conc_01', concPayload),
+    sendSignedWebhook(env, 'live', secret, 'evt_conc_01', concPayload),
+  ]);
+  expect(r1.status).toBe(200);
+  expect(r2.status).toBe(200);
+  const bodies = [await r1.json(), await r2.json()] as Record<string, unknown>[];
+  expect(bodies.filter((b) => b.status === 'applied')).toHaveLength(1);
+  expect(bodies.filter((b) => b.duplicate === true)).toHaveLength(1);
+  expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_evidence WHERE id = 'pay_Conc1'`).first('c')).toBe(1);
+
+  // 3. Conflicting payload reusing the same X-Razorpay-Event-Id must NOT alter the original verified observation
+  const conflictRes = await sendSignedWebhook(env, 'live', secret, 'evt_conc_01', {
+    entity: 'event',
+    account_id: 'acc_U5IAPwIw2cJdKE',
+    event: 'payment.captured',
+    created_at: 1796330999,
+    payload: {
+      payment: {
+        entity: { id: 'pay_Conc1', amount: 100, currency: 'INR', status: 'failed', captured: false, created_at: 1796330050 },
+      },
+    },
+  });
+  expect(conflictRes.status).toBe(200);
+  expect(await conflictRes.json()).toMatchObject({ ok: false, accepted: false, error: 'conflicting_event_id' });
+  expect(await db.prepare(`SELECT amount_minor, status, payment_captured FROM crm_merchant_evidence WHERE id = 'pay_Conc1'`).first()).toEqual({
+    amount_minor: 500000,
+    status: 'captured',
+    payment_captured: 1,
+  });
+  expect(await db.prepare(`SELECT COUNT(*) c FROM crm_merchant_webhook_conflicts WHERE event_key = 'evt_conc_01'`).first('c')).toBe(1);
+
+  // 4. Out-of-order older event with stale fees/amount must preserve newer verified financial info
+  const staleRes = await sendSignedWebhook(env, 'live', secret, 'evt_stale_fees_01', {
+    entity: 'event',
+    account_id: 'acc_U5IAPwIw2cJdKE',
+    event: 'payment.authorized',
+    created_at: 1796330060, // earlier than 1796330100
+    payload: {
+      payment: {
+        entity: { id: 'pay_Conc1', amount: 499900, currency: 'INR', status: 'authorized', captured: false, fee: 0, tax: 0, created_at: 1796330050 },
+      },
+    },
+  });
+  expect(staleRes.status).toBe(200);
+  expect(await db.prepare(`SELECT amount_minor, status, payment_captured, fee_minor, tax_minor FROM crm_merchant_evidence WHERE id = 'pay_Conc1'`).first()).toEqual({
+    amount_minor: 500000,
+    status: 'captured',
+    payment_captured: 1,
+    fee_minor: 10000,
+    tax_minor: 1800,
+  });
 });

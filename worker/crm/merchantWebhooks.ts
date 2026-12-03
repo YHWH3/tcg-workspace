@@ -417,11 +417,12 @@ export async function readMerchantWebhookStatus(env: Env, mode: MerchantMode): P
     duplicate_count: number;
     ignored_count: number;
     mismatch_count: number;
+    conflict_count?: number;
   } | null = null;
   try {
     row = await env.DB.prepare(
       `SELECT account_id, enabled_since, last_received_at, last_applied_at, last_event_name,
-        applied_count, duplicate_count, ignored_count, mismatch_count
+        applied_count, duplicate_count, ignored_count, mismatch_count, conflict_count
        FROM crm_merchant_webhook_state WHERE mode = ?`,
     ).bind(mode).first();
   } catch {
@@ -438,6 +439,7 @@ export async function readMerchantWebhookStatus(env: Env, mode: MerchantMode): P
     duplicateCount: Number(row?.duplicate_count ?? 0),
     ignoredCount: Number(row?.ignored_count ?? 0),
     mismatchCount: Number(row?.mismatch_count ?? 0),
+    conflictCount: Number(row?.conflict_count ?? 0),
     limitations: MERCHANT_WEBHOOK_LIMITATIONS,
   };
 }
@@ -519,35 +521,28 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
   }
 
   const outcomeStatus = normalized.entityKind === 'other' ? 'ignored' : 'applied';
-  const inserted = await env.DB.prepare(
-    `INSERT OR IGNORE INTO crm_merchant_webhook_events
-      (mode, event_key, event_name, account_id, entity_kind, entity_id, event_created_at, received_at, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    mode,
-    eventKey,
-    normalized.eventName,
-    normalized.accountId,
-    normalized.entityKind,
-    normalized.entityId,
-    normalized.eventCreatedAtMs,
-    now,
-    outcomeStatus,
-  ).run();
-
-  if ((inserted.meta?.changes ?? 0) === 0) {
-    await env.DB.prepare(
-      `INSERT INTO crm_merchant_webhook_state
-        (mode, account_id, enabled_since, last_received_at, duplicate_count)
-       VALUES (?, ?, ?, ?, 1)
-       ON CONFLICT(mode) DO UPDATE SET
-         last_received_at = excluded.last_received_at,
-         duplicate_count = duplicate_count + 1`,
-    ).bind(mode, cfg.accountId, now, now).run();
-    return c.json({ ok: true, duplicate: true, eventKey }, 200);
-  }
-
-  const stmts: D1PreparedStatement[] = [];
+  const attemptId = crypto.randomUUID();
+  const stmts: D1PreparedStatement[] = [
+    // Statement 0: atomically claim (mode, event_key) in the SAME transaction as every observation write.
+    // If any observation statement fails, D1 rolls back the entire batch so retries re-process cleanly.
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO crm_merchant_webhook_events
+        (mode, event_key, event_name, account_id, entity_kind, entity_id, event_created_at, received_at, status, body_hash, attempt_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      mode,
+      eventKey,
+      normalized.eventName,
+      normalized.accountId,
+      normalized.entityKind,
+      normalized.entityId,
+      normalized.eventCreatedAtMs,
+      now,
+      outcomeStatus,
+      bodyHash,
+      attemptId,
+    ),
+  ];
 
   for (const obs of normalized.observations) {
     stmts.push(
@@ -555,7 +550,12 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
         `INSERT INTO crm_merchant_evidence (
           mode, kind, id, payment_id, status, currency, amount_minor, payment_captured, payment_refunded_minor,
           fee_minor, tax_minor, fee_currency, base_amount_minor, base_currency, reference, created_at, observed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM crm_merchant_webhook_events
+          WHERE mode = ? AND event_key = ? AND attempt_id = ?
+        )
         ON CONFLICT(mode, kind, id) DO UPDATE SET
           payment_id = COALESCE(excluded.payment_id, payment_id),
           status = CASE
@@ -576,11 +576,26 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
             WHEN excluded.payment_refunded_minor IS NULL THEN crm_merchant_evidence.payment_refunded_minor
             ELSE MAX(crm_merchant_evidence.payment_refunded_minor, excluded.payment_refunded_minor)
           END,
-          fee_minor = COALESCE(excluded.fee_minor, fee_minor),
-          tax_minor = COALESCE(excluded.tax_minor, tax_minor),
-          fee_currency = COALESCE(excluded.fee_currency, fee_currency),
-          base_amount_minor = COALESCE(excluded.base_amount_minor, base_amount_minor),
-          base_currency = COALESCE(excluded.base_currency, base_currency),
+          fee_minor = CASE
+            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.fee_minor, fee_minor)
+            ELSE COALESCE(fee_minor, excluded.fee_minor)
+          END,
+          tax_minor = CASE
+            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.tax_minor, tax_minor)
+            ELSE COALESCE(tax_minor, excluded.tax_minor)
+          END,
+          fee_currency = CASE
+            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.fee_currency, fee_currency)
+            ELSE COALESCE(fee_currency, excluded.fee_currency)
+          END,
+          base_amount_minor = CASE
+            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.base_amount_minor, base_amount_minor)
+            ELSE COALESCE(base_amount_minor, excluded.base_amount_minor)
+          END,
+          base_currency = CASE
+            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.base_currency, base_currency)
+            ELSE COALESCE(base_currency, excluded.base_currency)
+          END,
           reference = COALESCE(excluded.reference, reference),
           observed_at = MAX(crm_merchant_evidence.observed_at, excluded.observed_at)`,
       ).bind(
@@ -601,6 +616,9 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
         obs.reference,
         obs.createdAt,
         obs.observedAt,
+        mode,
+        eventKey,
+        attemptId,
       ),
     );
   }
@@ -612,7 +630,12 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
         `INSERT INTO crm_merchant_payment_links (
           mode, id, status, currency, amount_minor, amount_paid_minor, accept_partial,
           first_min_partial_minor, native_reference, order_id, payment_ids, created_at, expires_at, observed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM crm_merchant_webhook_events
+          WHERE mode = ? AND event_key = ? AND attempt_id = ?
+        )
         ON CONFLICT(mode, id) DO UPDATE SET
           status = CASE WHEN excluded.observed_at >= crm_merchant_payment_links.observed_at THEN excluded.status ELSE status END,
           amount_paid_minor = MAX(crm_merchant_payment_links.amount_paid_minor, excluded.amount_paid_minor),
@@ -633,6 +656,9 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
         l.createdAt,
         l.expiresAt,
         l.observedAt,
+        mode,
+        eventKey,
+        attemptId,
       ),
     );
   }
@@ -641,8 +667,19 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
     stmts.push(
       env.DB.prepare(
         `INSERT OR IGNORE INTO crm_merchant_payment_link_associations (mode, payment_id, link_id)
-         VALUES (?, ?, ?)`,
-      ).bind(mode, normalized.paymentLinkAssociation.paymentId, normalized.paymentLinkAssociation.linkId),
+         SELECT ?, ?, ?
+         WHERE EXISTS (
+           SELECT 1 FROM crm_merchant_webhook_events
+           WHERE mode = ? AND event_key = ? AND attempt_id = ?
+         )`,
+      ).bind(
+        mode,
+        normalized.paymentLinkAssociation.paymentId,
+        normalized.paymentLinkAssociation.linkId,
+        mode,
+        eventKey,
+        attemptId,
+      ),
     );
   }
 
@@ -651,29 +688,71 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
       env.DB.prepare(
         `INSERT INTO crm_merchant_webhook_state
           (mode, account_id, enabled_since, last_received_at, last_applied_at, last_event_name, applied_count)
-         VALUES (?, ?, ?, ?, ?, ?, 1)
+         SELECT ?, ?, ?, ?, ?, ?, 1
+         WHERE EXISTS (
+           SELECT 1 FROM crm_merchant_webhook_events
+           WHERE mode = ? AND event_key = ? AND attempt_id = ?
+         )
          ON CONFLICT(mode) DO UPDATE SET
            account_id = excluded.account_id,
            last_received_at = excluded.last_received_at,
            last_applied_at = excluded.last_applied_at,
            last_event_name = excluded.last_event_name,
            applied_count = applied_count + 1`,
-      ).bind(mode, cfg.accountId, now, now, now, normalized.eventName),
+      ).bind(mode, cfg.accountId, now, now, now, normalized.eventName, mode, eventKey, attemptId),
     );
   } else {
     stmts.push(
       env.DB.prepare(
         `INSERT INTO crm_merchant_webhook_state
           (mode, account_id, enabled_since, last_received_at, last_event_name, ignored_count)
-         VALUES (?, ?, ?, ?, ?, 1)
+         SELECT ?, ?, ?, ?, ?, 1
+         WHERE EXISTS (
+           SELECT 1 FROM crm_merchant_webhook_events
+           WHERE mode = ? AND event_key = ? AND attempt_id = ?
+         )
          ON CONFLICT(mode) DO UPDATE SET
            last_received_at = excluded.last_received_at,
            last_event_name = excluded.last_event_name,
            ignored_count = ignored_count + 1`,
-      ).bind(mode, cfg.accountId, now, now, normalized.eventName),
+      ).bind(mode, cfg.accountId, now, now, normalized.eventName, mode, eventKey, attemptId),
     );
   }
 
-  await env.DB.batch(stmts);
+  const batchResults = await env.DB.batch(stmts);
+  const claimed = (batchResults[0]?.meta?.changes ?? 0) > 0;
+  if (!claimed) {
+    const existing = await env.DB.prepare(
+      `SELECT body_hash FROM crm_merchant_webhook_events WHERE mode = ? AND event_key = ?`,
+    ).bind(mode, eventKey).first<{ body_hash: string | null }>();
+    if (existing?.body_hash && existing.body_hash !== bodyHash) {
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO crm_merchant_webhook_conflicts
+            (mode, event_key, existing_hash, conflicting_hash, event_name, received_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        ).bind(mode, eventKey, existing.body_hash, bodyHash, normalized.eventName, now),
+        env.DB.prepare(
+          `INSERT INTO crm_merchant_webhook_state
+            (mode, account_id, enabled_since, last_received_at, conflict_count)
+           VALUES (?, ?, ?, ?, 1)
+           ON CONFLICT(mode) DO UPDATE SET
+             last_received_at = excluded.last_received_at,
+             conflict_count = conflict_count + 1`,
+        ).bind(mode, cfg.accountId, now, now),
+      ]);
+      return c.json({ ok: false, accepted: false, error: 'conflicting_event_id', eventKey }, 200);
+    }
+    await env.DB.prepare(
+      `INSERT INTO crm_merchant_webhook_state
+        (mode, account_id, enabled_since, last_received_at, duplicate_count)
+       VALUES (?, ?, ?, ?, 1)
+       ON CONFLICT(mode) DO UPDATE SET
+         last_received_at = excluded.last_received_at,
+         duplicate_count = duplicate_count + 1`,
+    ).bind(mode, cfg.accountId, now, now).run();
+    return c.json({ ok: true, duplicate: true, eventKey }, 200);
+  }
+
   return c.json({ ok: true, status: outcomeStatus, eventKey, observed: normalized.observations.length }, 200);
 });
