@@ -376,7 +376,11 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
       (SELECT json_group_array(link_id) FROM (
         SELECT link_id FROM crm_merchant_payment_link_associations l
         WHERE l.mode = classified.mode AND l.payment_id = classified.payment_id ORDER BY link_id LIMIT 10
-      )) payment_link_matches
+      )) payment_link_matches,
+      (SELECT json_group_array(json_object('pageId', payment_page_id, 'pageTitle', page_title, 'itemName', item_name)) FROM (
+        SELECT payment_page_id, page_title, item_name FROM crm_merchant_payment_page_associations pp
+        WHERE pp.mode = classified.mode AND pp.payment_id = classified.payment_id ORDER BY payment_page_id, item_name LIMIT 10
+      )) payment_page_matches
     FROM classified ${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''}
     ORDER BY created_at DESC, kind DESC, id DESC LIMIT ?`).bind(...bindings, LIST_LIMIT + 1),
   ]);
@@ -385,10 +389,11 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
   if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
 
   const streams = merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']);
-  const rows = (page.results as (MerchantEvidenceResponse['rows'][number] & { payment_captured: number | null; settlement_matches: string; payment_link_matches: string })[])
-    .slice(0, LIST_LIMIT).map(({ payment_captured, settlement_matches, payment_link_matches, ...row }) => ({
+  const rows = (page.results as (MerchantEvidenceResponse['rows'][number] & { payment_captured: number | null; settlement_matches: string; payment_link_matches: string; payment_page_matches: string })[])
+    .slice(0, LIST_LIMIT).map(({ payment_captured, settlement_matches, payment_link_matches, payment_page_matches, ...row }) => ({
       settlementMatches: JSON.parse(settlement_matches) as string[],
       paymentLinkMatches: JSON.parse(payment_link_matches) as string[],
+      paymentPageMatches: JSON.parse(payment_page_matches) as NonNullable<MerchantEvidenceResponse['rows'][number]['paymentPageMatches']>,
       ...row, paymentCaptured: payment_captured === null ? null : payment_captured === 1,
     }));
   const last = rows.at(-1);

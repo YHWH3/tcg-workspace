@@ -115,6 +115,11 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
         {(row.settlementMatches?.length ?? 0) > 1 && <p>Multiple provider settlements · needs review</p>}
         {row.paymentLinkMatches?.map((id) => <p key={id} className="break-all">Payment link {id}</p>)}
         {(row.paymentLinkMatches?.length ?? 0) > 1 && <p>Conflicting payment links · needs review</p>}
+        {row.paymentPageMatches?.map((pp) => (
+          <p key={`${pp.pageId}:${pp.itemName}`} className="break-all">
+            Payment page {pp.pageId}{pp.pageTitle ? ` · ${pp.pageTitle}` : ''}{pp.itemName ? ` (${pp.itemName})` : ''}
+          </p>
+        ))}
       </div>,
       sources[row.source],
       <div className="space-y-1">

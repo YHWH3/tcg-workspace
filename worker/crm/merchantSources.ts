@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import type { Env } from '../auth';
 import { fetchMerchantJson, merchantCredentials, merchantHistoryStart, type MerchantMode } from './merchantProvider';
-import { normalizeMerchantPaymentLinkPage } from './merchantMetadata';
+import { normalizeMerchantPaymentLinkDetail, normalizeMerchantPaymentLinkPage } from './merchantMetadata';
 
 const PAGE = 5;
 const DAY = 86400;
 const LEASE_MS = 30_000;
 const MAX_OFFSET = 1000;
+const SLOT_INTERVAL_MS = 180_000;
 const RECENT_INTERVAL_MS = 6 * 60 * 60_000;
 const KINDS = ['settlement_recon', 'payment_link'] as const;
 type SourceKind = typeof KINDS[number];
@@ -59,6 +60,46 @@ function sourceWindow(job: SourceJob, seed: number, cutoff: number) {
   return { from: start, to: job.window_end ?? start + DAY - 1 };
 }
 
+async function refreshOlderPaymentLink(env: Env, mode: MerchantMode, fingerprint: string, key: string, now: number) {
+  const row = await env.DB.prepare(`SELECT id FROM crm_merchant_payment_links
+    WHERE mode = ? AND created_at < ? AND status IN ('created', 'partially_paid') AND observed_at <= ?
+      AND EXISTS (SELECT 1 FROM crm_merchant_evidence_source WHERE mode = ? AND credential_fingerprint = ?)
+    ORDER BY observed_at ASC, id ASC LIMIT 1`)
+    .bind(mode, now - 14 * DAY * 1000, now - RECENT_INTERVAL_MS, mode, fingerprint)
+    .first<{ id: string }>();
+  if (!row) return false;
+  const url = new URL(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(row.id)}`);
+  const answer = await fetchMerchantJson(url, key);
+  const detail = answer.error ? null : normalizeMerchantPaymentLinkDetail(answer.body, row.id, now);
+  if (!detail) {
+    await env.DB.prepare(`UPDATE crm_merchant_payment_links SET observed_at = ?
+      WHERE mode = ? AND id = ? AND observed_at <= ?`)
+      .bind(now, mode, row.id, now).run();
+    return true;
+  }
+  const sourceGuard = `EXISTS (SELECT 1 FROM crm_merchant_evidence_source WHERE mode = ? AND credential_fingerprint = ?)`;
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(`UPDATE crm_merchant_payment_links SET
+      status = ?, amount_paid_minor = ?, order_id = COALESCE(?, order_id),
+      payment_ids = ?, expires_at = COALESCE(?, expires_at), observed_at = ?
+      WHERE mode = ? AND id = ? AND observed_at <= ? AND ${sourceGuard}`)
+      .bind(
+        detail.status, detail.amountPaidMinor, detail.orderId,
+        JSON.stringify(detail.paymentIds), detail.expiresAt, now,
+        mode, detail.id, now, mode, fingerprint,
+      ),
+  ];
+  if (detail.paymentIds.length > 0) {
+    stmts.push(
+      env.DB.prepare(`INSERT OR IGNORE INTO crm_merchant_payment_link_associations
+        SELECT ?, payment.value, ? FROM json_each(?) payment WHERE ${sourceGuard}`)
+        .bind(mode, detail.id, JSON.stringify(detail.paymentIds), mode, fingerprint),
+    );
+  }
+  await env.DB.batch(stmts);
+  return true;
+}
+
 export async function runMerchantSourceSweep(env: Env, scheduledTime: number, now = Date.now()) {
   const credential = await merchantCredentials(env);
   const start = merchantHistoryStart(env);
@@ -66,6 +107,11 @@ export async function runMerchantSourceSweep(env: Env, scheduledTime: number, no
   const { mode, key, fingerprint } = credential;
   const cutoff = Math.floor(now / 1000) - 120;
   if (start > cutoff) return;
+  // Reserve 1/4 of secondary slots for older unresolved payment link detail refresh.
+  // A vacant watch slot falls straight through to normal history/recent scanning.
+  if (Math.floor(now / SLOT_INTERVAL_MS) % 4 === 0 && await refreshOlderPaymentLink(env, mode, fingerprint, key, now)) {
+    return;
+  }
   const token = crypto.randomUUID();
   const [,, lease] = await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO crm_merchant_evidence_source (mode, credential_fingerprint) VALUES (?,?)`)

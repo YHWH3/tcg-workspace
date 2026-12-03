@@ -26,6 +26,11 @@ export const MerchantEvidenceRowSchema = z.object({
   reference: IdentifierSchema.nullable(),
   settlementMatches: z.array(IdentifierSchema).optional(),
   paymentLinkMatches: z.array(IdentifierSchema).optional(),
+  paymentPageMatches: z.array(z.object({
+    pageId: IdentifierSchema,
+    pageTitle: z.string().max(120).nullable(),
+    itemName: z.string().max(120),
+  })).optional(),
   createdAt: TimestampSchema,
   observedAt: TimestampSchema,
 });

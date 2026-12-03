@@ -234,5 +234,9 @@
   {
     "name": "0059_crm_patron_payment_identities.sql",
     "sha256": "1cc759d715bf62800f46b5784f3dbc6cf354275e1de3af2b26b6279a363ca613"
+  },
+  {
+    "name": "0060_crm_merchant_payment_pages.sql",
+    "sha256": "e0783bd654755048c4a10a4b0cf8f057114e3a488914fbe0bbcea1463bae1c7e"
   }
 ]
