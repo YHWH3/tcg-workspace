@@ -53,7 +53,22 @@ test('CRM switcher, Home empty state, and Accounts/Capabilities/History accessib
     await expect(page.getByText('13 of 13 enabled')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await health(page, 'crm-home', info);
-    await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-home.png');
+    const privacy = page.locator('details').filter({ hasText: 'CRM privacy and retention' });
+    // Keep the P4 baseline for the surrounding Home. Exercise the added notice separately below.
+    await privacy.evaluate((element) => { element.style.display = 'none'; });
+    try {
+      await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-home.png');
+    } finally {
+      await privacy.evaluate((element) => { element.style.removeProperty('display'); });
+    }
+    const summary = privacy.locator('summary');
+    await summary.focus();
+    await summary.press('Enter');
+    await expect(privacy).toHaveAttribute('open', '');
+    await expect(privacy.getByText('Workspace access controls govern who can read synced relationship records.')).toBeVisible();
+    await health(page, 'crm-home-privacy', info);
+    await summary.press('Enter');
+    await expect(privacy).not.toHaveAttribute('open', '');
 
     // Navigate to Accounts & capabilities settings
     await page.getByRole('link', { name: 'Settings' }).click();

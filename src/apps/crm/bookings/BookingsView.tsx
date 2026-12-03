@@ -1669,6 +1669,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                               </select>
                               <input
                                 type="text"
+                                aria-label="Review note"
                                 className="crm-input min-h-11 flex-1"
                                 placeholder="Review note"
                                 value={screeningReviewNote}
@@ -1689,6 +1690,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                         <form onSubmit={(e) => void handleSaveScreening(e)} className="space-y-2 border-t border-[var(--crm-border)] pt-2">
                           <p className="font-medium">Record screening response</p>
                           <select
+                            aria-label="Screening participant"
                             className="crm-select min-h-11"
                             value={screeningParticipantId}
                             onChange={(e) => setScreeningParticipantId(e.target.value)}
@@ -1702,6 +1704,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                           </select>
                           <input
                             type="text"
+                            aria-label={screeningData?.questions[0] ?? 'Screening response'}
                             className="crm-input min-h-11"
                             placeholder={screeningData?.questions[0] ?? 'Screening response'}
                             value={screeningAnswerText}
