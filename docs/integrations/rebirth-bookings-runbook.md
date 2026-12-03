@@ -167,7 +167,7 @@ and appears in Workspace after the switch is released.
 
 ## 7a. P6 shadow and activation checklist
 
-1. Apply sender `0011`/ `0012` and receiver migrations through `0055` only to approved isolated copies. Verify
+1. Apply sender `0011`/`0012` and receiver migrations through `0056` to approved isolated copies first. Verify
    the local shadow against each source system and confirm paused, unreachable and replay behavior.
 2. Keep the hosted `* * * * *` payment trigger. Candidate `0332818` reads the actual trigger expression and runs
    sync only for `1-59/2 * * * *` (odd UTC minutes). It has 11 delivery and four maintenance turns per 30 minutes.
@@ -208,7 +208,19 @@ and appears in Workspace after the switch is released.
    p99 peaked at 11.050 ms. The sample shows improved performance and no termination. It does not establish
    hosted headroom under concurrent provider work. Live sync remains off. Both test schedules were removed and
    read back empty. Evidence is under `.artifacts/p6-razorpay-sandbox/rebirth-shadow/dual-trigger-0332818c4efe/`.
-7. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
+7. `a408079` keeps the separate triggers, caches a successful schema probe, aggregates ledger entries in one
+   pass and avoids returning the frozen body again from D1. The 3 December isolated rehearsal exercised
+   concurrent payment recovery and sync. A booking freeze used 12 ms CPU with five binding calls and no
+   outbound request. The earlier 11 ms payment confirmation observation came from the fixture's missing
+   synthetic email recipient. Both observations stay in the evidence. Read-only live aggregates showed
+   six native bookings, no hosted bookings and six pending outbox entries that had never been attempted.
+   Live payment Cron already had three over-limit minutes in a separate two-hour sample, consistent with
+   its existing balance-link slots. That read-back does not attribute the cause within the payment step.
+8. `df2a410` avoids cold `Intl.NumberFormat` work for the legacy display values in Workspace snapshots.
+   The checkout and payment formatter is unchanged. Local Workerd at compatibility date `2026-11-11`
+   matched 8,493 wire and display comparisons across the catalogue and legacy cases. The cross-repository
+   contract checks passed 10/10. Hosted CPU and queue evidence remain separate from the local comparison.
+9. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
    deployment evidence and reconcile against a protected export and initial real settlements. Retention actions
    stay in the Rebirth admin, require distinct approval, and need their own production release.
 

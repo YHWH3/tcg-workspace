@@ -38,6 +38,7 @@ unnamed participant picker. Both commits leave the comprehensive `65121d7` evide
 | CRM core | `2013d9a` is on the isolated staging origin, Worker `196042bd-0ba9-4989-83ff-455100d68192`. Hosted Chromium verified the privacy notice and A/B separation for canonical records and screening. Focused hosted axe and the three screening-control name assertions passed. Physical-device and human assistive-technology acceptance remains open under S0 §5.2. |
 | Reporting | Staging returned all 11 reports. Hosted tests verified A/B finance and canonical-record gating. Reporting activates with CRM core. |
 | Unified AI and MCP | Four real Codex CLI 0.172.0 sessions against isolated staging made genuine PKCE and dynamic registration connections. The 40 assertions passed across finance and non-finance read scopes, cross-space denial, revocation and the human-approval boundary. All fixture grants were revoked. The Worker modules are byte-identical on `80b3239` and `2013d9a`. No inference ran. The live legacy connector was left in place. |
+| Rebirth production sync | `df2a410` on `codex/rebirth-p6-readiness` follows `a408079`, whose isolated run hit a 12 ms booking snapshot freeze. The correction eliminates cold currency formatting for snapshot-only display fields, preserves wire output in the local comparisons, and keeps the existing payment path. See the [Rebirth runbook](../integrations/rebirth-bookings-runbook.md#7a-p6-shadow-and-activation-checklist) for hosted measurements. |
 | CRM-native payments | Transport remains off. CRM and Patron test bindings are isolated. Owner provisioning of the original Razorpay Test Mode pair is required for real partial collection, replay, payment identity and cross-flow isolation checks. Preserve `273f5ce` without merging the Patron candidate into the website release. |
 
 - The latest protected production D1 export was taken at 14:25 IST, with the prior SHA-256 reproduced.
@@ -50,9 +51,13 @@ unnamed participant picker. Both commits leave the comprehensive `65121d7` evide
   and idempotent replay after purge. Typecheck, build, preflight (17/17, 56 migration hashes) and the production
   package dry run passed with CRM on and Rebirth intake, website intake, payments and hosted inference off.
   A read-only production ledger check still lists all 53 pending migrations. The six changed-surface browser
-  checks passed on Chromium compact, Firefox tablet
-  and WebKit desktop. Reports are under `.artifacts/ux-lab/2026-12-03T09-06-41.383Z/` and
+  checks passed on Chromium compact, Firefox tablet and WebKit desktop. An additional isolated compact Chromium
+  check verified the notice with the proposed production setting of Workspace permissions off. Reports are under
+  `.artifacts/ux-lab/2026-12-03T09-06-41.383Z/` and
   `.artifacts/ux-lab/2026-12-03T09-07-24.450Z/`. Earlier targeted failures are retained in `.artifacts/production-readiness/`.
+- The protected MCP folder preserves the initial OAuth evidence and grant-list read-back failures alongside the
+  four passing scenarios. A non-finance fixture did not create a proposal. The owner scenario verified proposal
+  execution refusal before browser approval, and only the synthetic access grants were revoked.
 - The [hardware acceptance packet](../releases/hardware-acceptance.md#consolidated-p6-staging-session) is ready.
   Exact stage results and device-session evidence template are under `.artifacts/production-readiness/hardware-p6-20261203/2013d9a/`.
   Hosted synthetic approval tests covered denial before approval, one applied change, replay, undo and
