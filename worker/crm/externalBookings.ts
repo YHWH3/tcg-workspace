@@ -2115,6 +2115,7 @@ export async function readExternalEventReport(
 
 
 const REVIEW_LIMITS = { identity: 200, unmappedEvents: 50, quarantine: 100 } as const;
+const QUARANTINE_ESCALATION_MS = 7 * 86_400_000;
 
 export async function readExternalReviews(
   env: Env,
@@ -2144,7 +2145,7 @@ export async function readExternalReviews(
        LEFT JOIN crm_person_aliases al ON al.alias_id = b.person_id
        LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
          AND em.source_event_id = b.source_event_id
-       WHERE q.state = 'open' ORDER BY q.received_at DESC LIMIT ${REVIEW_LIMITS.quarantine + 1}`,
+       WHERE q.state = 'open' ORDER BY q.received_at, q.id LIMIT ${REVIEW_LIMITS.quarantine + 1}`,
     ),
   ]);
   const identityAll = identity!.results as Record<string, unknown>[];
@@ -2173,6 +2174,7 @@ export async function readExternalReviews(
       ? linkedVisible(fv, (q.person_id as string | null) ?? null, (q.event_record_id as string | null) ?? null)
       : linkedVisible(fv, null, null),
   );
+  const escalateBefore = Date.now() - QUARANTINE_ESCALATION_MS;
   const cover = (limit: number, all: unknown[], kept: unknown[], visible: unknown[]) => ({
     limit,
     truncated: all.length > limit,
@@ -2207,6 +2209,7 @@ export async function readExternalReviews(
           revision: Number(q.revision),
           reason: String(q.reason),
           receivedAt: Number(q.received_at),
+          needsEscalation: Number(q.received_at) <= escalateBefore,
           // The held body carries names, emails and amounts: finance holders only.
           ...(finance ? { payload: (q.payload as string | null) ?? null } : {}),
         })),

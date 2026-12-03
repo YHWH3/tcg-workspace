@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Env } from '../worker/auth';
 import { crmApi } from '../worker/crm';
 import { extBookingsIngestApi } from '../worker/crm/externalBookings';
+import { purgeResolvedRebirthQuarantine } from '../worker/crm/quarantineRetention';
+import { runScheduled } from '../worker/reminders';
 import { COLLECTIONS } from '../shared/collections';
 import { openAuditFixture, ctx, type AuditFixture } from './audit-fixture';
 
@@ -15,6 +17,56 @@ let fx: AuditFixture | undefined;
 afterEach(async () => {
   await fx?.dispose();
   fx = undefined;
+});
+
+describe('O-23 quarantine retention', () => {
+  it('purges one bounded batch at 30 days and keeps open cases, recent resolutions and audit evidence', async () => {
+    await setup();
+    const db = fx!.db;
+    const day = 86_400_000;
+    const now = Date.now();
+    const resolution = now - 30 * day;
+    const seed = (id: string, state: string, resolvedAt: number | null, source = 'rebirth-booking') => db.prepare(`
+      INSERT INTO crm_ext_quarantine (id, source_system, environment, external_id, revision, payload_hash, reason,
+        payload, received_at, state, resolved_at, resolved_by, resolution)
+      VALUES (?, ?, 'test', ?, 1, 'body-hash', 'revision_conflict', 'fictional sensitive payload', ?, ?, ?, 'owner1', 'private text')
+    `).bind(id, source, id, now - 120 * day, state, resolvedAt);
+    await db.batch([
+      ...Array.from({ length: 26 }, (_, i) => seed(`case-${String(i).padStart(2, '0')}`, 'resolved', resolution)),
+      seed('open-hold', 'open', null), seed('recent', 'resolved', resolution + 1),
+      seed('other-source', 'resolved', resolution, 'other-source'),
+      db.prepare(`INSERT INTO crm_ext_revisions VALUES ('rebirth-booking','test','case-00',1,'body-hash',2,'quarantined',?)`).bind(resolution),
+    ]);
+    expect((await purgeResolvedRebirthQuarantine(db, now)).meta.changes).toBe(25);
+    const audit = await db.prepare(`SELECT payload,resolution,payload_purged_at,state,payload_hash,revision,reason,resolved_by,resolved_at
+      FROM crm_ext_quarantine WHERE id='case-00'`).first();
+    expect(audit).toEqual({ payload: null, resolution: null, payload_purged_at: now, state: 'resolved', payload_hash: 'body-hash', revision: 1,
+      reason: 'revision_conflict', resolved_by: 'owner1', resolved_at: resolution });
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_revisions WHERE external_id='case-00'`)).toBe(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_quarantine WHERE payload IS NOT NULL`)).toBe(4);
+    expect((await purgeResolvedRebirthQuarantine(db, now)).meta.changes).toBe(1);
+    expect((await purgeResolvedRebirthQuarantine(db, now)).meta.changes).toBe(0);
+
+    await runScheduled(fx!.env);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_quarantine WHERE id='recent' AND payload IS NULL`)).toBe(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_quarantine WHERE id IN ('open-hold','other-source') AND payload IS NOT NULL`)).toBe(2);
+    const reviews = await crm('/read/external-bookings/reviews', 'owner1');
+    expect(reviews.json.quarantine).toEqual([expect.objectContaining({ id: 'open-hold', needsEscalation: true })]);
+  });
+
+  it('keeps an exact quarantined replay purged after resolution', async () => {
+    await setup();
+    const db = fx!.db;
+    expect((await put(body(3))).status).toBe(200);
+    const conflicting = body(3, {}, { overdue: true });
+    expect((await put(conflicting)).status).toBe(409);
+    const now = Date.now();
+    await db.prepare(`UPDATE crm_ext_quarantine SET state='resolved',resolved_at=?,resolved_by='owner1'`).bind(now - 30 * 86_400_000).run();
+    expect((await purgeResolvedRebirthQuarantine(db, now)).meta.changes).toBe(1);
+    expect((await put(conflicting)).status).toBe(409);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_quarantine WHERE payload IS NULL AND payload_purged_at IS NOT NULL`)).toBe(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_quarantine WHERE payload IS NOT NULL`)).toBe(0);
+  });
 });
 
 async function setup(extra: Partial<Env> = {}) {

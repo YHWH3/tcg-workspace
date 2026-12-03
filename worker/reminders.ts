@@ -18,6 +18,7 @@ import { beginChangeset } from './changesets';
 import { UNFINISHED_UPLOAD_WINDOW_MS } from './files';
 import { fnv1a64hex } from '../shared/linkid';
 import {hasD1Budget,d1BudgetRemaining,D1BudgetExhausted} from './d1budget';
+import { purgeResolvedRebirthQuarantine } from './crm/quarantineRetention';
 
 /** Keep the rotation-bound regression synchronized with the phase inventory below. */
 export const SCHEDULED_PHASE_COUNT=11;
@@ -259,6 +260,7 @@ async function runRetention(env: { DB: D1Database }, now: number): Promise<void>
     ),
   ];
   await db.batch(stmts).catch(() => {});
+  await purgeResolvedRebirthQuarantine(db, now);
   // Embedded assistant conversations past their user-selected retention (bounded).
   const { retentionStatements } = await import('./assistant/store');
   await db.batch(retentionStatements(db, now)).catch(() => {});

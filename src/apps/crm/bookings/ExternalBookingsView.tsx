@@ -1055,10 +1055,13 @@ function ReviewsPanel({ reviews, canConfigure, onChanged, onError }: { reviews: 
       {reviews.quarantine.length > 0 && (
         <div className="text-sm">
           <h3 className="font-medium">Updates held for review ({reviews.quarantine.length}{reviews.coverage?.quarantine.truncated ? '+' : ''})</h3>
+          {reviews.quarantine.some((q) => q.needsEscalation) && (
+            <p className={`text-xs ${muted}`}>Escalate updates held for seven days or more to the CRM owner and the Rebirth booking lead.</p>
+          )}
           <ul className="mt-1 flex flex-col gap-1">
             {reviews.quarantine.map((q) => (
               <li key={q.id} className="flex flex-wrap items-center justify-between gap-2">
-                <span className={muted}>{q.externalId} · revision {q.revision} · {q.reason.replaceAll('_', ' ')} · {fmtTime(q.receivedAt)}</span>
+                <span className={muted}>{q.externalId} · revision {q.revision} · {q.reason.replaceAll('_', ' ')} · {fmtTime(q.receivedAt)}{q.needsEscalation && ' · Escalation due'}</span>
                 {canConfigure && (
                   <button
                     type="button"

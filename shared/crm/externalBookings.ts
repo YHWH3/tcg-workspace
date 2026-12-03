@@ -903,7 +903,7 @@ export interface ExtReviewListCoverage {
 export interface ExtReviewsResponse {
   identity: { source: string; environment: string; externalId: string; leadName: string | null; leadEmail: string | null; matchState: ExtMatchState; revision: number }[];
   unmappedEvents: { source: string; environment: string; sourceEventId: string; rev: number }[];
-  quarantine: { id: string; source: string; environment: string; externalId: string; revision: number; reason: string; receivedAt: number; payload?: string | null }[];
+  quarantine: { id: string; source: string; environment: string; externalId: string; revision: number; reason: string; receivedAt: number; needsEscalation?: boolean; payload?: string | null }[];
   /** Additive (P5A-R). Older Workers omit it; clients then treat every list as possibly incomplete. */
   coverage?: { identity: ExtReviewListCoverage; unmappedEvents: ExtReviewListCoverage; quarantine: ExtReviewListCoverage };
 }

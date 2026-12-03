@@ -4,6 +4,8 @@ import { ArrowRight, CalendarPlus, Clock, Lock, RefreshCw, ShieldCheck, Users } 
 import { CRM_CAPABILITY_LABELS } from '../../../shared/crm/capabilities';
 import type { CrmStatus } from '../../../shared/crm/contracts';
 import type { HomeSummaryResponse } from '../../../shared/crm/programmes';
+import { PERMISSION_PROTOCOL } from '../../../shared/protocol';
+import { accessClientStore } from '../../core/accessClient';
 import { authStore } from '../../core/auth';
 import { canManageCrmAccess } from '../../core/crmStatus';
 import { useStore } from '../../core/store';
@@ -15,6 +17,7 @@ import { QuickActivityComposer } from './components/QuickActivityComposer';
 
 export function CrmHome({ status }: { status: CrmStatus }) {
   const user = useStore(authStore).user;
+  const access = useStore(accessClientStore);
   const isOffline = !useStore(onlineStore);
   const canManage = canManageCrmAccess(status);
   const firstName = user?.name?.trim().split(/\s+/)[0] || 'there';
@@ -308,6 +311,19 @@ export function CrmHome({ status }: { status: CrmStatus }) {
           })}
         </ul>
       </section>
+      <details className="crm-panel px-5 py-2 text-sm sm:px-6">
+        <summary className="min-h-11 cursor-pointer py-3 font-semibold">CRM privacy and retention</summary>
+        <div className="space-y-3 pb-4 text-[var(--crm-text-muted)]">
+          {access.status === 'ready' && access.manifest?.userId === user?.id ? (
+            <p>{access.manifest?.protocol === PERMISSION_PROTOCOL
+              ? 'Workspace access controls govern who can read synced relationship records.'
+              : 'Workspace permissions are off. Every signed-in Workspace account can read synced relationship records.'}</p>
+          ) : <p>Current Workspace permissions could not be verified. When they are off, every signed-in Workspace account can read synced relationship records.</p>}
+          <p>Use the protected CRM sections for sensitive screening and payment evidence. Access to those sections requires the appropriate CRM capability.</p>
+          <p>We keep relationship and participation information while it serves an organisational purpose. We first review inactive relationships after 24 months and sensitive screening information 90 days after the relevant programme ends. Documented needs, legal holds, disputes and outstanding obligations can require longer retention.</p>
+          <p>Contact the CRM owner through the organisation’s existing contact channel to request an authorised export, correction or reviewed erasure.</p>
+        </div>
+      </details>
     </div>
   );
 }

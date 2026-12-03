@@ -218,5 +218,9 @@
   {
     "name": "0055_crm_rebirth_retained_funds.sql",
     "sha256": "c5482a4ac84c538a7920a484ebe37a7bfcabe5e27ca1d0dabdd01ff7576d9513"
+  },
+  {
+    "name": "0056_crm_rebirth_quarantine_retention.sql",
+    "sha256": "6d781c663c888df209889c18ce1e2fdf3bcb9615b3a730714e8c9de275ef1a1d"
   }
 ]

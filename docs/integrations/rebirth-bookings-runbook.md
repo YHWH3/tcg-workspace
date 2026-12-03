@@ -216,3 +216,20 @@ and appears in Workspace after the switch is released.
 
 Real-device checks, production data inventory results, owner policy decisions (see `docs/crm/12-OPEN-DECISIONS.md`
 O-17, O-22–O-25) and any P5B native payment-provider work.
+
+## 9. Quarantine retention and escalation
+
+A-32 and O-23 approve the scheduled purge of resolved Rebirth quarantine content. Keep disputes and evidence
+preservation cases open while the content is needed. Review the oldest cases first. The CRM marks an open case
+for escalation after seven days. The CRM owner and Rebirth lead review the cause and agree the next action or
+record a justified hold and another review date. Use a restricted reference in the existing review task.
+
+Migration `0056` adds the purge index and timestamp without changing existing rows. The Workspace retention
+sweep clears the body and free-text resolution from up to 25 eligible cases per pass, 30 days after resolution.
+It preserves the reason code, review attribution and timestamps, revision ID, body hash and append-only revision
+log. Deactivating incoming sync leaves retention of already resolved cases in place. Replaying an identical held
+update retains its original audit row. Keep legal evidence in its authorised system of record when required.
+
+After a restore, recheck resolved quarantine content before resuming traffic. Apply the same retention rules to any
+eligible bodies present in the restored copy. Backup and audit metadata retention follow O-17. This sweep applies to
+the CRM copy and leaves authoritative booking, ledger and payment records with Rebirth.
