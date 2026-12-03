@@ -360,6 +360,15 @@ export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date
   // Use the controller's scheduled time only for phase selection; deadlines,
   // leases and retry backoff continue to use the real current time.
   if(phases.length!==SCHEDULED_PHASE_COUNT)throw new Error('Scheduler phase inventory mismatch');
+  const merchantEnv=env as Env;
+  if (merchantEnv.CRM_MERCHANT_EVIDENCE_MODE === 'test' || merchantEnv.CRM_MERCHANT_EVIDENCE_MODE === 'live') {
+    phases.push({minimum:5,run:async()=>{
+      const {isCrmEnabled}=await import('./crm/rules');
+      if (!isCrmEnabled(merchantEnv)) return;
+      const {runMerchantEvidenceSweep}=await import('./crm/merchantEvidence');
+      await runMerchantEvidenceSweep(merchantEnv);
+    }});
+  }
   const offset=d1BudgetRemaining(env.DB)===Infinity?0:Math.floor(scheduledTime/900_000)%phases.length;
   for(const phase of [...phases.slice(offset),...phases.slice(0,offset)]) {
     if(!hasD1Budget(env.DB,phase.minimum))continue;

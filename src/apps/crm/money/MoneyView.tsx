@@ -18,11 +18,13 @@ import {
   type CrmRefundRequestDto,
   type MoneyOverviewResponse,
 } from '../../../../shared/crm/operations';
+import { accessClientStore } from '../../../core/accessClient';
 import { authStore } from '../../../core/auth';
 import { useLayoutMode } from '../../../core/mobile';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { AdaptiveDialog } from '../../../core/ui';
+import { MerchantEvidencePanel } from './MerchantEvidencePanel';
 import { NativePaymentsPanel } from './NativePaymentsPanel';
 import {
   configureRefundPolicy,
@@ -37,13 +39,14 @@ import {
   reverseLedgerEntry,
 } from '../api';
 
-type MoneyTab = 'requests' | 'links' | 'ledger' | 'refunds' | 'policy';
+type MoneyTab = 'requests' | 'links' | 'ledger' | 'refunds' | 'policy' | 'merchant';
 
 export function MoneyView({ status }: { status: CrmStatus }) {
   const layout = useLayoutMode();
   const isOffline = !useStore(onlineStore);
   const currentUser = useStore(authStore).user;
   const uid = currentUser?.id ?? null;
+  const accessEpoch = useStore(accessClientStore).epoch;
 
   const canReadFinance =
     status.owner ||
@@ -51,8 +54,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       (c) => c.capability === 'crm.finance.read' || c.capability === 'crm.finance.record',
     );
   const canConfigure = status.owner || status.capabilities.some((c) => c.capability === 'crm.configure');
+  const canViewMerchantEvidence = status.owner && uid !== null;
 
-  const [tab, setTab] = useState<MoneyTab>('requests');
+  const [selectedTab, setTab] = useState<MoneyTab>('requests');
+  const tab = selectedTab === 'merchant' && !canViewMerchantEvidence ? 'requests' : selectedTab;
   const [data, setData] = useState<MoneyOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -492,13 +497,16 @@ export function MoneyView({ status }: { status: CrmStatus }) {
             ['refunds', `Refunds (${data?.refundRequests.length ?? 0})`],
             ['policy', 'Refund policy (O-09)'],
             ['links', 'Payment links & review'],
+            ['merchant', 'Razorpay evidence'],
           ] as const
-        ).map(([id, label]) => (
+        ).filter(([id]) => id !== 'merchant' || canViewMerchantEvidence).map(([id, label]) => (
           <button
             key={id}
+            id={`crm-money-tab-${id}`}
             role="tab"
             type="button"
             aria-selected={tab === id}
+            aria-controls={id === 'merchant' && tab === id ? 'crm-money-merchant' : undefined}
             onClick={() => setTab(id)}
             className={`min-h-11 rounded-lg border px-3.5 text-xs font-medium ${
               tab === id
@@ -762,6 +770,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
 
       {/* Tab 4: Refund Dual-Approval Policy (O-09) */}
       {tab === 'links' && <NativePaymentsPanel status={status} />}
+
+      {tab === 'merchant' && canViewMerchantEvidence && (
+        <MerchantEvidencePanel key={`${uid}:${accessEpoch}`} compact={layout === 'compact'} offline={isOffline} />
+      )}
 
       {tab === 'policy' && (
         <section aria-label="Refund approval policy" className="crm-panel space-y-3 p-5 text-xs">

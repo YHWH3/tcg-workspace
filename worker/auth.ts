@@ -65,6 +65,9 @@ export interface Env {
    * of that mode. Activation is an owner decision (O-11); never set during development.
    */
   CRM_PAYMENT_TRANSPORT?: string;
+  CRM_MERCHANT_EVIDENCE_MODE?: string;
+  CRM_MERCHANT_EVIDENCE_FROM?: string;
+  CRM_MERCHANT_EVIDENCE_KEYS?: string;
   DB: D1Database;
   AI: Ai;
   LIVE: DurableObjectNamespace;

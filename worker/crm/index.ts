@@ -49,6 +49,8 @@ import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from '.
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
 import { createP5bPaymentCommandDefs } from './paymentCommands';
 import { readNativePayments } from './paymentReads';
+import { MerchantEvidenceFilterSchema } from '../../shared/crm/merchantEvidence';
+import { readMerchantEvidence } from './merchantEvidence';
 import { CrmReportQuerySchema } from '../../shared/crm/reports';
 import { readCrmReports } from './reports';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
@@ -315,6 +317,14 @@ crmApi.get('/read/booking/:id/screening', async (c) => {
 crmApi.get('/read/money', async (c) => {
   const user = c.get('user');
   const outcome = await readMoneyOverview(c.env, user.id, user.tokenHash);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.get('/read/merchant-evidence', async (c) => {
+  const user = c.get('user');
+  const filter = MerchantEvidenceFilterSchema.safeParse(c.req.query());
+  if (!filter.success) return c.json({ error: 'invalid_filter' }, 400);
+  const outcome = await readMerchantEvidence(c.env, user.id, user.tokenHash, filter.data);
   return c.json(outcome.body, outcome.status);
 });
 

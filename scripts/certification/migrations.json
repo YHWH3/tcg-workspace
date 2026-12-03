@@ -222,5 +222,9 @@
   {
     "name": "0056_crm_rebirth_quarantine_retention.sql",
     "sha256": "6d781c663c888df209889c18ce1e2fdf3bcb9615b3a730714e8c9de275ef1a1d"
+  },
+  {
+    "name": "0057_crm_merchant_evidence.sql",
+    "sha256": "c6b31f9ce47134e8fb010fd5f7522b8f9e1923002ee235f4e64b23611e29d37c"
   }
 ]

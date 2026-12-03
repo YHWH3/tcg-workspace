@@ -22,6 +22,13 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 
 ---
 
+## Ecosystem integration coverage
+
+Use the [integration coverage register](../integrations/coverage.md) for source authority, production status,
+historical coverage, last verification, reconciliation, permissions and remaining gates. Merchant-wide
+provider observations use a separate feature control, owner read route and original-currency evidence; the
+existing CRM ledger, P6 release bundle and native payment-creation conditions are independent.
+
 ## Limited internal production rollout — 3 December 2026
 
 A-33 revises acceptance for the internal pilot. One essential native screen-reader and keyboard session is

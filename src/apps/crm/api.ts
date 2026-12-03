@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  MerchantEvidenceResponseSchema,
+  type MerchantEvidenceFilter,
+  type MerchantEvidenceResponse,
+} from '../../../shared/crm/merchantEvidence';
+import {
   CapabilityAuditPageSchema,
   CapabilityChangeOutputSchema,
   CapabilityOverviewSchema,
@@ -527,7 +532,7 @@ export async function revokeCrmCapability(
   return outcome;
 }
 
-async function fetchCrmRead<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+async function fetchCrmRead<T>(path: string, schema: z.ZodType<T>, optionalFeature = false): Promise<T> {
   const binding = captureCrmSessionBinding();
   try {
     const raw = await api<unknown>(path);
@@ -558,7 +563,9 @@ async function fetchCrmRead<T>(path: string, schema: z.ZodType<T>): Promise<T> {
         });
       }
       if (err.status === 403 || err.status === 404) {
-        handleCrmAuthFailure(err.status === 403 ? 'forbidden' : 'not_found', binding.identityKey);
+        if (!optionalFeature) {
+          handleCrmAuthFailure(err.status === 403 ? 'forbidden' : 'not_found', binding.identityKey);
+        }
         throw new CrmTransportError({
           kind: err.status === 403 ? 'forbidden' : 'not_found',
           status: err.status,
@@ -1348,6 +1355,17 @@ export function fetchMoneyOverview(opts?: {
   if (opts?.programmeSlug) qs.set('programme', opts.programmeSlug);
   const q = qs.toString();
   return fetchCrmRead(`/api/crm/read/money${q ? `?${q}` : ''}`, MoneyOverviewResponseSchema);
+}
+
+export function fetchMerchantEvidence(filters: MerchantEvidenceFilter): Promise<MerchantEvidenceResponse> {
+  const qs = new URLSearchParams();
+  if (filters.kind) qs.set('kind', filters.kind);
+  if (filters.currency) qs.set('currency', filters.currency);
+  if (filters.source) qs.set('source', filters.source);
+  if (filters.cursor) qs.set('cursor', filters.cursor);
+  const q = qs.toString();
+  // Merchant evidence can be disabled independently of CRM access.
+  return fetchCrmRead(`/api/crm/read/merchant-evidence${q ? `?${q}` : ''}`, MerchantEvidenceResponseSchema, true);
 }
 
 export function createPaymentRequest(

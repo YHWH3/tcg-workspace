@@ -28,6 +28,7 @@ import {
 import { readCrmHome } from './applications';
 import { MCP_EXTERNAL_REPORT_BOOKING_LIMIT, readExternalEventReport, readRebirthPersonSummary, readRebirthPreArrivalSource, visibleIndicators } from './externalBookings';
 import { NATIVE_PAYMENT_LIST_LIMIT, readNativePayments } from './paymentReads';
+import { readMerchantCoverage } from './merchantEvidence';
 import type { CrmCommandPreviewPlan } from './previewExecutor';
 import { isCrmEnabled, type CrmActor } from './rules';
 import { mapFactRow, type FactRow } from './facts';
@@ -220,7 +221,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
   server.registerTool(
     'crm_operational_summary',
     {
-      description: 'Read the visible CRM Home / My Work counts for assigned or shared follow-ups, unanswered threads, ageing applications and approvals. Results can be partial. Read-only.',
+      description: 'Read the visible CRM Home / My Work counts for assigned or shared follow-ups, unanswered threads, ageing applications and approvals. Includes Razorpay feed mode and coverage dates when available. Results can be partial. Read-only.',
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
@@ -228,6 +229,11 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
       const outcome = await readCrmHome(ctx.env, ctx.userId, MCP_CRM_READER);
       if (outcome.status !== 200) return err(outcome.status === 404 ? 'crm_disabled' : 'crm_forbidden');
       const counts = outcome.body.counts;
+      const coverage = await readMerchantCoverage(ctx.env);
+      if (coverage.status === 'enabled') {
+        const current = await loadCrmReadContext(ctx.env, ctx.userId, MCP_CRM_READER);
+        if (!current.ok) return err(current.status === 404 ? 'crm_disabled' : 'crm_forbidden');
+      }
       return txt({
         ageingApplications: counts.ageingApplications,
         pendingApprovals: counts.pendingApprovals,
@@ -236,6 +242,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         unassignedFollowUps: counts.unassignedFollowUps,
         unassignedConversations: counts.unassignedConversations,
         partial: outcome.body.partial,
+        merchantEvidenceCoverage: coverage,
         url: `${ctx.origin}/crm`,
       });
     },
