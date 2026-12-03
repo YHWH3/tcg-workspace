@@ -110,6 +110,7 @@ it('uses provider identity and mode for source matching and exposes collisions f
       (mode, kind, id, payment_id, currency, amount_minor, created_at, observed_at)
       VALUES ('test','payment','pay_dual','pay_dual','INR',100,1,2),
       ('test','payment','pay_other_mode','pay_other_mode','INR',100,1,2),
+      ('test','payment','pay_patron','pay_patron','INR',100,1,2),
       ('live','payment','pay_invisible','pay_invisible','INR',100,1,2)`),
     db.prepare(`INSERT INTO crm_payment_accounts (id,provider,label,mode,provider_account_id,created_by,created_at,updated_at)
       VALUES ('test-account','razorpay','fixture','test','acc_id','owner',1,1)`),
@@ -120,11 +121,25 @@ it('uses provider identity and mode for source matching and exposes collisions f
       (source_system,environment,payment_ref,external_id,kind,amount_minor,currency)
       VALUES ('rebirth-booking','test','pay_dual','ex1','online',100,'INR'),
       ('rebirth-booking','live','pay_other_mode','ex2','online',100,'INR')`),
+    db.prepare(`INSERT INTO website_ingest (event_id, body_hash, event, state, created_at)
+      VALUES ('patron-event','fixture-body','patron.paid','accepted',1)`),
+    db.prepare(`INSERT INTO crm_patron_payment_identities
+      VALUES ('test','pay_patron','patron-record','patron-event','patron.paid',1),
+      ('live','pay_other_mode','patron-record','patron-event','patron.paid',1)`),
+    db.prepare(`INSERT INTO crm_merchant_settlement_associations
+      VALUES ('test','payment','pay_patron','setl_test','pay_patron',2),
+      ('live','payment','pay_patron','setl_invisible','pay_patron',2)`),
+    db.prepare(`INSERT INTO crm_merchant_payment_link_associations
+      VALUES ('test','pay_patron','plink_test'),('live','pay_patron','plink_invisible')`),
   ]);
   const response = await crmApi.request('/read/merchant-evidence?source=conflict', { headers: auth('owner') }, env, ctx);
   expect(MerchantEvidenceResponseSchema.parse(await response.json()).rows.map(row => row.id)).toEqual(['pay_dual']);
   const unmatched = await crmApi.request('/read/merchant-evidence?source=unmatched', { headers: auth('owner') }, env, ctx);
   expect(MerchantEvidenceResponseSchema.parse(await unmatched.json()).rows.map(row => row.id)).toEqual(['pay_other_mode']);
+  const patron = await crmApi.request('/read/merchant-evidence?source=patron', { headers: auth('owner') }, env, ctx);
+  expect(MerchantEvidenceResponseSchema.parse(await patron.json()).rows).toMatchObject([{
+    id: 'pay_patron', settlementMatches: ['setl_test'], paymentLinkMatches: ['plink_test'],
+  }]);
 });
 
 
