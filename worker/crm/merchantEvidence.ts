@@ -127,12 +127,16 @@ export function normalizeMerchantPage(input: unknown, lease: Lease, now: number)
 async function fetchMerchantJson(url: URL, key: string): Promise<{ error: string | null; body?: unknown }> {
   try {
     const response = await fetch(url, {
-      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(PROVIDER_DEADLINE_MS),
+      // The pinned Workers compatibility date supports manual redirects.
+      // Every redirect is refused below before any second request.
+      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(PROVIDER_DEADLINE_MS),
       headers: { Authorization: `Basic ${btoa(key)}`, Accept: 'application/json' },
     });
     if (!response.ok) {
       await response.body?.cancel();
-      return { error: response.status === 401 || response.status === 403 ? 'provider_access_denied' : 'provider_unavailable' };
+      const error = response.status >= 300 && response.status < 400 ? 'provider_redirect_rejected'
+        : response.status === 401 || response.status === 403 ? 'provider_access_denied' : 'provider_unavailable';
+      return { error };
     }
     const reader = response.body?.getReader();
     if (!reader) return { error: 'provider_page_invalid' };

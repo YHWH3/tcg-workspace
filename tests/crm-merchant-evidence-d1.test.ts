@@ -40,7 +40,7 @@ function mockRazorpay() {
   const fetch = vi.fn(async (url: URL, options: RequestInit) => {
     expect(url.origin).toBe('https://api.razorpay.com');
     expect(options.method).toBe('GET');
-    expect(options.redirect).toBe('error');
+    expect(options.redirect).toBe('manual');
     const kind = url.pathname.split('/').at(-1);
     if (kind === 'disputes') return Response.json({ entity: 'collection', has_more: false });
     const rows = kind === 'payments' ? [PAYMENT]
@@ -178,4 +178,16 @@ it('refreshes a known old pending provider identity outside the recent discovery
   expect(fetch).toHaveBeenCalledOnce();
   expect(await db.prepare("SELECT status FROM crm_merchant_evidence WHERE id = 'rfnd_old'").first('status')).toBe('processed');
   expect(await db.prepare('SELECT COUNT(*) count FROM crm_ledger_entries').first('count')).toBe(0);
+});
+
+
+it('refuses redirects before issuing another request or advancing coverage', async () => {
+  const { db, env } = await setup();
+  const fetch = vi.fn(async () => Response.redirect('https://example.invalid/', 302));
+  vi.stubGlobal('fetch', fetch);
+  await runMerchantEvidenceSweep(env, FIXED);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(await db.prepare(`SELECT last_error FROM crm_merchant_evidence_progress WHERE last_error IS NOT NULL`)
+    .first('last_error')).toBe('provider_redirect_rejected');
+  expect(await db.prepare('SELECT COUNT(*) count FROM crm_merchant_evidence').first('count')).toBe(0);
 });

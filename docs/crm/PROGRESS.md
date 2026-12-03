@@ -29,6 +29,21 @@ historical coverage, last verification, reconciliation, permissions and remainin
 provider observations use a separate feature control, owner read route and original-currency evidence; the
 existing CRM ledger, P6 release bundle and native payment-creation conditions are independent.
 
+- Production read-back at 17:48 IST reconfirmed one existing Workspace owner, 219 records, zero active
+  attachment records, zero public shares and migration ledger 0001–0003. The running version was
+  `b5a721cc-f543-4252-ab4b-a4a73f8e108c`. The exact `2013d9a` pilot bundle and 0001–0056 migration
+  scope were frozen separately and dry-run again. Its rollout is pending focused A-33 human acceptance.
+- Website/Rebirth candidate `5753fdf` passed 143 relay tests and 10 CRM/Rebirth end-to-end checks.
+  Pinned live Rebirth read-back found six queued revisions and no settlement references or verified bank
+  transfers. The active website email relay has no D1 or Patron route. No source or production schema changed.
+- Razorpay merchant reader `36d6c3d` authenticated with the protected Test Mode credential. The initial
+  hosted check exposed unsupported redirect handling at the pinned Workers compatibility date. Manual
+  refusal of redirects passed the dedicated test, after which the isolated Worker ingested all 15 sampled
+  payments, three refunds and two settlements across 36 hosted calls, with zero provider-page errors and an
+  empty dispute feed. The strongest observed CPU samples were p95 10 ms and peak 14 ms. Controlled scheduling
+  and sample volumes do not establish natural queue delay or adequate headroom in the production Worker.
+  Native payment creation and merchant visibility remain disabled in production.
+
 ## Limited internal production rollout — 3 December 2026
 
 A-33 revises acceptance for the internal pilot. One essential native screen-reader and keyboard session is
