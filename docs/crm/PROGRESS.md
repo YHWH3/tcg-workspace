@@ -22,6 +22,28 @@ This file is the live engineering checkpoint for the TCG CRM project. The canoni
 
 ---
 
+## Limited internal production rollout — 3 December 2026
+
+A-33 revises acceptance for the internal pilot. One essential native screen-reader and keyboard session is
+required on available hardware. Record unavailable devices and unperformed H01–H08 cases as outstanding for
+broader release. Use the [focused walkthrough](../releases/hardware-acceptance.md#limited-internal-crm-rollout-a-33).
+Maintain the CRM notice and A-32 review and request procedures. The protected Workspace export contains one
+internal account, no unused invites and no public shares. Limit pilot use to that account and the existing
+permissions configuration. Keep new public collection and integrations off until their own conditions are met.
+
+- A refreshed protected Workspace export at 16:54 IST reproduced the prior SHA-256 and the isolated migration
+  and rollback passed again. Routing read-back confirmed the existing Workspace Worker version, the original
+  D1, OAuth KV and LiveRoom identifiers, and no live cron or custom routes. Keep the running production version
+  until the focused acceptance. The refreshed recovery point is a rehearsal input. Take a new point with live
+  writers quiesced at cutover.
+- A protected Rebirth export was reconciled locally against a separate protected Workspace copy using the actual
+  `5baa08d` sender and `2013d9a` receiver. The six native bookings reconciled in INR, JPY and USD. All six replays
+  deduplicated. Authoritative source rows, the financial ledger and Workspace native tables were preserved.
+  There were no People links, quarantines or remote writes in the reconciliation.
+- The owner supplied a Test Mode CSV. Read-only provider calls authenticated and matched prior Rebirth payment
+  and refund evidence on the same merchant. The pair was bound only to the existing CRM and Patron sandboxes.
+  Production native payments and the Rebirth live payment configuration stay outside the rehearsal.
+
 ## Progressive production release — 3 December 2026
 
 A-32 records the approved O-17 privacy policy and O-23 quarantine retention. `80b3239` adds the CRM Home
