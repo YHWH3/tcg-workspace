@@ -11,10 +11,16 @@ import {
   type MerchantExportImportResponse,
   type MerchantSecondaryStream,
 } from '../../shared/crm/merchantEvidence';
+import {
+  parseCanaraBankStatementCsv,
+  reconcileBankCreditsWithSettlements,
+  type BankReconciliationPreviewInput,
+} from '../../shared/crm/bankReconciliation';
 import type { Env } from '../auth';
 import { importProtectedMerchantExport } from './merchantExports';
 import { fetchMerchantJson, merchantCredentials, merchantHistoryStart, merchantMode, type MerchantMode } from './merchantProvider';
 import { merchantSourceProgressStatement } from './merchantSources';
+import { readMerchantWebhookStatus } from './merchantWebhooks';
 import { finalizeCrmReadAuth, loadCrmReadContext, type MCP_CRM_READER } from './read';
 
 const PATHS: Record<MerchantEvidenceKind, string> = {
@@ -313,10 +319,17 @@ function secondaryMerchantStreams(env: Env, rows: MerchantSecondaryStream[]): Me
 export async function readMerchantCoverage(env: Env) {
   const mode = merchantMode(env);
   if (!mode) return { status: 'disabled' } as const;
-  const [progress, secondary] = await env.DB.batch([merchantProgressStatement(env.DB, mode),
-    merchantSourceProgressStatement(env.DB, mode)]);
-  return { status: 'enabled', mode, streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
-    secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]) } as const;
+  const [[progress, secondary], webhookStatus] = await Promise.all([
+    env.DB.batch([merchantProgressStatement(env.DB, mode), merchantSourceProgressStatement(env.DB, mode)]),
+    readMerchantWebhookStatus(env, mode),
+  ]);
+  return {
+    status: 'enabled',
+    mode,
+    streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
+    secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]),
+    webhookStatus,
+  } as const;
 }
 
 export async function readMerchantEvidence(env: Env, actorId: string, tokenHash: string, filter: MerchantEvidenceFilter) {
@@ -406,7 +419,8 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
   const recentPaymentLinks = (paymentLinks.results as (Omit<PaymentLink, 'acceptsPartial'> & { accept_partial: number })[])
     .map(({ accept_partial, ...link }) => ({ ...link, acceptsPartial: accept_partial === 1 }));
   const secondaryStreams = secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]);
-  const body = { mode, streams, secondaryStreams, recentPaymentLinks, rows, nextCursor } satisfies MerchantEvidenceResponse;
+  const webhookStatus = await readMerchantWebhookStatus(env, mode);
+  const body = { mode, streams, secondaryStreams, webhookStatus, recentPaymentLinks, rows, nextCursor } satisfies MerchantEvidenceResponse;
   return { status: 200, body } as const;
 }
 
@@ -541,7 +555,60 @@ export async function readMerchantEvidenceSummary(env: Env, actorId: string, tok
     settlementAssociations: Number(cRow.settlementAssociations) || 0,
     streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
     secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]),
+    webhookStatus: await readMerchantWebhookStatus(env, mode),
     note: 'Provider observations only in original currencies. Separate from CRM ledger entries and verified bank receipts.',
   };
   return { status: 200, body } as const;
+}
+
+/**
+ * Owner-only stateless read-only reconciliation preview matching finance-authorised Canara Bank
+ * statement CSV credits against observed Razorpay provider settlements by exact UTR and amount.
+ * Never stores raw bank statements and never writes to crm_ledger_entries.
+ */
+export async function previewBankReconciliation(
+  env: Env,
+  actorId: string,
+  tokenHash: string,
+  input: BankReconciliationPreviewInput,
+) {
+  const mode = merchantMode(env);
+  if (!mode) return UNAVAILABLE;
+  const auth = await loadCrmReadContext(env, actorId, tokenHash, 'crm.finance.read');
+  if (!auth.ok) return auth;
+  if (auth.actor.role !== 'owner') return FORBIDDEN;
+
+  let parsed;
+  try {
+    parsed = parseCanaraBankStatementCsv(input.statementCsv, input.currency);
+  } catch (error) {
+    return { status: 400, body: { error: error instanceof Error ? error.message : 'invalid_bank_statement_csv' } } as const;
+  }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, status, currency, amount_minor AS amountMinor, reference AS utr, created_at AS createdAt
+     FROM crm_merchant_evidence
+     WHERE mode = ? AND kind = 'settlement'
+     ORDER BY created_at DESC LIMIT 500`,
+  ).bind(mode).all<{
+    id: string;
+    status: string | null;
+    currency: string;
+    amountMinor: number;
+    utr: string | null;
+    createdAt: number;
+  }>();
+
+  const lastAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { requiredCap: 'crm.finance.read' });
+  if (!lastAuth.ok) return lastAuth;
+  if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
+
+  const preview = reconcileBankCreditsWithSettlements(
+    input.beneficiaryAccountLabel,
+    input.currency,
+    parsed.credits,
+    parsed.skippedRows,
+    results,
+  );
+  return { status: 200, body: { mode, ...preview } } as const;
 }

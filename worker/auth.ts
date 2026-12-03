@@ -70,6 +70,11 @@ export interface Env {
   CRM_MERCHANT_EVIDENCE_MODE?: string;
   CRM_MERCHANT_EVIDENCE_FROM?: string;
   CRM_MERCHANT_EVIDENCE_KEYS?: string;
+  /** Pinned Razorpay merchant account ID (acc_*) for observation-only merchant webhooks. */
+  CRM_MERCHANT_WEBHOOK_ACCOUNT_ID?: string;
+  /** Dedicated HMAC-SHA256 signing secret(s) for observation-only merchant webhooks (never an API key). */
+  CRM_MERCHANT_WEBHOOK_SECRET?: string;
+  CRM_MERCHANT_WEBHOOK_PREVIOUS_SECRET?: string;
   DB: D1Database;
   AI: Ai;
   LIVE: DurableObjectNamespace;

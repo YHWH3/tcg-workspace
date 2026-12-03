@@ -238,5 +238,9 @@
   {
     "name": "0060_crm_merchant_payment_pages.sql",
     "sha256": "e0783bd654755048c4a10a4b0cf8f057114e3a488914fbe0bbcea1463bae1c7e"
+  },
+  {
+    "name": "0061_crm_merchant_webhooks.sql",
+    "sha256": "cc0f5f636d38161c71e0c56b4321bef837dbc25cec4b6c44428c749133e73ddf"
   }
 ]

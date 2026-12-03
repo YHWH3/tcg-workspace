@@ -49,8 +49,9 @@ import { createS10MergeCommandDefs, readMergeHistory, readMergePreview } from '.
 import { createS7MoneyCommandDefs, readMoneyOverview } from './money';
 import { createP5bPaymentCommandDefs } from './paymentCommands';
 import { readNativePayments } from './paymentReads';
+import { BankReconciliationPreviewInputSchema } from '../../shared/crm/bankReconciliation';
 import { MerchantEvidenceFilterSchema, MerchantExportImportInputSchema } from '../../shared/crm/merchantEvidence';
-import { importMerchantEvidenceExport, readMerchantEvidence, readMerchantEvidenceSummary } from './merchantEvidence';
+import { importMerchantEvidenceExport, previewBankReconciliation, readMerchantEvidence, readMerchantEvidenceSummary } from './merchantEvidence';
 import { CrmReportQuerySchema } from '../../shared/crm/reports';
 import { readCrmReports } from './reports';
 import { createS9PipelineCommandDefs, readPatrons } from './pipelines';
@@ -340,6 +341,15 @@ crmApi.post('/merchant-evidence/import', async (c) => {
   const parsed = MerchantExportImportInputSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: 'invalid_export_payload', detail: parsed.error.issues[0]?.message }, 400);
   const outcome = await importMerchantEvidenceExport(c.env, user.id, user.tokenHash, parsed.data);
+  return c.json(outcome.body, outcome.status);
+});
+
+crmApi.post('/read/bank-reconciliation/preview', async (c) => {
+  const user = c.get('user');
+  const raw = await c.req.json().catch(() => null);
+  const parsed = BankReconciliationPreviewInputSchema.safeParse(raw);
+  if (!parsed.success) return c.json({ error: 'invalid_bank_reconciliation_payload', detail: parsed.error.issues[0]?.message }, 400);
+  const outcome = await previewBankReconciliation(c.env, user.id, user.tokenHash, parsed.data);
   return c.json(outcome.body, outcome.status);
 });
 

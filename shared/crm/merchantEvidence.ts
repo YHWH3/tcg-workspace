@@ -44,6 +44,20 @@ export const MerchantSecondaryStreamSchema = z.object({
   lastQueueDelayMs: TimestampSchema.nullable(),
 });
 
+export const MerchantWebhookStatusSchema = z.object({
+  configured: z.boolean(),
+  accountId: IdentifierSchema.nullable(),
+  enabledSince: TimestampSchema.nullable(),
+  lastReceivedAt: TimestampSchema.nullable(),
+  lastAppliedAt: TimestampSchema.nullable(),
+  lastEventName: z.string().nullable(),
+  appliedCount: z.number().int().nonnegative(),
+  duplicateCount: z.number().int().nonnegative(),
+  ignoredCount: z.number().int().nonnegative(),
+  mismatchCount: z.number().int().nonnegative(),
+  limitations: z.array(z.string()),
+});
+
 export const MerchantEvidenceResponseSchema = z.object({
   mode: z.enum(['test', 'live']),
   streams: z.array(z.object({
@@ -54,6 +68,7 @@ export const MerchantEvidenceResponseSchema = z.object({
     lastError: z.string().nullable(),
   })),
   secondaryStreams: z.array(MerchantSecondaryStreamSchema).optional(),
+  webhookStatus: MerchantWebhookStatusSchema.optional(),
   recentPaymentLinks: z.array(z.object({
     id: IdentifierSchema,
     status: z.string(),
@@ -149,6 +164,7 @@ export const MerchantEvidenceSummarySchema = z.object({
   settlementAssociations: z.number().int().nonnegative(),
   streams: MerchantEvidenceResponseSchema.shape.streams,
   secondaryStreams: z.array(MerchantSecondaryStreamSchema),
+  webhookStatus: MerchantWebhookStatusSchema.optional(),
   note: z.string(),
 });
 
@@ -159,3 +175,4 @@ export type MerchantExportImportInput = z.infer<typeof MerchantExportImportInput
 export type MerchantExportImportResponse = z.infer<typeof MerchantExportImportResponseSchema>;
 export type MerchantEvidenceSummary = z.infer<typeof MerchantEvidenceSummarySchema>;
 export type MerchantSecondaryStream = z.infer<typeof MerchantSecondaryStreamSchema>;
+export type MerchantWebhookStatus = z.infer<typeof MerchantWebhookStatusSchema>;

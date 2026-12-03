@@ -46,6 +46,7 @@ import {eventOpsApi} from './eventOps';
 import { crmApi } from './crm';
 import { crmWebhooksApi } from './crm/webhooks';
 import { crmPaymentWebhooksApi } from './crm/paymentWebhooks';
+import { crmMerchantWebhooksApi } from './crm/merchantWebhooks';
 import { extBookingsIngestApi } from './crm/externalBookings';
 
 const app = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>();
@@ -128,6 +129,7 @@ app.route('/api/event-ops',eventOpsApi);
 app.route('/api/commitments',commitmentsApi);
 app.route('/api/crm/webhooks', crmWebhooksApi);
 app.route('/api/crm/payment-webhooks', crmPaymentWebhooksApi);
+app.route('/api/crm/merchant-webhooks', crmMerchantWebhooksApi);
 app.route('/api/crm', crmApi);
 app.route('/api', admin);
 

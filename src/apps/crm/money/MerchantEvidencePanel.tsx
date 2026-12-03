@@ -223,7 +223,9 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
           </p>
           {data?.mode === 'live' && (
             <p className="text-xs text-[var(--crm-text-muted)]">
-              Live Mode updates use protected Razorpay Dashboard CSV exports (Partner OAuth read-only is unavailable on standard merchant accounts; payment-capable Basic Live API keys are refused by design).
+              {data.webhookStatus?.configured
+                ? 'Live Mode receives observation-only signed Razorpay webhooks automatically (no Basic Live API key). Use protected Dashboard CSV exports to reconcile history, missed events, Settlement Recon, and Payment Page attribution.'
+                : 'Live Mode uses protected Razorpay Dashboard CSV exports for historical backfill and reconciliation (observation-only signed webhooks are supported without Basic Live API keys once configured in Razorpay Dashboard).'}
             </p>
           )}
         </div>
@@ -289,6 +291,22 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
       {data && (
         <section aria-labelledby="crm-merchant-coverage" className="crm-panel space-y-3 p-4 text-xs">
           <h3 id="crm-merchant-coverage" className="text-sm font-semibold">Sync coverage</h3>
+          {data.webhookStatus && (
+            <div className="rounded-lg border border-[var(--crm-border)] p-3 space-y-1">
+              <p className="font-semibold">
+                Signed merchant webhooks: {data.webhookStatus.configured ? 'Configured (push-only observation)' : 'Not yet configured'}
+                {data.webhookStatus.accountId ? ` · ${data.webhookStatus.accountId}` : ''}
+              </p>
+              <p className="text-[var(--crm-text-muted)]">
+                Applied: {data.webhookStatus.appliedCount} · Duplicates skipped: {data.webhookStatus.duplicateCount}
+                {data.webhookStatus.lastAppliedAt ? <> · Last applied: <EvidenceTime value={data.webhookStatus.lastAppliedAt} /></> : ' · No deliveries received yet'}
+                {data.webhookStatus.lastEventName ? ` (${data.webhookStatus.lastEventName})` : ''}
+              </p>
+              <p className="text-[var(--crm-text-muted)]">
+                Webhooks alone do not provide historical backfill, Settlement Recon line items, or Payment Page item attribution; reconcile periodically with protected Dashboard CSV exports.
+              </p>
+            </div>
+          )}
           {!data.streams.length && <p>No scanning checkpoints recorded.</p>}
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[...data.streams, ...(data.secondaryStreams ?? [])].map((stream) => (
