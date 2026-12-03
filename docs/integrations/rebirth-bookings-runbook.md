@@ -219,8 +219,26 @@ and appears in Workspace after the switch is released.
 8. `df2a410` avoids cold `Intl.NumberFormat` work for the legacy display values in Workspace snapshots.
    The checkout and payment formatter is unchanged. Local Workerd at compatibility date `2026-11-11`
    matched 8,493 wire and display comparisons across the catalogue and legacy cases. The cross-repository
-   contract checks passed 10/10. Hosted CPU and queue evidence remain separate from the local comparison.
-9. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
+   contract checks passed 10/10. In an isolated hosted run against Workspace source `2013d9a`, 26 sync
+   invocations peaked at 8 ms Worker Tail CPU with at most five combined binding calls. The 53 concurrent
+   payment invocations peaked at 9 ms with at most seven calls. Aggregate p99 peaked at 9.181 ms across the
+   sampled minutes. Five capture recovery jobs completed, both refund jobs cleared with their ledger entries
+   recorded, and no external message was sent. The run was paused with four of the five final sync revisions
+   still waiting alongside earlier fixture work. The queue remained durable. Both triggers read back empty.
+   Evidence is under `.artifacts/p6-razorpay-sandbox/rebirth-shadow/headroom-df2a410fbb05/`.
+9. `5baa08d` orders unsent work by the start of its current pending period. A new revision no longer resets
+   that priority. A failed revision rejoins at the end of its own backoff. This changes the candidate's
+   selection order without changing the wire bytes or the stored retry policy. The relay suite passed 137/137,
+   cross-repository checks passed 10/10, and the local 53-row budget probe verified durable work during
+   receiver failure. Isolated Worker `198b6017-4fa7-476c-997a-9bab3a4a7217` acknowledged the older revised
+   booking, then the newer booking, then the eligible retry. The upper bounds from enabling the schedules
+   were 5.3, 11.6 and 17.8 minutes. Nine sync invocations peaked at 8 ms and 18 payment invocations peaked
+   at 2 ms in this targeted run. Exact replay was a duplicate, missing credentials returned 401, and the test
+   credential on a live envelope returned 403. The CRM created no native bookings, allocations, ledger rows
+   or People links. Both temporary schedules were removed and read back empty. Evidence is under
+   `.artifacts/p6-razorpay-sandbox/rebirth-shadow/queue-age-5baa08d5fbb2/`. This focused queue proof and the
+   longer `df2a410` concurrent recovery sample each retain their own source and measurements.
+10. Apply O-22 and G4–G6 separately to activate live receiving or grant finance visibility. Record source
    deployment evidence and reconcile against a protected export and initial real settlements. Retention actions
    stay in the Rebirth admin, require distinct approval, and need their own production release.
 
