@@ -42,7 +42,13 @@ permissions configuration. Keep new public collection and integrations off until
   There were no People links, quarantines or remote writes in the reconciliation.
 - The owner supplied a Test Mode CSV. Read-only provider calls authenticated and matched prior Rebirth payment
   and refund evidence on the same merchant. The pair was bound only to the existing CRM and Patron sandboxes.
-  Production native payments and the Rebirth live payment configuration stay outside the rehearsal.
+  A fresh staging smoke check passed after binding on version `9222e0d6-e5b3-4468-a355-65d18b74cc64`,
+  with the same staged HTML, successful fixture sign-in and off-mode webhook response. Razorpay's dashboard
+  session expired on webhook settings, so genuine CRM/Patron webhook delivery and the three-flow rehearsal
+  remain open. Production native payments and the live Rebirth payment configuration stay outside the rehearsal.
+- The production pilot package for `2013d9a` passed build, 17/17 preflight checks and an isolated Wrangler dry run
+  with CRM enabled and optional providers, external intake and cron disabled. The limited cutover remains gated on
+  the actual keyboard and screen-reader observations. No production schema or routing changes were made in this step.
 
 ## Progressive production release — 3 December 2026
 
