@@ -27,7 +27,6 @@ export interface PublicUser {
   name: string;
   role: 'admin' | 'member';
   workspaceRole?: 'owner'|'admin'|'member'|'guest';
-  email?: string | null;
   mustChangePassword?: boolean;
   mfaEnabled?: boolean;
   disabled?: boolean;

@@ -5,6 +5,23 @@ import { COLLECTIONS } from '../shared/collections';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
+/** Split a selector list on top-level commas only: `[x] :is(a, b)` is one selector. */
+function splitSelectorList(group: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of group) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) {
+      out.push(current);
+      current = '';
+    } else current += ch;
+  }
+  out.push(current);
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
 function walkTsFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
@@ -50,12 +67,13 @@ describe('CRM isolation & bundle boundaries', () => {
       .replace(/@keyframes[\s\S]*?\n\}/g, '');
 
     // Extract selector headers before '{' (including nested inside @media blocks).
-    const strippedMedia = css.replace(/@media\s*\([^)]*\)\s*\{/g, '');
+    // Grouping at-rules (@media, @layer, @supports) only wrap selectors; check what is inside.
+    const strippedMedia = css.replace(/@(?:media|layer|supports)\b[^{;]*\{/g, '');
     const selectorMatches = [...strippedMedia.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
     expect(selectorMatches.length).toBeGreaterThan(0);
 
     for (const group of selectorMatches) {
-      for (const selector of group.split(',').map((s) => s.trim()).filter(Boolean)) {
+      for (const selector of splitSelectorList(group)) {
         expect(
           selector.startsWith('[data-app="crm"]') || selector.startsWith('.dark [data-app="crm"]'),
           `Unscoped CSS selector in crm.css: ${selector}`,

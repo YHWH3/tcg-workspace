@@ -98,6 +98,8 @@ export interface Env {
 
 export interface AuthUser extends PublicUser {
   tokenHash: string;
+  /** Server-only: never echoed in session responses (Phase 10 keeps the verified address off /me). */
+  email?: string | null;
 }
 
 export const MAX_USERS = 7;
@@ -351,7 +353,6 @@ function publicUser(u: {
     name: u.name,
     role: u.role,
     ...(u.workspaceRole ? { workspaceRole: u.workspaceRole } : {}),
-    ...(u.email !== undefined ? { email: u.email } : {}),
     ...(u.mustChangePassword !== undefined ? { mustChangePassword: u.mustChangePassword } : {}),
     ...(u.mfaEnabled !== undefined ? { mfaEnabled: u.mfaEnabled } : {}),
     color: u.color,

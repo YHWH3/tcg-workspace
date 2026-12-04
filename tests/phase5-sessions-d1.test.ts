@@ -126,6 +126,11 @@ it('adds metadata to old sessions without changing credential hashes, owners or 
   const after = await legacy.prepare('SELECT * FROM sessions').first<{ id: string; device_label: string; last_seen_at: number }>();
   expect(after).toMatchObject({ ...before, device_label: 'Unknown device', last_seen_at: 123 });
   expect(after!.id).toMatch(/^[a-f0-9]{32}$/); expect(after!.id).not.toBe(hash);
+  // Current auth reads later tables (for example user_mfa, 0063); production runs the full chain.
+  for (const name of readdirSync(folder).filter(n => n.endsWith('.sql') && n > '0015_phase5_sessions.sql').sort()) {
+    const later = readFileSync(`${folder}/${name}`, 'utf8').replace(/--[^\n]*/g, '');
+    await legacy.batch((later.match(/\s*CREATE\s+TRIGGER\b[\s\S]*?END\s*;|[^;]+;/gi) ?? []).map(s => legacy.prepare(s.trim())));
+  }
   expect((await userByToken(legacy, token))!.id).toBe('old');
   expect(await legacy.prepare('SELECT token_hash,user_id,expires_at,created_at FROM sessions').first()).toEqual(before);
 });
