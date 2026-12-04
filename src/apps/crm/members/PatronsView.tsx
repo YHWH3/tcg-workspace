@@ -50,11 +50,10 @@ export function PatronsView(_props: { status: CrmStatus }) {
   }, [data, query, tierFilter]);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
+    <div className="crm-page crm-page-narrow flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Community support</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Patrons (read-only mirror)</h1>
+          <h1 className="crm-h1">Patrons (read-only mirror)</h1>
         </div>
         <button
           type="button"
@@ -86,22 +85,22 @@ export function PatronsView(_props: { status: CrmStatus }) {
       </div>
 
       {data && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-          <div className="crm-panel p-3.5">
+        <div className="grid grid-cols-2 border-y border-[var(--crm-border)] sm:grid-cols-4 text-xs">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Founding</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.countsByTier.founding}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.countsByTier.founding}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Builder</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.countsByTier.builder}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.countsByTier.builder}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Partner</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.countsByTier.partner}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.countsByTier.partner}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Total mirrored</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.items.length}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.items.length}</p>
           </div>
         </div>
       )}
@@ -112,7 +111,7 @@ export function PatronsView(_props: { status: CrmStatus }) {
         </div>
       )}
 
-      <div className="crm-panel flex flex-wrap items-center gap-3 p-3">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--crm-text-muted)]" />
           <input
@@ -138,7 +137,7 @@ export function PatronsView(_props: { status: CrmStatus }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+        <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
           No Patron website submissions matched your filter.
         </div>
       ) : layout === 'compact' ? (

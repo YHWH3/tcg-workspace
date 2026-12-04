@@ -267,11 +267,10 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
+    <div className="crm-page crm-page-wide flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Operations · S8 Common Roots</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Common Roots Memberships</h1>
+          <h1 className="crm-h1">Common Roots Memberships</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -320,15 +319,15 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
         </div>
       )}
 
-      {/* O-07 Policy Guardrail Banner */}
-      <div className="crm-panel flex items-start gap-2.5 p-4 text-xs text-[var(--crm-text-muted)]">
+      {/* Benefits policy guardrail (O-07) */}
+      <div className="flex items-start gap-2.5 rounded-lg bg-[var(--crm-surface-2)] px-3.5 py-2.5 text-xs text-[var(--crm-text-muted)]">
         <Lock size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--crm-primary)]" />
         <div>
           <p className="font-semibold text-[var(--crm-text)]">
-            Benefits &amp; redemption disabled pending O-07 · Ledger-backed activation
+            Benefits and redemption are switched off until the benefits policy is approved
           </p>
           <p className="mt-0.5">
-            Contribution amounts, validity windows, and member identifier formats are configured per scheme without hardcoded historical defaults. Activation and renewal require a recorded receipt in Money.
+            Contribution amounts, validity and member ID formats are set per scheme, with no assumed defaults. A membership activates or renews only after its receipt is recorded in Money.
           </p>
         </div>
       </div>
@@ -349,22 +348,22 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
       )}
 
       {data && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-          <div className="crm-panel p-3.5">
+        <div className="grid grid-cols-2 border-y border-[var(--crm-border)] sm:grid-cols-4 text-xs">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Schemes</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.schemes.length}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.schemes.length}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Memberships</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.memberships.length}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.memberships.length}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Renewals due</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.renewalsDueCount}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.renewalsDueCount}</p>
           </div>
-          <div className="crm-panel p-3.5">
+          <div className="py-3 pr-4">
             <span className="text-[var(--crm-text-muted)]">Lapsed</span>
-            <p className="crm-tabular mt-1 text-lg font-semibold">{data.lapsedCount}</p>
+            <p className="crm-tabular mt-0.5 text-lg font-semibold">{data.lapsedCount}</p>
           </div>
         </div>
       )}
@@ -378,14 +377,14 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold">{sc.name}</h2>
                   <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[10px] font-semibold">
-                    Benefits off (O-07)
+                    Benefits off
                   </span>
                 </div>
                 <p className="text-[var(--crm-text-muted)]">
                   Contribution:{' '}
                   {sc.contributionAmountMinor !== null && sc.currency
                     ? formatMinorMoney(sc.contributionAmountMinor, sc.currency)
-                    : 'Unconfigured (O-07)'}{' '}
+                    : 'Not configured'}{' '}
                   · Validity: {sc.validityDays ? `${sc.validityDays} days` : 'Unconfigured'}
                 </p>
                 {sc.identifierPrefix && (
@@ -415,7 +414,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
       {data && (
         <section aria-label="Memberships directory" className="space-y-3">
           {data.memberships.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No memberships recorded yet.
             </div>
           ) : layout === 'compact' ? (
@@ -433,7 +432,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                         </p>
                       </div>
                       <span
-                        className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase"
+                        className="inline-block rounded-full px-2 py-0.5 text-[11px] font-medium first-letter:uppercase"
                         style={{ backgroundColor: badge.bg, color: badge.fg }}
                       >
                         {m.effectiveState.replace(/_/g, ' ')}
@@ -562,7 +561,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
                         <td className="crm-tabular">{m.memberIdentifier ?? '—'}</td>
                         <td>
                           <span
-                            className="inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase"
+                            className="inline-block rounded-full px-2 py-0.5 text-[11px] font-medium first-letter:uppercase"
                             style={{ backgroundColor: badge.bg, color: badge.fg }}
                           >
                             {m.effectiveState.replace(/_/g, ' ')}
@@ -700,7 +699,7 @@ export function MembershipsView({ status }: { status: CrmStatus }) {
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="block space-y-1">
-                <span className="font-medium">Contribution amount (INR, optional until O-07)</span>
+                <span className="font-medium">Contribution amount (INR, optional until the benefits policy is approved)</span>
                 <input
                   type="number"
                   min={1}

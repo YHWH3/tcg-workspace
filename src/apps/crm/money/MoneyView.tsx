@@ -517,7 +517,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       {tab === 'requests' && data && (
         <section aria-label="Payment requests" className="space-y-3">
           {data.paymentRequests.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No payment requests yet.
             </div>
           ) : layout === 'compact' ? (
@@ -526,7 +526,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                 <li key={pr.id} className="crm-panel space-y-1.5 p-4 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{pr.label ?? `${pr.objectType} ${pr.objectId}`}</span>
-                    <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[10px] font-semibold uppercase">
+                    <span className="inline-block rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[11px] font-medium first-letter:uppercase">
                       {pr.state.replace(/_/g, ' ')}
                     </span>
                   </div>
@@ -561,7 +561,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                         {pr.objectType} · <span className="font-mono" data-ux-random-id="true">{pr.objectId}</span>
                       </td>
                       <td className="crm-tabular font-semibold">{formatMinorMoney(pr.amountMinor, pr.currency)}</td>
-                      <td className="uppercase text-xs">{pr.state.replace(/_/g, ' ')}</td>
+                      <td className="text-xs first-letter:uppercase">{pr.state.replace(/_/g, ' ')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -575,7 +575,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       {tab === 'ledger' && data && (
         <section aria-label="Append-only ledger" className="space-y-3">
           {data.ledgerEntries.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No ledger entries yet.
             </div>
           ) : layout === 'compact' ? (
@@ -583,7 +583,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
               {data.ledgerEntries.map((entry) => (
                 <li key={entry.id} className="crm-panel space-y-2 p-4 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold uppercase">{entry.kind}</span>
+                    <span className="inline-block font-medium first-letter:uppercase">{entry.kind}</span>
                     <span className="crm-tabular font-semibold">
                       {formatMinorMoney(entry.amountMinor, entry.currency)}
                     </span>
@@ -633,7 +633,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                         </div>
                         <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{entry.id}</div>
                       </td>
-                      <td className="uppercase text-xs">{entry.kind}</td>
+                      <td className="text-xs first-letter:uppercase">{entry.kind}</td>
                       <td className="crm-tabular font-semibold">
                         {formatMinorMoney(entry.amountMinor, entry.currency)}
                       </td>
@@ -689,7 +689,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
             </div>
           )}
           {data.refundRequests.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No refund requests yet.
             </div>
           ) : (
@@ -710,7 +710,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                           </p>
                         )}
                       </div>
-                      <span className="rounded-full bg-[var(--crm-surface-2)] px-2.5 py-0.5 text-[10px] font-semibold uppercase">
+                      <span className="inline-block rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[11px] font-medium first-letter:uppercase">
                         {rf.state}
                       </span>
                     </div>

@@ -1057,8 +1057,7 @@ export function AccessSettings({
     <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-5 px-3 py-5 sm:px-6 sm:py-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Settings</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Accounts and capabilities</h1>
+          <h1 className="crm-h1">Accounts and capabilities</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(status.owner || status.capabilities.some((c) => c.capability === 'crm.configure')) && (
@@ -1506,11 +1505,11 @@ export function AccessSettings({
                             </span>
                           </td>
                           <td>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-nowrap items-center gap-0.5">
                               {status.owner && (
                                 <button
                                   type="button"
-                                  className="crm-btn-secondary !min-h-10 !px-3 !py-1.5 !text-xs"
+                                  className="crm-btn-ghost !text-xs"
                                   aria-label={`Rename ${acc.name}`}
                                   disabled={accountBusy || renameBusy || isOffline}
                                   onClick={() => {
@@ -1536,7 +1535,7 @@ export function AccessSettings({
                                 <>
                                   <button
                                     type="button"
-                                    className="crm-btn-secondary !min-h-10 !px-3 !py-1.5 !text-xs"
+                                    className="crm-btn-ghost !text-xs"
                                     disabled={accountBusy || isOffline}
                                     onClick={() => {
                                       setAccountError(null);
@@ -1555,7 +1554,7 @@ export function AccessSettings({
                                   </button>
                                   <button
                                     type="button"
-                                    className="crm-btn-danger !min-h-10 !px-3 !py-1.5 !text-xs"
+                                    className="crm-btn-ghost !text-xs" data-tone="danger"
                                     aria-label={`Remove ${acc.name}`}
                                     disabled={accountBusy || isOffline}
                                     onClick={() => {
@@ -1611,7 +1610,7 @@ export function AccessSettings({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        className="crm-btn-secondary !min-h-10 !px-3 !py-1.5 !text-xs"
+                        className="crm-btn-ghost !text-xs"
                         onClick={() => void handleCopyInvite(inv.code)}
                       >
                         {copiedCode === inv.code ? (
@@ -1623,7 +1622,7 @@ export function AccessSettings({
                       </button>
                       <button
                         type="button"
-                        className="crm-btn-danger !min-h-10 !px-3 !py-1.5 !text-xs"
+                        className="crm-btn-ghost !text-xs" data-tone="danger"
                         disabled={isOffline}
                         aria-label={`Delete invite ${inv.code}`}
                         onClick={() => void handleDeleteInvite(inv.code)}
@@ -1729,7 +1728,7 @@ export function AccessSettings({
             </p>
             <button
               type="button"
-              className="crm-btn-secondary !min-h-10 !px-3 !py-1.5 !text-xs"
+              className="crm-btn-ghost !text-xs"
               disabled={loadingAudit || isOffline}
               onClick={() => void loadAudit()}
             >

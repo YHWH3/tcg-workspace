@@ -942,7 +942,7 @@ export function CrmGrid({
                                   <button
                                     type="button"
                                     onClick={() => onSelectRecord(rec.id)}
-                                    className="crm-btn-secondary !min-h-8 !px-2.5 !py-1 !text-xs"
+                                    className="crm-btn-ghost !text-xs"
                                   >
                                     Open
                                   </button>

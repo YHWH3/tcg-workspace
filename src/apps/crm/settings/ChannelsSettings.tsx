@@ -358,8 +358,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-8">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Settings</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Channels, templates &amp; delivery</h1>
+          <h1 className="crm-h1">Channels, templates &amp; delivery</h1>
           <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
             Configure Zoho Mail, WhatsApp Cloud API, Instagram and Facebook messaging adapters. Production transport stays disabled until account details (O-04, O-20, O-21) and Worker secrets are verified.
           </p>
@@ -482,7 +481,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
           </div>
 
           {!data || data.accounts.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               <Mail size={22} aria-hidden="true" className="mx-auto mb-2 opacity-60" />
               <p className="font-semibold text-[var(--crm-text)]">No channel accounts configured yet</p>
               <p className="mt-1">
@@ -592,7 +591,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
           </div>
 
           {!data || data.templates.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No message templates yet.
             </div>
           ) : (
@@ -702,7 +701,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
           </div>
 
           {filteredDeliveries.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No outbound deliveries match this filter.
             </div>
           ) : (

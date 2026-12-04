@@ -106,11 +106,10 @@ export function PipelineView({ status }: { status: CrmStatus }) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-5 py-6 md:px-8">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--crm-text-muted)]">Opportunities</p>
-            <h1 className="mt-0.5 text-xl font-semibold leading-tight">Pipelines</h1>
+            <h1 className="crm-h1">Pipelines</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -153,7 +152,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
             role="tab"
             aria-selected={pipelineFilter === 'all'}
             onClick={() => setPipelineFilter('all')}
-            className={`min-h-10 rounded-full px-3 py-1.5 text-xs font-semibold ${
+            className={`min-h-8 rounded-full px-2.5 py-1 text-xs font-medium ${
               pipelineFilter === 'all'
                 ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                 : 'border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'
@@ -168,7 +167,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
               role="tab"
               aria-selected={pipelineFilter === p.id}
               onClick={() => setPipelineFilter(p.id)}
-              className={`min-h-10 rounded-full px-3 py-1.5 text-xs font-semibold ${
+              className={`min-h-8 rounded-full px-2.5 py-1 text-xs font-medium ${
                 pipelineFilter === p.id
                   ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                   : 'border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'

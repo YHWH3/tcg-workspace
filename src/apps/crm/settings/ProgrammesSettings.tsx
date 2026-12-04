@@ -108,8 +108,7 @@ export function ProgrammesSettings({ status }: { status: CrmStatus }) {
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-8">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Settings</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Programme profiles</h1>
+          <h1 className="crm-h1">Programme profiles</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManage && (

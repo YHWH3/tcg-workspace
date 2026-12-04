@@ -213,7 +213,7 @@ export function MergeHistoryTab({ canUnmerge, onOpenPerson, onUnmerged }: MergeH
           <div className="crm-skeleton h-14 w-full" />
         </div>
       ) : items.length === 0 ? (
-        <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+        <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
           <History size={22} aria-hidden="true" className="mx-auto mb-2 text-[var(--crm-text-muted)]" />
           <p className="font-semibold text-[var(--crm-text)]">No person merges recorded yet</p>
           <p className="mt-1">Merged contacts from Duplicates review or Compare &amp; merge appear here.</p>

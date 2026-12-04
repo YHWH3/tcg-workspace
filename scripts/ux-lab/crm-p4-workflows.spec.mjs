@@ -289,7 +289,7 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
   await navigateReady(page, fixture.base + '/crm/memberships');
   await expect(page.getByRole('heading', { name: 'Common Roots Memberships' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('CR-0001').first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Benefits & redemption disabled pending O-07')).toBeVisible();
+  await expect(page.getByText('Benefits and redemption are switched off until the benefits policy is approved')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p4-memberships', info);
   await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-p4-memberships.png', {

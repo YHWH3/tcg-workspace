@@ -198,6 +198,8 @@
   color: var(--crm-text);
 }
 [data-app="crm"] .crm-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+[data-app="crm"] .crm-btn-ghost[data-tone="danger"] { color: var(--crm-err-text); }
+[data-app="crm"] .crm-btn-ghost[data-tone="danger"]:hover:not(:disabled) { background-color: var(--crm-err-bg); color: var(--crm-err-text); }
 
 [data-app="crm"] .crm-btn-danger {
   display: inline-flex;
@@ -623,4 +625,24 @@
     border-color: var(--crm-border);
     background-color: var(--crm-surface);
   }
+}
+
+/* Filled relation cells stay one line: the add anchor overlays the right edge on hover
+   (no wrap, no layout shift). Overflow stays visible so its popover is never clipped. */
+@media (hover: hover) and (pointer: fine) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 { flex-wrap: nowrap; position: relative; }
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200:has(> span) > div.relative:last-child {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--crm-surface);
+    border-radius: var(--crm-radius-control);
+  }
+}
+
+/* Compact segmented/pill controls return to 44px targets on touch. */
+@media (pointer: coarse) {
+  [data-app="crm"] :is(button, a, select, [role="tab"]):is(.min-h-7, .min-h-8, .min-h-9, .min-h-10, .\!min-h-7, .\!min-h-8) { min-height: 2.75rem; }
+  [data-app="crm"] :is(.crm-btn-ghost, .crm-icon-btn, .crm-tab) { min-height: 2.75rem; }
 }

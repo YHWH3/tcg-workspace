@@ -387,7 +387,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                 <div className="crm-skeleton h-12 w-full" />
               </div>
             ) : duplicates.length === 0 ? (
-              <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+              <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
                 <CheckCircle2 size={22} aria-hidden="true" className="mx-auto mb-2 text-[var(--crm-status-leaf)]" />
                 <p className="font-semibold text-[var(--crm-text)]">No {dupState} duplicate candidates</p>
                 <p className="mt-1">Run Endpoint backfill when importing or migrating contacts to scan for collisions.</p>

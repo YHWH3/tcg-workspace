@@ -9,7 +9,7 @@ import { todayISO } from '../../../core/utils';
 import type { TaskRow } from '../../../modules/boards/api';
 import { QuickActivityComposer } from '../components/QuickActivityComposer';
 import { RecordPanel } from '../components/RecordPanel';
-import { StatusPill } from '../components/StatusPill';
+import { crmPaletteVar, nearestCrmPalette } from '../components/StatusPill';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
 
 type ActivityBucket = 'overdue' | 'today' | 'upcoming' | 'done';
@@ -100,12 +100,11 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-6 md:px-8">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--crm-text-muted)]">Follow-ups</p>
-            <h1 className="mt-0.5 text-xl font-semibold leading-tight">Activities</h1>
-            <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
+            <h1 className="crm-h1">Activities</h1>
+            <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
               Track calls, meetings, visits, notes, and follow-up dates across People, Organisations, and Applications.
             </p>
           </div>
@@ -115,22 +114,18 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
           </button>
         </header>
 
-        <div className="space-y-4">
+        <div className="max-w-5xl space-y-6">
           {grouped.map((grp) => (
-            <section key={grp.id} aria-labelledby={`act-grp-${grp.id}`} className="crm-panel overflow-hidden">
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-bg)] px-4 py-2.5">
-                <div className="flex items-center gap-2">
-                  <StatusPill label={grp.label} color={grp.color} />
-                  <h2 id={`act-grp-${grp.id}`} className="sr-only">
-                    {grp.label}
-                  </h2>
-                </div>
-                <span className="crm-tabular text-xs font-medium text-[var(--crm-text-muted)]">
-                  {grp.rows.length} item{grp.rows.length === 1 ? '' : 's'}
-                </span>
+            <section key={grp.id} aria-labelledby={`act-grp-${grp.id}`}>
+              <div className="flex items-center gap-2 border-b border-[var(--crm-border)] pb-2">
+                <span className="crm-dot" style={{ backgroundColor: crmPaletteVar(nearestCrmPalette(grp.color)) }} aria-hidden="true" />
+                <h2 id={`act-grp-${grp.id}`} className="text-[13px] font-semibold">
+                  {grp.label}
+                </h2>
+                <span className="crm-count">{grp.rows.length}</span>
               </div>
               {grp.rows.length === 0 ? (
-                <p className="px-4 py-3 text-xs text-[var(--crm-text-muted)]">Nothing in {grp.label.toLowerCase()}.</p>
+                <p className="py-3 text-xs text-[var(--crm-text-subtle)]">Nothing in {grp.label.toLowerCase()}.</p>
               ) : (
                 <ul className="divide-y divide-[var(--crm-border)]">
                   {grp.rows.map((rec) => {
@@ -142,12 +137,12 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
                           ? rec.p_f_due
                           : 'Unscheduled';
                     return (
-                      <li key={rec.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
-                        <div className="min-w-0 flex-1 space-y-0.5">
+                      <li key={rec.id} className="group flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-[14rem] flex-1 space-y-0.5">
                           <button
                             type="button"
                             onClick={() => navigate(`/crm/activities/${rec.id}`)}
-                            className="text-left text-sm font-semibold hover:underline"
+                            className="text-left text-[13px] font-medium hover:underline"
                           >
                             {recordTitle(rec)}
                           </button>
@@ -162,7 +157,7 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
                           <button
                             type="button"
                             onClick={() => markDone(rec)}
-                            className="crm-btn-secondary !min-h-11 !px-3 !py-1 !text-xs"
+                            className="crm-btn-ghost !text-xs"
                           >
                             <CheckCircle2 size={14} aria-hidden="true" />
                             <span>{isDone ? 'Reopen' : 'Mark done'}</span>
@@ -171,7 +166,7 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
                             <button
                               type="button"
                               onClick={() => rescheduleOneDay(rec)}
-                              className="crm-btn-secondary !min-h-11 !px-3 !py-1 !text-xs"
+                              className="crm-btn-ghost !text-xs"
                             >
                               <CalendarClock size={14} aria-hidden="true" />
                               <span>+1 day</span>

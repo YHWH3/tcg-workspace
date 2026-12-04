@@ -944,7 +944,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                         <td className="crm-tabular">{bk.seats}</td>
                         <td>
                           <span
-                            className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium first-letter:uppercase"
+                            className="inline-block rounded-full px-2 py-0.5 text-[11px] font-medium first-letter:uppercase"
                             style={{ backgroundColor: badge.bg, color: badge.fg }}
                           >
                             {bk.effectiveState.replace(/_/g, ' ')}
