@@ -623,12 +623,14 @@ export function BookingsView({ status }: { status: CrmStatus }) {
   const activeEdition = editionDetail?.edition ?? null;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
+    <div className="crm-page crm-page-wide flex flex-col gap-6">
       {status.externalBookings && <BookingSourceTabs />}
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Operations · S6</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Editions &amp; Bookings</h1>
+          <h1 className="crm-h1">Bookings</h1>
+          <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
+            Programme editions, seats and booking requests managed in the CRM.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -638,10 +640,10 @@ export function BookingsView({ status }: { status: CrmStatus }) {
               void loadEditions();
               if (selectedEditionId) void loadEditionDetail(selectedEditionId);
             }}
-            className="crm-btn-secondary min-h-11"
+            aria-label="Refresh"
+            className="crm-icon-btn"
           >
             <RefreshCw size={14} aria-hidden="true" className={loading || detailLoading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
           </button>
           {canConfigure && (
             <button
@@ -745,15 +747,15 @@ export function BookingsView({ status }: { status: CrmStatus }) {
       )}
 
       {/* Edition Selector Strip */}
-      <section aria-label="Editions" className="crm-panel space-y-3 p-4">
+      <section aria-label="Editions" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Programme editions ({editions.length})</h2>
+          <h2 className="crm-label">Programme editions <span className="crm-count">{editions.length}</span></h2>
           {activeEdition && canConfigure && (
             <button
               type="button"
               disabled={isOffline}
               onClick={() => openEditEdition(activeEdition)}
-              className="crm-btn-secondary !min-h-11 !text-xs"
+              className="crm-btn-ghost !text-xs"
             >
               Edit edition policy
             </button>
@@ -761,10 +763,10 @@ export function BookingsView({ status }: { status: CrmStatus }) {
         </div>
         {editions.length === 0 ? (
           <p className="text-xs text-[var(--crm-text-muted)]">
-            No editions configured yet. Configure an edition linked to an Event record (capacity, hold duration, max group size, and confirmation policy are explicitly configured per edition — pending O-05).
+            No editions configured yet. Configure an edition linked to an Event record (capacity, hold duration, max group size, and confirmation policy are explicitly configured per edition — not assumed).
           </p>
         ) : (
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {editions.map((ed) => {
               const selected = ed.id === selectedEditionId;
               const badge = stateBadgeStyle(ed.state);
@@ -776,16 +778,17 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                     setSelectedEditionId(ed.id);
                     navigate(`/crm/bookings/${ed.id}`, { replace: true });
                   }}
-                  className={`flex min-h-11 flex-col items-start gap-1.5 rounded-lg border p-3 text-left text-xs transition-colors ${
+                  aria-pressed={selected}
+                  className={`flex min-h-11 flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left text-xs transition-colors ${
                     selected
-                      ? 'border-[var(--crm-primary)] bg-[var(--crm-primary-soft)]'
+                      ? 'border-[var(--crm-border-strong)] bg-[color-mix(in_srgb,var(--crm-text)_6%,transparent)]'
                       : 'border-[var(--crm-border)] bg-[var(--crm-bg)] hover:bg-[var(--crm-surface-2)]'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <span className="truncate font-semibold text-[var(--crm-text)]">{ed.title}</span>
+                    <span className="truncate text-[13px] font-medium text-[var(--crm-text)]">{ed.title}</span>
                     <span
-                      className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase"
+                      className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium capitalize"
                       style={{ backgroundColor: badge.bg, color: badge.fg }}
                     >
                       {ed.state}
@@ -795,10 +798,10 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                     {ed.programmeSlug} ·{' '}
                     {ed.capacity !== null
                       ? `${ed.confirmedSeats} confirmed · ${ed.heldSeats} held · ${ed.availableSeats ?? 0} free`
-                      : 'Policy unconfigured (O-05)'}
+                      : 'Capacity not configured'}
                   </p>
                   {ed.requiresScreening && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--crm-primary)]">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--crm-text-muted)]">
                       <Lock size={11} aria-hidden="true" />
                       <span>Restricted screening required</span>
                     </span>
@@ -813,37 +816,27 @@ export function BookingsView({ status }: { status: CrmStatus }) {
       {/* Active Edition Detail & Bookings */}
       {activeEdition && editionDetail && (
         <section aria-label="Selected edition bookings" className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            <div className="crm-panel p-3.5">
-              <span className="text-[var(--crm-text-muted)]">Capacity</span>
-              <p className="crm-tabular mt-1 text-lg font-semibold">
-                {activeEdition.capacity ?? 'Unset'}
-              </p>
-            </div>
-            <div className="crm-panel p-3.5">
-              <span className="text-[var(--crm-text-muted)]">Confirmed / Held</span>
-              <p className="crm-tabular mt-1 text-lg font-semibold">
-                {activeEdition.confirmedSeats} / {activeEdition.heldSeats}
-              </p>
-            </div>
-            <div className="crm-panel p-3.5">
-              <span className="text-[var(--crm-text-muted)]">Available seats</span>
-              <p className="crm-tabular mt-1 text-lg font-semibold">
-                {activeEdition.availableSeats ?? '—'}
-              </p>
-            </div>
-            <div className="crm-panel p-3.5">
-              <span className="text-[var(--crm-text-muted)]">Waitlist</span>
-              <p className="crm-tabular mt-1 text-lg font-semibold">{activeEdition.waitlistedCount}</p>
-            </div>
-          </div>
+          <dl className="grid grid-cols-2 border-y border-[var(--crm-border)] sm:grid-cols-4">
+            {[
+              ['Capacity', activeEdition.capacity ?? 'Not configured'],
+              ['Confirmed / Held', `${activeEdition.confirmedSeats} / ${activeEdition.heldSeats}`],
+              ['Available seats', activeEdition.availableSeats ?? '—'],
+              ['Waitlist', activeEdition.waitlistedCount],
+            ].map(([label, value]) => (
+              <div key={label as string} className="py-3 pr-4">
+                <dt className="text-xs text-[var(--crm-text-muted)]">{label}</dt>
+                <dd className="crm-tabular mt-0.5 text-lg font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
 
-          <div className="crm-panel flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
-              <p className="font-semibold text-[var(--crm-text)]">
-                {activeEdition.title} · Hold {activeEdition.holdMinutes ?? 'unset'}m · Max group {activeEdition.maxGroupSize ?? 'unset'} ·{' '}
+              <p className="text-[13px] font-medium text-[var(--crm-text)]">{activeEdition.title}</p>
+              <p className="text-[var(--crm-text-muted)]">
+                Hold {activeEdition.holdMinutes !== null ? `${activeEdition.holdMinutes} min` : 'not configured'} · Max group {activeEdition.maxGroupSize ?? 'not configured'} ·{' '}
                 {activeEdition.confirmBeforePayment === null
-                  ? 'Confirm policy unset (O-05)'
+                  ? 'Confirmation policy not configured'
                   : activeEdition.confirmBeforePayment
                     ? 'Confirm before payment allowed'
                     : 'Payment required before confirm'}
@@ -887,7 +880,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
           </div>
 
           {editionDetail.bookings.length === 0 ? (
-            <div className="crm-panel p-6 text-center text-xs text-[var(--crm-text-muted)]">
+            <div className="rounded-lg border border-dashed border-[var(--crm-border)] p-6 text-center text-xs text-[var(--crm-text-muted)]">
               No bookings in this edition yet.
             </div>
           ) : layout === 'compact' ? (
@@ -936,7 +929,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                     <th scope="col">State</th>
                     <th scope="col">Payment</th>
                     <th scope="col">Price</th>
-                    <th scope="col">Actions</th>
+                    <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -945,13 +938,13 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                     return (
                       <tr key={bk.id}>
                         <td className="crm-sticky-col">
-                          <div className="font-semibold">{bk.bookerName ?? bk.bookerPersonId}</div>
+                          <div className="font-medium">{bk.bookerName ?? bk.bookerPersonId}</div>
                           <div className="font-mono text-[11px] text-[var(--crm-text-muted)]" data-ux-random-id="true">{bk.id}</div>
                         </td>
                         <td className="crm-tabular">{bk.seats}</td>
                         <td>
                           <span
-                            className="inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase"
+                            className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium first-letter:uppercase"
                             style={{ backgroundColor: badge.bg, color: badge.fg }}
                           >
                             {bk.effectiveState.replace(/_/g, ' ')}
@@ -967,7 +960,8 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                           <button
                             type="button"
                             onClick={() => setSelectedBookingId(bk.id)}
-                            className="crm-btn-secondary !min-h-11 !text-xs"
+                            aria-label={`Open booking for ${bk.bookerName ?? bk.bookerPersonId}`}
+                            className="crm-btn-ghost !text-xs"
                           >
                             Open
                           </button>
@@ -1093,7 +1087,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
             </div>
 
             <label className="block space-y-1">
-              <span className="font-medium">Confirm before payment policy (O-05)</span>
+              <span className="font-medium">Confirm before payment policy</span>
               <select
                 className="crm-select min-h-11"
                 value={edConfirmBeforePayment}
@@ -1162,7 +1156,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
             )}
 
             <label className="block space-y-1">
-              <span className="font-medium">Cancellation policy text (O-06)</span>
+              <span className="font-medium">Cancellation policy text</span>
               <textarea
                 rows={2}
                 className="crm-input"

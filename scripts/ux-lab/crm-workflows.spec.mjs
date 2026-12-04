@@ -519,12 +519,13 @@ test('P1 S9 Pipelines, Project Handoff, Read-Only Patrons, 320px Reflow & 200% S
     ],
   });
 
-  // Switch to Board tab -> verify accessible non-drag stage <select> (>=44px)
+  // Switch to Board tab -> verify accessible non-drag stage <select> (>=44px touch, >=24px AA pointer)
   await page.getByRole('tab', { name: 'Board', exact: true }).click();
   const stageSelect = page.getByLabel('Move Periyar Classroom Partnership stage');
   await expect(stageSelect).toBeVisible();
   const stageBox = await stageSelect.boundingBox();
-  expect(stageBox.height).toBeGreaterThanOrEqual(44);
+  const coarsePointer = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  expect(stageBox.height).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
 
   // Hand off opportunity to Workspace Project
   await navigateReady(page, fixture.base + '/crm/pipelines/ux-p1-opp-partner');

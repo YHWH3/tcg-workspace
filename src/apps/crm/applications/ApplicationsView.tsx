@@ -455,39 +455,41 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-hidden px-3 py-4 sm:px-6 sm:py-6">
-        <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-hidden px-5 py-6 md:px-8">
+        <header className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--crm-text-muted)]">Intake</p>
-            <h1 className="mt-0.5 text-xl font-semibold leading-tight">Applications & website enquiries</h1>
+            <h1 className="crm-h1">Applications</h1>
+            <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
+              Programme applications and enquiries received through the website.
+            </p>
           </div>
 
-          <div role="tablist" aria-label="Applications sections" className="flex items-center gap-1 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-surface)] p-1">
+          <div role="tablist" aria-label="Applications sections" className="flex items-center gap-0.5 rounded-lg bg-[var(--crm-surface-2)] p-0.5">
             <button
               type="button"
               role="tab"
               aria-selected={subTab === 'applications'}
               onClick={() => setSubTab('applications')}
-              className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-semibold ${
+              className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium ${
                 subTab === 'applications'
-                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
+                  ? 'bg-[var(--crm-surface)] text-[var(--crm-text)] shadow-sm'
                   : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)]'
               }`}
             >
-              Applications ({allApps.length})
+              Applications <span className="crm-count ml-1">{allApps.length}</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={subTab === 'enquiries'}
               onClick={() => setSubTab('enquiries')}
-              className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-semibold ${
+              className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium ${
                 subTab === 'enquiries'
-                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
+                  ? 'bg-[var(--crm-surface)] text-[var(--crm-text)] shadow-sm'
                   : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)]'
               }`}
             >
-              Website enquiries ({enquiries.length})
+              Website enquiries <span className="crm-count ml-1">{enquiries.length}</span>
             </button>
           </div>
         </header>

@@ -52,9 +52,9 @@ export function CrmRoutes({ status }: { status: CrmStatus }) {
     } else if (pathname.startsWith('/crm/pipelines')) {
       document.title = 'Pipelines — TCG CRM';
     } else if (pathname.startsWith('/crm/bookings')) {
-      document.title = 'Editions & Bookings — TCG CRM';
+      document.title = 'Bookings — TCG CRM';
     } else if (pathname.startsWith('/crm/money')) {
-      document.title = 'Money & Ledger — TCG CRM';
+      document.title = 'Money — TCG CRM';
     } else if (pathname.startsWith('/crm/memberships')) {
       document.title = 'Common Roots Memberships — TCG CRM';
     } else if (pathname.startsWith('/crm/patrons')) {

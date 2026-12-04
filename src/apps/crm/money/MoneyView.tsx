@@ -358,21 +358,23 @@ export function MoneyView({ status }: { status: CrmStatus }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-5 sm:px-6 sm:py-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-[var(--crm-text-muted)]">Operations · S7 Manual Finance</p>
-          <h1 className="mt-0.5 text-xl font-semibold leading-tight">Money &amp; Append-Only Ledger</h1>
+    <div className="crm-page crm-page-wide flex flex-col gap-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="crm-h1">Money</h1>
+          <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
+            Payment requests, the append-only ledger and refunds. Domestic INR only.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={loading || isOffline}
             onClick={() => void loadMoney()}
-            className="crm-btn-secondary min-h-11"
+            aria-label="Refresh"
+            className="crm-icon-btn"
           >
             <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
           </button>
           {data?.canRecordFinance && (
             <>
@@ -410,16 +412,13 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       )}
 
       {/* Policy Guardrails Banner */}
-      <div className="crm-panel flex flex-wrap items-start gap-3 p-4 text-xs text-[var(--crm-text-muted)]">
-        <FileWarning size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--crm-primary)]" />
-        <div className="space-y-1">
-          <p className="font-semibold text-[var(--crm-text)]">
-            Append-only integer ledger · Domestic INR only (O-14 / C-03) · No statutory/GST invoice generation (O-10)
-          </p>
-          <p>
-            Ledger entries can never be edited or deleted — corrections require a compensating reversal entry. Foreign contributors and non-INR currencies are blocked pending policy sign-off.
-          </p>
-        </div>
+      <div className="flex items-start gap-2.5 rounded-lg bg-[var(--crm-surface-2)] px-3.5 py-2.5 text-xs text-[var(--crm-text-muted)]">
+        <FileWarning size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+        <p>
+          <span className="font-medium text-[var(--crm-text)]">Entries are never edited or deleted.</span>{' '}
+          Corrections are recorded as compensating reversals. Foreign contributions and non-INR currencies stay blocked until
+          policy sign-off, and no GST or statutory invoices are generated here.
+        </p>
       </div>
 
       {error && (
@@ -440,22 +439,20 @@ export function MoneyView({ status }: { status: CrmStatus }) {
       {/* Per-currency isolated totals */}
       {data && (
         <section aria-label="Per-currency ledger totals" className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+          <div className="grid gap-x-10 gap-y-4 sm:grid-cols-2 lg:grid-cols-3 text-xs">
             {data.totalsByCurrency.length === 0 ? (
-              <div className="crm-panel p-4 text-[var(--crm-text-muted)]">
+              <div className="text-[var(--crm-text-muted)]">
                 No ledger entries recorded yet.
               </div>
             ) : (
               data.totalsByCurrency.map((tot) => (
-                <div key={tot.currency} className="crm-panel space-y-1.5 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[var(--crm-text)]">Ledger ({tot.currency})</span>
-                    <span className="rounded-full bg-[var(--crm-primary-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crm-primary)]">
-                      Isolated currency
-                    </span>
+                <div key={tot.currency} className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[var(--crm-text-muted)]">Ledger net ({tot.currency})</span>
+                    <span className="crm-chip">Isolated currency</span>
                   </div>
-                  <p className="crm-tabular text-lg font-semibold">
-                    Net: {formatMinorMoney(tot.netMinor, tot.currency)}
+                  <p className="crm-tabular text-2xl font-semibold tracking-tight">
+                    {formatMinorMoney(tot.netMinor, tot.currency)}
                   </p>
                   <p className="crm-tabular text-[11px] text-[var(--crm-text-muted)]">
                     Receipts {formatMinorMoney(tot.receiptsMinor, tot.currency)} · Reversals{' '}
@@ -468,38 +465,38 @@ export function MoneyView({ status }: { status: CrmStatus }) {
           </div>
 
           {data.programmeIncomeByCurrency.length > 0 && (
-            <div className="crm-panel p-4 text-xs space-y-2">
-              <h2 className="font-semibold">Programme income by currency</h2>
-              <div className="flex flex-wrap gap-2">
+            <div className="text-xs">
+              <h2 className="crm-label mb-1">Programme income by currency</h2>
+              <dl className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
                 {data.programmeIncomeByCurrency.map((row) => (
                   <div
                     key={`${row.programmeSlug}:${row.currency}`}
-                    className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] px-3 py-2"
+                    className="flex items-baseline justify-between gap-3 border-b border-[var(--crm-border)] py-2"
                   >
-                    <p className="font-semibold">{row.programmeSlug}</p>
-                    <p className="crm-tabular text-[var(--crm-text-muted)]">
-                      {row.currency} net {formatMinorMoney(row.netMinor, row.currency)}
-                    </p>
+                    <dt className="truncate">{row.programmeSlug}</dt>
+                    <dd className="crm-tabular shrink-0 text-[var(--crm-text-muted)]">
+                      {row.currency} {formatMinorMoney(row.netMinor, row.currency)}
+                    </dd>
                   </div>
                 ))}
-              </div>
+              </dl>
             </div>
           )}
         </section>
       )}
 
       {/* Navigation Tabs */}
-      <div role="tablist" aria-label="Money sections" className="flex flex-wrap gap-2">
+      <div role="tablist" aria-label="Money sections" className="crm-tabs overflow-x-auto">
         {(
           [
-            ['requests', `Payment requests (${data?.paymentRequests.length ?? 0})`],
-            ['ledger', `Append-only ledger (${data?.ledgerEntries.length ?? 0})`],
-            ['refunds', `Refunds (${data?.refundRequests.length ?? 0})`],
-            ['policy', 'Refund policy (O-09)'],
-            ['links', 'Payment links & review'],
-            ['merchant', 'Razorpay evidence'],
+            ['requests', 'Payment requests', data?.paymentRequests.length],
+            ['ledger', 'Ledger', data?.ledgerEntries.length],
+            ['refunds', 'Refunds', data?.refundRequests.length],
+            ['policy', 'Refund policy', undefined],
+            ['links', 'Payment links & review', undefined],
+            ['merchant', 'Razorpay evidence', undefined],
           ] as const
-        ).filter(([id]) => id !== 'merchant' || canViewMerchantEvidence).map(([id, label]) => (
+        ).filter(([id]) => id !== 'merchant' || canViewMerchantEvidence).map(([id, label, count]) => (
           <button
             key={id}
             id={`crm-money-tab-${id}`}
@@ -508,13 +505,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
             aria-selected={tab === id}
             aria-controls={id === 'merchant' && tab === id ? 'crm-money-merchant' : undefined}
             onClick={() => setTab(id)}
-            className={`min-h-11 rounded-lg border px-3.5 text-xs font-medium ${
-              tab === id
-                ? 'border-[var(--crm-primary)] bg-[var(--crm-primary-soft)] text-[var(--crm-primary)] font-semibold'
-                : 'border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'
-            }`}
+            className="crm-tab whitespace-nowrap"
           >
             {label}
+            {count !== undefined && <span className="crm-count ml-1.5">{count}</span>}
           </button>
         ))}
       </div>
@@ -777,10 +771,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
 
       {tab === 'policy' && (
         <section aria-label="Refund approval policy" className="crm-panel space-y-3 p-5 text-xs">
-          <h2 className="text-sm font-semibold">Refund dual-approval threshold (O-09)</h2>
+          <h2 className="text-sm font-semibold">Refund dual-approval threshold</h2>
           <p className="text-[var(--crm-text-muted)]">
             When no threshold is configured, independent approval from a second person with{' '}
-            <code>crm.refund.approve</code> is required for every refund (fail-closed). Foreign contributions remain unconditionally disabled pending O-14 / C-03.
+            <code>crm.refund.approve</code> is required for every refund (fail-closed). Foreign contributions remain disabled until policy sign-off.
           </p>
           <form onSubmit={(e) => void handleSavePolicy(e)} className="flex flex-wrap items-end gap-3">
             <label className="min-w-[14rem] flex-1 space-y-1">

@@ -382,9 +382,9 @@ export default function CrmShell() {
                   : pathname.startsWith('/crm/applications')
                     ? 'Applications'
                     : pathname.startsWith('/crm/bookings')
-                      ? 'Editions & Bookings'
+                      ? 'Bookings'
                       : pathname.startsWith('/crm/money')
-                        ? 'Money & Ledger'
+                        ? 'Money'
                         : pathname.startsWith('/crm/memberships')
                           ? 'Common Roots Memberships'
                           : pathname.startsWith('/crm/activities')

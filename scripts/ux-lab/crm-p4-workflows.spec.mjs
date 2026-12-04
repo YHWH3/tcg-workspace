@@ -257,7 +257,7 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
 
   // 1. Bookings surface
   await navigateReady(page, fixture.base + `/crm/bookings/${editionId}`);
-  await expect(page.getByRole('heading', { name: 'Editions & Bookings' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Bookings', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Earthcraft Autumn Cohort').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Ananya Nair').first()).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready);
@@ -269,9 +269,9 @@ test('P4 S6–S8 Bookings, Append-Only Money, Memberships, 320px Reflow & 200% S
     ],
   });
 
-  // 2. Money & Append-Only Ledger surface
+  // 2. Money (append-only ledger) surface
   await navigateReady(page, fixture.base + '/crm/money');
-  await expect(page.getByRole('heading', { name: 'Money & Append-Only Ledger' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Money', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Cohort fee (2 seats)').first()).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready);
   await health(page, 'crm-p4-money', info);

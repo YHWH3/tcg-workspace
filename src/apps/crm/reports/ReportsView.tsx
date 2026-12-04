@@ -44,8 +44,8 @@ function ReportResults({ report }: { report: CrmReport }) {
   const records = new Map(report.records.map((record) => [record.key, record]));
   const chart = report.id === 'volunteer_pipeline' || report.id === 'collaboration_pipeline';
   return (
-    <section className="crm-panel min-w-0 p-4 sm:p-6" aria-labelledby={`${baseId}-title`}>
-      <h2 id={`${baseId}-title`} className="text-xl font-semibold tracking-tight">{labels[report.id]}</h2>
+    <section className="min-w-0" aria-labelledby={`${baseId}-title`}>
+      <h2 id={`${baseId}-title`} className="text-lg font-semibold tracking-tight">{labels[report.id]}</h2>
       {descriptions[report.id] && <p className="mt-1 text-sm text-[var(--crm-text-muted)]">{descriptions[report.id]}</p>}
       {report.coverage === 'restricted' ? (
         <p className="mt-4 text-sm text-[var(--crm-text-muted)]">This report requires finance access.</p>
@@ -62,7 +62,7 @@ function ReportResults({ report }: { report: CrmReport }) {
               const max = Math.max(1, ...group.metrics.filter((m) => m.unit === 'count').map((m) => m.value ?? 0));
               return (
                 <section key={group.key} aria-labelledby={`${baseId}-group-${groupIndex}`} className="min-w-0">
-                  <h3 id={`${baseId}-group-${groupIndex}`} className="break-words border-b border-[var(--crm-border)] pb-2 text-base font-semibold">{group.label}</h3>
+                  <h3 id={`${baseId}-group-${groupIndex}`} className="break-words border-b border-[var(--crm-border)] pb-2 text-[13px] font-medium text-[var(--crm-text-muted)]">{group.label}</h3>
                   <ul>
                     {group.metrics.map((metric, metricIndex) => {
                       const key = `${groupIndex}-${metricIndex}`;
@@ -171,9 +171,12 @@ function ReportsPage({ status }: { status: CrmStatus }) {
             }`
           : '';
   return (
-    <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-tight">Reports</h1>
+    <div className="crm-page crm-page-wide flex min-w-0 flex-col gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="crm-h1">Reports</h1>
+          <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">Working reports from records you can read, in their original currencies.</p>
+        </div>
         {status.externalBookings && <Link to="/crm/bookings/external" className="crm-btn-secondary">Rebirth event reports <ArrowRight size={15} aria-hidden="true" /></Link>}
       </header>
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
@@ -181,8 +184,8 @@ function ReportsPage({ status }: { status: CrmStatus }) {
       </p>
       {!online ? <p className="text-sm text-[var(--crm-text-muted)]">Reconnect to load live reports.</p> : (
         <>
-          <div className="crm-panel flex min-w-0 flex-wrap items-end gap-3 p-4">
-            <label className="grid min-w-0 gap-1 text-sm font-medium">
+          <div className="flex min-w-0 flex-wrap items-end gap-3 border-b border-[var(--crm-border)] pb-4">
+            <label className="grid min-w-0 gap-1 text-xs font-medium text-[var(--crm-text-muted)]">
               Report
               <select value={selected} onChange={(e) => {
                 setValidation(null);
@@ -208,14 +211,14 @@ function ReportsPage({ status }: { status: CrmStatus }) {
                   : { ...request, from, to });
               }}>
                 {periodReport && <>
-                  <label className="grid gap-1 text-sm font-medium">From<input type="date" name="from" required defaultValue={data.period.from} className="crm-input min-h-11" /></label>
-                  <label className="grid gap-1 text-sm font-medium">Through<input type="date" name="to" required defaultValue={data.period.to} className="crm-input min-h-11" /></label>
+                  <label className="grid gap-1 text-xs font-medium text-[var(--crm-text-muted)]">From<input type="date" name="from" required defaultValue={data.period.from} className="crm-input min-h-11" /></label>
+                  <label className="grid gap-1 text-xs font-medium text-[var(--crm-text-muted)]">Through<input type="date" name="to" required defaultValue={data.period.to} className="crm-input min-h-11" /></label>
                 </>}
-                {renewalReport && <label className="grid gap-1 text-sm font-medium">Renewal horizon (days)<input type="number" name="renewalDays" min={1} max={365} defaultValue={request.renewalDays ?? ''} placeholder="Scheme setting" className="crm-input min-h-11 w-40" /></label>}
+                {renewalReport && <label className="grid gap-1 text-xs font-medium text-[var(--crm-text-muted)]">Renewal horizon (days)<input type="number" name="renewalDays" min={1} max={365} defaultValue={request.renewalDays ?? ''} placeholder="Scheme setting" className="crm-input min-h-11 w-40" /></label>}
                 <button className="crm-btn-secondary" type="submit" disabled={loading}>Run report</button>
               </form>
             )}
-            {data && !periodReport && !renewalReport && <p className="pb-2 text-sm text-[var(--crm-text-muted)]">Current snapshot</p>}
+            {data && !periodReport && !renewalReport && <p className="pb-1.5 text-xs text-[var(--crm-text-subtle)]">Current snapshot</p>}
             {validation && <p role="alert" className="basis-full text-sm text-[var(--crm-err-text)]">{validation}</p>}
           </div>
           {loading && <p aria-hidden="true" className="text-sm text-[var(--crm-text-muted)]">Loading reports…</p>}

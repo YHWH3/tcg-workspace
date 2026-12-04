@@ -258,7 +258,7 @@ export function NativePaymentsPanel({ status }: { status: CrmStatus }) {
           <p className="font-semibold">Payment links are copied and shared by staff; nothing is sent automatically.</p>
           <p className="text-[var(--crm-text-muted)]">
             Payments count only from verified provider events or manual receipts. Gateway fees are shown separately; bank
-            settlements are not recorded yet. International or unverified payments stay on hold (O-14).
+            settlements are not recorded yet. International or unverified payments stay on hold.
           </p>
         </div>
         <div className="flex gap-2">

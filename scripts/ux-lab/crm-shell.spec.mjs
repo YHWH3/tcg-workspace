@@ -122,8 +122,10 @@ test('CRM switcher, Home empty state, and Accounts/Capabilities/History accessib
 
     // Touch target sizing check (>=24x24 AA and >=44x44 touch hit container)
     const switchHitBox = await accessSwitch.locator('..').boundingBox();
-    expect(switchHitBox.width).toBeGreaterThanOrEqual(44);
-    expect(switchHitBox.height).toBeGreaterThanOrEqual(44);
+    // 44px on touch; precise pointers keep the WCAG 2.2 AA 24px minimum (dense desktop controls).
+    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    expect(switchHitBox.width).toBeGreaterThanOrEqual(coarse ? 44 : 24);
+    expect(switchHitBox.height).toBeGreaterThanOrEqual(coarse ? 44 : 24);
 
     // Non-optimistic failure: inject 503 write_interrupted and verify switch stays false with retry
     const cmdRoute = '**/api/crm/commands/capability.grant';

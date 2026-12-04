@@ -178,6 +178,27 @@
   cursor: not-allowed;
 }
 
+[data-app="crm"] .crm-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: var(--crm-control-h);
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--crm-radius-control);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--crm-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color var(--crm-motion-ms) ease, color var(--crm-motion-ms) ease;
+}
+[data-app="crm"] .crm-btn-ghost:hover:not(:disabled) {
+  background-color: var(--crm-surface-2);
+  color: var(--crm-text);
+}
+[data-app="crm"] .crm-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+
 [data-app="crm"] .crm-btn-danger {
   display: inline-flex;
   align-items: center;
@@ -558,4 +579,48 @@
   [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button:last-child { opacity: 0; transition: opacity var(--crm-motion-ms) ease; }
   [data-app="crm"] .crm-table tr:hover td .rounded-lg.border-neutral-200 > button,
   [data-app="crm"] .crm-table td:focus-within .rounded-lg.border-neutral-200 > button { opacity: 1; }
+}
+
+/* Control density: legacy `min-h-11` controls render at the shared control height on
+   precise pointers (WCAG 2.2 AA needs 24px; we keep 32px) and stay 44px on touch.
+   Plain utilities lose to this unlayered rule; `!min-h-11` (important, in
+   @layer utilities) can only be overridden from an earlier layer, hence @layer base. */
+@media (pointer: fine) {
+  [data-app="crm"] :is(button, a, select, input, [role="tab"]).min-h-11 { min-height: var(--crm-control-h); }
+}
+@layer base {
+  @media (pointer: fine) {
+    [data-app="crm"] :is(button, a, select, input, [role="tab"]):is(.\!min-h-11, .min-h-11\!) {
+      min-height: var(--crm-control-h) !important;
+    }
+  }
+}
+
+/* Relation "+ Add …" lives in a popover anchor (div.relative); fade it like the plain button. */
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > div.relative:last-child button {
+  font-size: 0.75rem;
+  color: var(--crm-text-subtle);
+  padding: 0.125rem 0.375rem;
+}
+@media (hover: hover) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > div.relative:last-child {
+    opacity: 0;
+    transition: opacity var(--crm-motion-ms) ease;
+  }
+  [data-app="crm"] .crm-table tr:hover td .rounded-lg.border-neutral-200 > div.relative:last-child,
+  [data-app="crm"] .crm-table td:focus-within .rounded-lg.border-neutral-200 > div.relative:last-child { opacity: 1; }
+}
+
+/* In-table selects and dates read as values; the control chrome appears on hover/focus. */
+@media (hover: hover) and (pointer: fine) {
+  [data-app="crm"] .crm-table td :is(select, input[type="date"]) {
+    border-color: transparent;
+    background-color: transparent;
+    box-shadow: none;
+  }
+  [data-app="crm"] .crm-table tr:hover td :is(select, input[type="date"]),
+  [data-app="crm"] .crm-table td :is(select, input[type="date"]):focus-visible {
+    border-color: var(--crm-border);
+    background-color: var(--crm-surface);
+  }
 }

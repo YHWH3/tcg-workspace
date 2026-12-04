@@ -1739,13 +1739,13 @@ try {
   });
   await p4Desk.emulateMedia({ colorScheme: 'light' });
   await p4Desk.goto(fixture.base + `/crm/bookings/${ed1Id}`);
-  await expect(p4Desk.getByRole('heading', { name: 'Editions & Bookings' })).toBeVisible({ timeout: 15_000 });
+  await expect(p4Desk.getByRole('heading', { name: 'Bookings', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(p4Desk.getByText('Earthcraft Autumn Cohort').first()).toBeVisible({ timeout: 15_000 });
   assert.equal(await p4Desk.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Desktop Bookings overflow');
   shots.bookingsDesktopLight = await capture(p4Desk, 'bookings-desktop-light.png');
 
   await p4Desk.goto(fixture.base + '/crm/money');
-  await expect(p4Desk.getByRole('heading', { name: 'Money & Append-Only Ledger' })).toBeVisible({ timeout: 15_000 });
+  await expect(p4Desk.getByRole('heading', { name: 'Money', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(p4Desk.getByText('Isolated currency').first()).toBeVisible({ timeout: 15_000 });
   assert.equal(await p4Desk.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Desktop Money overflow');
   shots.moneyDesktopLight = await capture(p4Desk, 'money-desktop-light.png');
@@ -1764,7 +1764,7 @@ try {
     colorScheme: 'light',
   });
   await p4MobLight.goto(fixture.base + `/crm/bookings/${ed1Id}`);
-  await expect(p4MobLight.getByRole('heading', { name: 'Editions & Bookings' })).toBeVisible({ timeout: 15_000 });
+  await expect(p4MobLight.getByRole('heading', { name: 'Bookings', exact: true })).toBeVisible({ timeout: 15_000 });
   assert.equal(await p4MobLight.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Mobile Bookings overflow');
   shots.bookingsMobileLight = await capture(p4MobLight, 'bookings-mobile-light.png');
 
@@ -1781,7 +1781,7 @@ try {
     colorScheme: 'dark',
   });
   await p4MobDark.goto(fixture.base + '/crm/money');
-  await expect(p4MobDark.getByRole('heading', { name: 'Money & Append-Only Ledger' })).toBeVisible({ timeout: 15_000 });
+  await expect(p4MobDark.getByRole('heading', { name: 'Money', exact: true })).toBeVisible({ timeout: 15_000 });
   assert.equal(await p4MobDark.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Mobile Dark Money overflow');
   shots.moneyMobileDark = await capture(p4MobDark, 'money-mobile-dark.png');
   await p4MobDarkCtx.close();
