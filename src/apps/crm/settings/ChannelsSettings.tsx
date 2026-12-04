@@ -451,7 +451,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
               onClick={() => setTab(item.id)}
               className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
                 active
-                  ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                   : 'bg-[var(--crm-surface)] text-[var(--crm-text-muted)] border border-[var(--crm-border)] hover:bg-[var(--crm-surface-2)]'
               }`}
             >
@@ -680,7 +680,7 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
                   onClick={() => setDeliveryFilter(st)}
                   className={`min-h-11 rounded-md px-3 py-1.5 font-semibold capitalize ${
                     deliveryFilter === st
-                      ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                      ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                       : 'border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'
                   }`}
                 >

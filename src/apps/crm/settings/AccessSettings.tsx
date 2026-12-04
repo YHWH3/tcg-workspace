@@ -1120,7 +1120,7 @@ export function AccessSettings({
               onKeyDown={(e) => onTabKeyDown(e, idx)}
               className={
                 active
-                  ? 'inline-flex min-h-11 items-center gap-2 rounded-md bg-[var(--crm-primary)] px-3.5 py-2 text-sm font-semibold text-[var(--crm-primary-contrast)]'
+                  ? 'inline-flex min-h-8 items-center gap-2 rounded-md bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)] px-3 py-1.5 text-[13px] font-medium'
                   : 'inline-flex min-h-11 items-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)] hover:text-[var(--crm-text)]'
               }
             >

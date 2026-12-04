@@ -362,9 +362,9 @@ export function CrmGrid({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {/* Saved view bar + toolbar */}
-      <div className="crm-panel flex flex-col gap-3 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Saved views">
+      <div className="flex flex-col gap-3">
+        <div className="flex items-end justify-between gap-3 border-b border-[var(--crm-border)]">
+          <div className="crm-tabs min-w-0 flex-1 !border-b-0" role="tablist" aria-label="Saved views">
             {(boardViews.length ? boardViews : [activeView]).map((v) => {
               const isSelected = (v.id || '') === (activeView.id || '');
               return (
@@ -377,12 +377,7 @@ export function CrmGrid({
                     rememberView(board.id, v.id || null);
                     setSelectedViewId(v.id || undefined);
                   }}
-                  className={cn(
-                    'inline-flex min-h-11 items-center rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
-                    isSelected
-                      ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
-                      : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)] hover:text-[var(--crm-text)]',
-                  )}
+                  className="crm-tab"
                 >
                   {v.name}
                 </button>
@@ -390,25 +385,25 @@ export function CrmGrid({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 pb-1.5">
             {headerActions}
             <button
               type="button"
               className="crm-btn-primary"
               onClick={() => void handleQuickAdd('__top__')}
             >
-              <Plus size={15} aria-hidden="true" />
+              <Plus size={14} aria-hidden="true" />
               <span>Add {noun.toLowerCase()}</span>
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--crm-border)] pt-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
             <Search
               size={14}
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--crm-text-muted)]"
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--crm-text-subtle)]"
             />
             <label htmlFor={searchId} className="sr-only">
               Filter {String(board.name ?? noun)}
@@ -416,7 +411,7 @@ export function CrmGrid({
             <input
               id={searchId}
               type="search"
-              className="crm-input !min-h-11 !pl-9 !text-xs"
+              className="crm-input !pl-8 !text-xs"
               placeholder={`Search ${String(board.name ?? noun).toLowerCase()}…`}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
@@ -432,7 +427,7 @@ export function CrmGrid({
               <select
                 id={`${searchId}-group`}
                 aria-label="Group by"
-                className="crm-select !min-h-11 !w-full !py-1.5 !text-xs sm:!w-auto"
+                className="crm-select !w-full !text-xs sm:!w-auto"
                 value={cfg.groupBy ?? ''}
                 onChange={(e) => persistPatch({ groupBy: (e.target.value || null) as FieldKey | null })}
               >
@@ -454,7 +449,7 @@ export function CrmGrid({
             <select
               id={`${searchId}-sort`}
               aria-label="Sort by"
-              className="crm-select !min-h-11 !w-full !py-1.5 !text-xs sm:!w-auto"
+              className="crm-select !w-full !text-xs sm:!w-auto"
               value={cfg.sorts?.[0] ? `${cfg.sorts[0].key}:${cfg.sorts[0].dir}` : ''}
               onChange={(e) => {
                 if (!e.target.value) {
@@ -583,7 +578,7 @@ export function CrmGrid({
       )}
 
       {evaluated.rows.length === 0 ? (
-        <div className="crm-panel p-6 text-center">
+        <div className="rounded-lg border border-dashed border-[var(--crm-border-strong)] px-6 py-10 text-center">
           <p className="text-sm font-semibold">{emptyTitle ?? `No ${noun.toLowerCase()}s match this view`}</p>
           <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
             {emptyBody ?? `Create a new ${noun.toLowerCase()} or clear filters to see records.`}
@@ -611,20 +606,20 @@ export function CrmGrid({
             return (
               <section
                 key={grp.key || 'all'}
-                className="crm-panel overflow-hidden"
+                className="overflow-hidden rounded-lg border border-[var(--crm-border)]"
                 style={{ borderLeft: `4px solid ${accent}` }}
               >
                 <button
                   type="button"
                   aria-expanded={!collapsed}
                   onClick={() => toggleGroupCollapse(grp.key)}
-                  className="flex min-h-11 w-full items-center justify-between gap-2 bg-[var(--crm-surface-2)] px-3.5 py-2 text-left text-sm font-semibold"
+                  className="flex min-h-11 w-full items-center justify-between gap-2 border-b border-[var(--crm-border)] px-3.5 py-2 text-left text-[13px] font-semibold"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     {collapsed ? <ChevronRight size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
                     <span className="truncate">{gLabel}</span>
                   </span>
-                  <span className="crm-tabular rounded-full border border-[var(--crm-border)] bg-[var(--crm-surface)] px-2 py-0.5 text-xs text-[var(--crm-text-muted)]">
+                  <span className="crm-count">
                     {grp.rows.length}
                   </span>
                 </button>
@@ -712,21 +707,19 @@ export function CrmGrid({
             return (
               <section
                 key={grp.key || 'all'}
-                className="crm-panel relative min-w-0 w-full max-w-full overflow-hidden"
-                style={{ borderLeft: `4px solid ${accent}` }}
+                className="relative min-w-0 w-full max-w-full"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--crm-surface-2)] px-3.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
                   <button
                     type="button"
                     aria-expanded={!collapsed}
                     onClick={() => toggleGroupCollapse(grp.key)}
-                    className="inline-flex min-h-9 items-center gap-2 text-sm font-semibold text-[var(--crm-text)]"
+                    className="inline-flex min-h-7 items-center gap-2 rounded-md pr-2 text-[13px] font-semibold text-[var(--crm-text)] hover:bg-[var(--crm-surface-2)]"
                   >
-                    {collapsed ? <ChevronRight size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+                    {collapsed ? <ChevronRight size={14} aria-hidden="true" className="text-[var(--crm-text-subtle)]" /> : <ChevronDown size={14} aria-hidden="true" className="text-[var(--crm-text-subtle)]" />}
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} />
                     <span>{gLabel}</span>
-                    <span className="crm-tabular rounded-full border border-[var(--crm-border)] bg-[var(--crm-surface)] px-2 py-0.5 text-xs font-medium text-[var(--crm-text-muted)]">
-                      {grp.rows.length}
-                    </span>
+                    <span className="crm-count">{grp.rows.length}</span>
                   </button>
 
                   {!collapsed && (
@@ -740,7 +733,7 @@ export function CrmGrid({
                           return (
                             <span
                               key={c.key}
-                              className="rounded border border-[var(--crm-border)] bg-[var(--crm-surface)] px-2 py-0.5 font-medium"
+                              className="text-[var(--crm-text-subtle)]"
                             >
                               {c.label}: {summary}
                             </span>
@@ -755,7 +748,7 @@ export function CrmGrid({
                     role="region"
                     aria-label={`${String(board.name ?? noun)} — ${gLabel}`}
                     tabIndex={0}
-                    className="w-full max-w-full overflow-x-auto"
+                    className="w-full max-w-full overflow-x-auto rounded-lg border border-[var(--crm-border)]"
                   >
                     <table
                       role="grid"
@@ -783,7 +776,7 @@ export function CrmGrid({
                                     <button
                                       type="button"
                                       onClick={() => setProjectionHintKey(col.key)}
-                                      className="inline-flex min-h-8 items-center gap-1 text-left text-xs font-semibold text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]"
+                                      className="inline-flex min-h-7 items-center gap-1 text-left text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]"
                                       title="Server-owned CRM projection (read-only)"
                                     >
                                       <Lock size={11} aria-hidden="true" />
@@ -800,7 +793,7 @@ export function CrmGrid({
                                         persistPatch({ sorts: [{ key: col.key as FieldKey, dir }] });
                                       }}
                                       aria-label={`Sort by ${col.label}`}
-                                      className="inline-flex min-h-8 items-center gap-1 truncate text-left text-xs font-semibold text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]"
+                                      className="inline-flex min-h-7 items-center gap-1 truncate text-left text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]"
                                     >
                                       <span className="truncate">{col.label}</span>
                                       {isSorted &&

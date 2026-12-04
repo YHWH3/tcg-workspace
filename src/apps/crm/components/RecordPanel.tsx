@@ -406,73 +406,78 @@ export function RecordPanel({
 
   const content = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--crm-surface)] text-[var(--crm-text)]">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-[var(--crm-border)] px-4 py-3.5">
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--crm-text-muted)]">
+      {/* Header: compact action bar, then identity */}
+      <div className="border-b border-[var(--crm-border)] px-5 pb-4 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--crm-text-muted)]">
             <span>{noun}</span>
             {currentCol && <StatusPill label={currentCol.name} color={currentCol.color} />}
           </div>
-          <input
-            type="text"
-            aria-label={`${noun} name`}
-            readOnly={isArchivedPerson}
-            disabled={isArchivedPerson}
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={commitTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-            className="w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 text-lg font-semibold leading-snug focus:border-[var(--crm-border)] focus:bg-[var(--crm-bg)] focus:outline-none"
-          />
-          {entityKind === 'person' && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--crm-text-muted)]">
-              {typeof record._crm_primary_email === 'string' && record._crm_primary_email && (
-                <span className="inline-flex items-center gap-1">
-                  <Mail size={12} aria-hidden="true" />
-                  <span>{record._crm_primary_email}</span>
-                </span>
-              )}
-              {typeof record._crm_primary_phone === 'string' && record._crm_primary_phone && (
-                <span className="inline-flex items-center gap-1">
-                  <Phone size={12} aria-hidden="true" />
-                  <span>{record._crm_primary_phone}</span>
-                </span>
-              )}
-            </div>
-          )}
+          <div className="crm-panel-actions flex shrink-0 items-center gap-0.5">
+            {headerActions}
+            {activityTarget && (
+              <button
+                type="button"
+                onClick={() => setFollowUpOpen(true)}
+                title="Log follow-up activity"
+                className="crm-btn-secondary !min-h-7 !border-transparent !px-2 !text-xs hover:!border-[var(--crm-border)]"
+              >
+                <CalendarPlus size={13} aria-hidden="true" />
+                <span className="max-sm:sr-only">Follow-up</span>
+              </button>
+            )}
+            <Link
+              to={`/boards/${board.id}/tasks/${record.id}`}
+              className="crm-btn-secondary !min-h-7 !border-transparent !px-2 !text-xs hover:!border-[var(--crm-border)]"
+              title="Open full record in Workspace"
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              <span className="max-sm:sr-only">Workspace</span>
+            </Link>
+            <button type="button" onClick={onClose} aria-label="Close record panel" className="crm-icon-btn">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {headerActions}
-          {activityTarget && (
-            <button
-              type="button"
-              onClick={() => setFollowUpOpen(true)}
-              title="Log follow-up activity"
-              className="crm-btn-secondary !min-h-10 !px-2.5 !py-1 !text-xs"
-            >
-              <CalendarPlus size={13} aria-hidden="true" />
-              <span className="max-sm:sr-only">Follow-up</span>
-            </button>
-          )}
-          <Link
-            to={`/boards/${board.id}/tasks/${record.id}`}
-            className="crm-btn-secondary !min-h-10 !px-2.5 !py-1 !text-xs"
-            title="Open full record in Workspace"
+        <div className="mt-3 flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-sm font-semibold"
           >
-            <ExternalLink size={13} aria-hidden="true" />
-            <span className="max-sm:sr-only">Workspace</span>
-          </Link>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close record panel"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)] hover:text-[var(--crm-text)]"
-          >
-            <X size={17} aria-hidden="true" />
-          </button>
+            {(titleDraft.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('') || '?').toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <input
+              type="text"
+              aria-label={`${noun} name`}
+              readOnly={isArchivedPerson}
+              disabled={isArchivedPerson}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              className="-ml-1 w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0 text-xl font-semibold leading-snug tracking-tight hover:border-[var(--crm-border)] focus:border-[var(--crm-border-strong)] focus:outline-none"
+            />
+            {entityKind === 'person' && (
+              <div className="mt-1 flex flex-col gap-0.5 text-xs text-[var(--crm-text-muted)]">
+                {typeof record._crm_primary_email === 'string' && record._crm_primary_email && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Mail size={12} aria-hidden="true" className="shrink-0" />
+                    <span className="truncate">{record._crm_primary_email}</span>
+                  </span>
+                )}
+                {typeof record._crm_primary_phone === 'string' && record._crm_primary_phone && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Phone size={12} aria-hidden="true" className="shrink-0" />
+                    <span>{record._crm_primary_phone}</span>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -495,7 +500,7 @@ export function RecordPanel({
 
       {/* Stage switcher bar when stages exist */}
       {cols.length > 0 && (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-bg)] px-4 py-2 text-xs">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--crm-border)] px-5 py-2 text-xs">
           <label htmlFor={`panel-stage-${record.id}`} className="font-medium text-[var(--crm-text-muted)]">
             Stage
           </label>
@@ -503,7 +508,7 @@ export function RecordPanel({
             id={`panel-stage-${record.id}`}
             aria-label="Stage"
             disabled={isArchivedPerson}
-            className="crm-select !min-h-9 !w-auto !py-1 !text-xs"
+            className="crm-select !w-auto !text-xs"
             value={columnIdFor(record, board)}
             onChange={(e) => void mutate('tasks', record.id, { status: e.target.value })}
           >
@@ -520,7 +525,7 @@ export function RecordPanel({
       <div
         role="tablist"
         aria-label="Record sections"
-        className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--crm-border)] px-3 py-2"
+        className="crm-tabs shrink-0 px-5"
       >
         {tabs.map((t) => {
           const active = tab === t.id;
@@ -531,12 +536,7 @@ export function RecordPanel({
               role="tab"
               aria-selected={active}
               onClick={() => setTab(t.id)}
-              className={cn(
-                'inline-flex min-h-10 shrink-0 items-center rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
-                active
-                  ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
-                  : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)] hover:text-[var(--crm-text)]',
-              )}
+              className="crm-tab shrink-0"
             >
               {t.label}
             </button>
@@ -549,7 +549,7 @@ export function RecordPanel({
         role="region"
         aria-label="Record details content"
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4"
+        className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5"
       >
         {actionError && (
           <div
@@ -586,9 +586,9 @@ export function RecordPanel({
         ) : tab === 'overview' ? (
           <div className="space-y-4">
             {canReadPayments && !isOffline && (Boolean(paymentStatuses?.length) || detailError) && (
-              <section aria-label="Recent payment statuses" aria-busy={detailLoading} className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+              <section aria-label="Recent payment statuses" aria-busy={detailLoading} className="border-t border-[var(--crm-border)] pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Recent payment statuses</h3>
+                  <h3 className="crm-label">Recent payment statuses</h3>
                   <button type="button" disabled={detailLoading} onClick={() => void loadDetail()} className="crm-btn-secondary !text-xs">
                     <RefreshCw size={13} aria-hidden="true" />
                     Refresh
@@ -606,7 +606,7 @@ export function RecordPanel({
               </section>
             )}
             {projectionEntries.length > 0 && (
-              <section className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3 space-y-2">
+              <section className="border-t border-[var(--crm-border)] pt-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--crm-text-muted)]">
                   <Lock size={12} aria-hidden="true" />
                   <span>CRM projections (server-owned)</span>
@@ -625,7 +625,7 @@ export function RecordPanel({
             )}
 
             <section className="space-y-2.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+              <h3 className="crm-label">
                 Fields
               </h3>
               <p className="text-[11px] text-[var(--crm-text-muted)]">
@@ -675,7 +675,7 @@ export function RecordPanel({
                 )}
 
                 {detail && detail.aliases && detail.aliases.length > 0 && (
-                  <section className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3 text-xs space-y-1.5">
+                  <section className="border-t border-[var(--crm-border)] pt-3 text-xs space-y-1.5">
                     <p className="font-semibold text-[var(--crm-text)]">
                       Merged alias records ({detail.aliases.length})
                     </p>
@@ -695,7 +695,7 @@ export function RecordPanel({
                 )}
 
                 <section className="space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                  <h3 className="crm-label">
                     Contact endpoints
                   </h3>
                   <ul className="space-y-2">
@@ -765,7 +765,7 @@ export function RecordPanel({
                     )}
                   </ul>
 
-                  <form onSubmit={(e) => void handleAddEndpoint(e)} className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+                  <form onSubmit={(e) => void handleAddEndpoint(e)} className="space-y-2 border-t border-[var(--crm-border)] pt-3">
                     <p className="text-xs font-semibold">Add endpoint</p>
                     <div className="grid gap-2 sm:grid-cols-[120px_1fr]">
                       <select
@@ -807,7 +807,7 @@ export function RecordPanel({
                 </section>
 
                 <section className="space-y-3 border-t border-[var(--crm-border)] pt-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                  <h3 className="crm-label">
                     Consent ledger (append-only)
                   </h3>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -835,7 +835,7 @@ export function RecordPanel({
                     ))}
                   </div>
 
-                  <form onSubmit={(e) => void handleRecordConsent(e)} className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+                  <form onSubmit={(e) => void handleRecordConsent(e)} className="space-y-2 border-t border-[var(--crm-border)] pt-3">
                     <p className="text-xs font-semibold flex items-center gap-1.5">
                       <ShieldCheck size={14} aria-hidden="true" />
                       <span>Record consent change</span>
@@ -949,7 +949,7 @@ export function RecordPanel({
                 })}
             </ul>
 
-            <form onSubmit={(e) => void addQuickAffiliation(e)} className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+            <form onSubmit={(e) => void addQuickAffiliation(e)} className="space-y-2 border-t border-[var(--crm-border)] pt-3">
               <p className="text-xs font-semibold">Link {entityKind === 'person' ? 'organisation' : 'person'}</p>
               <select
                 aria-label={entityKind === 'person' ? 'Select organisation' : 'Select person'}
@@ -1026,7 +1026,7 @@ export function RecordPanel({
                   {tlItems.map((item) => (
                     <li
                       key={item.id}
-                      className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3 text-xs"
+                      className="border-t border-[var(--crm-border)] pt-3 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
@@ -1104,7 +1104,7 @@ export function RecordPanel({
       {layout === 'expanded' ? (
         <aside
           aria-label={`${noun} details`}
-          className="w-[440px] shrink-0 border-l border-[var(--crm-border)] bg-[var(--crm-surface)]"
+          className="w-[27rem] shrink-0 border-l border-[var(--crm-border)] bg-[var(--crm-surface)]"
         >
           {content}
         </aside>

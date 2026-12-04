@@ -531,3 +531,31 @@
   font-size: 0.6875rem;
   color: var(--crm-text-subtle);
 }
+
+/* Dense tables on precise pointers: shared cell editors keep 44px targets on touch only. */
+@media (pointer: fine) {
+  [data-app="crm"] .crm-table td .min-h-11 { min-height: 1.75rem; }
+  [data-app="crm"] .crm-table td .h-11 { height: 1.75rem; }
+  [data-app="crm"] .crm-table td .w-11 { width: 1.75rem; }
+  [data-app="crm"] .crm-table td .min-w-11 { min-width: 1.75rem; }
+}
+[data-app="crm"] .crm-table tbody tr:last-child td { border-bottom: none; }
+
+/* Relation cells inside CRM tables: borderless; empty "+ Link …" appears on row hover/focus (Notion/Attio pattern). */
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 {
+  min-height: 1.75rem;
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+}
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button {
+  font-size: 0.75rem;
+  color: var(--crm-text-subtle);
+  padding: 0.125rem 0.375rem;
+}
+@media (hover: hover) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button:only-child,
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button:last-child { opacity: 0; transition: opacity var(--crm-motion-ms) ease; }
+  [data-app="crm"] .crm-table tr:hover td .rounded-lg.border-neutral-200 > button,
+  [data-app="crm"] .crm-table td:focus-within .rounded-lg.border-neutral-200 > button { opacity: 1; }
+}

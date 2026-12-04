@@ -122,7 +122,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
                 onClick={() => setViewMode('grid')}
                 className={`inline-flex min-h-9 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold ${
                   viewMode === 'grid'
-                    ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                    ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                     : 'text-[var(--crm-text-muted)]'
                 }`}
               >
@@ -136,7 +136,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
                 onClick={() => setViewMode('board')}
                 className={`inline-flex min-h-9 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold ${
                   viewMode === 'board'
-                    ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                    ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                     : 'text-[var(--crm-text-muted)]'
                 }`}
               >
@@ -155,7 +155,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
             onClick={() => setPipelineFilter('all')}
             className={`min-h-10 rounded-full px-3 py-1.5 text-xs font-semibold ${
               pipelineFilter === 'all'
-                ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                 : 'border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'
             }`}
           >
@@ -170,7 +170,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
               onClick={() => setPipelineFilter(p.id)}
               className={`min-h-10 rounded-full px-3 py-1.5 text-xs font-semibold ${
                 pipelineFilter === p.id
-                  ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                   : 'border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[var(--crm-text-muted)]'
               }`}
             >

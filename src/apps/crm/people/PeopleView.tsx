@@ -228,17 +228,17 @@ export function PeopleView({ status }: { status: CrmStatus }) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
-        <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-6 md:px-8">
+        <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold leading-tight">People</h1>
-            <p className="mt-0.5 text-xs text-[var(--crm-text-muted)]">
+            <h1 className="crm-h1">People</h1>
+            <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
               One canonical record per person · verified endpoints and consent stay authoritative on the server.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label="People sections" className="flex flex-wrap gap-1 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-surface)] p-1">
+            <div role="tablist" aria-label="People sections" className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--crm-surface-2)] p-0.5">
               <button
                 type="button"
                 role="tab"
@@ -246,8 +246,8 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                 onClick={() => setSubTab('directory')}
                 className={
                   subTab === 'directory'
-                    ? 'min-h-11 rounded-md bg-[var(--crm-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--crm-primary-contrast)]'
-                    : 'min-h-11 rounded-md px-3 py-1.5 text-xs font-medium text-[var(--crm-text-muted)]'
+                    ? 'min-h-8 rounded-md bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)] px-2.5 py-1 text-xs font-medium'
+                    : 'min-h-8 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]'
                 }
               >
                 Directory ({records.length})
@@ -259,8 +259,8 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                 onClick={() => setSubTab('duplicates')}
                 className={
                   subTab === 'duplicates'
-                    ? 'min-h-11 rounded-md bg-[var(--crm-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--crm-primary-contrast)]'
-                    : 'min-h-11 rounded-md px-3 py-1.5 text-xs font-medium text-[var(--crm-text-muted)]'
+                    ? 'min-h-8 rounded-md bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)] px-2.5 py-1 text-xs font-medium'
+                    : 'min-h-8 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]'
                 }
               >
                 Duplicates review
@@ -273,8 +273,8 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                   onClick={() => setSubTab('merges')}
                   className={
                     subTab === 'merges'
-                      ? 'min-h-11 rounded-md bg-[var(--crm-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--crm-primary-contrast)]'
-                      : 'min-h-11 rounded-md px-3 py-1.5 text-xs font-medium text-[var(--crm-text-muted)]'
+                      ? 'min-h-8 rounded-md bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)] px-2.5 py-1 text-xs font-medium'
+                      : 'min-h-8 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]'
                   }
                 >
                   Merge history
@@ -287,7 +287,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                 type="button"
                 disabled={isOffline}
                 onClick={() => openManualPicker()}
-                className="crm-btn-secondary !min-h-11 !text-xs"
+                className="crm-btn-secondary !text-xs"
               >
                 <GitMerge size={14} aria-hidden="true" />
                 <span>Merge people…</span>
@@ -302,7 +302,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                   setBackfillError(null);
                   setBackfillOpen(true);
                 }}
-                className="crm-btn-secondary !min-h-11 !text-xs"
+                className="crm-btn-secondary !text-xs"
               >
                 <RefreshCw size={14} aria-hidden="true" />
                 <span>Endpoint backfill…</span>
@@ -357,7 +357,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="Duplicate state"
-                  className="crm-select !min-h-11 !w-auto !text-xs"
+                  className="crm-select !w-auto !text-xs"
                   value={dupState}
                   onChange={(e) => setDupState(e.target.value as 'open' | 'dismissed')}
                 >
@@ -368,7 +368,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                   type="button"
                   disabled={dupLoading || isOffline}
                   onClick={() => void loadDuplicates()}
-                  className="crm-btn-secondary !min-h-11 !text-xs"
+                  className="crm-btn-secondary !text-xs"
                 >
                   Refresh
                 </button>
@@ -444,7 +444,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                           type="button"
                           disabled={isOffline || busyDupId === d.id}
                           onClick={() => void handleDismiss(d)}
-                          className="crm-btn-secondary !min-h-11 !text-xs"
+                          className="crm-btn-secondary !text-xs"
                         >
                           Dismiss
                         </button>
@@ -475,7 +475,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
                 disabled={isOffline}
                 onClick={() => openManualPicker(selectedRecord.id)}
                 title="Merge with another person"
-                className="crm-btn-secondary !min-h-11 !px-2.5 !py-1 !text-xs"
+                className="crm-btn-secondary !min-h-7 !border-transparent !px-2 !text-xs hover:!border-[var(--crm-border)]"
               >
                 <GitMerge size={13} aria-hidden="true" />
                 <span className="max-sm:sr-only">Merge…</span>
@@ -541,7 +541,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
-                className="crm-btn-secondary !min-h-11 !text-xs"
+                className="crm-btn-secondary !text-xs"
               >
                 Cancel
               </button>

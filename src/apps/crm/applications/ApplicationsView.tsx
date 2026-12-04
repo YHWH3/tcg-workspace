@@ -470,7 +470,7 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
               onClick={() => setSubTab('applications')}
               className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-semibold ${
                 subTab === 'applications'
-                  ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                   : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)]'
               }`}
             >
@@ -483,7 +483,7 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
               onClick={() => setSubTab('enquiries')}
               className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-semibold ${
                 subTab === 'enquiries'
-                  ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                  ? 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
                   : 'text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)]'
               }`}
             >
