@@ -416,7 +416,8 @@ test('P1 S3–S4 Activities, My Work, Conversations, Verified Facts & Grounded A
     mask: [
       page.locator('[data-app="crm"] time'),
       page.getByLabel('Reply message'),
-      page.locator('[data-app="crm"] article').filter({ hasText: 'Draft (not sent)' }).locator('p'),
+      // Mask the whole draft card: the simulated draft's paragraph split varies between runs.
+      page.locator('[data-app="crm"] article').filter({ hasText: 'Draft (not sent)' }),
     ],
   });
 

@@ -596,7 +596,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                     <div className="min-w-0">
                       <h2 className="truncate text-[15px] font-semibold tracking-tight">{detail.conversation.subject}</h2>
                       <p className="truncate text-[var(--crm-text-muted)]">
-                        {detail.conversation.channel} ·{' '}
+                        {channelLabel(detail.conversation.channel)} ·{' '}
                         {detail.conversation.humanAgentEligible
                           ? '7d Human Agent window'
                           : detail.conversation.windowOpen
@@ -822,7 +822,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                             : 'text-[var(--crm-text-muted)]'
                         }`}
                       >
-                        Reply ({detail.conversation.channel})
+                        Reply ({channelLabel(detail.conversation.channel)})
                       </button>
                       <button
                         type="button"

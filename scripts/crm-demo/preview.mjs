@@ -842,7 +842,8 @@ try {
   shots.personPanelDesktopLight = await capture(page, 'person-panel-desktop-light.png');
 
   await page.getByRole('link', { name: 'Programmes' }).click();
-  await expect(page.getByRole('heading', { name: 'Programmes (14)' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Programmes', exact: true })).toBeVisible();
+  await expect(page.getByText(/^14 programmes across /)).toBeVisible();
   shots.programmesDesktopLight = await capture(page, 'programmes-desktop-light.png');
 
   await page.goto(fixture.base + `/crm/applications/${appCmd.result.applicationId}`);
