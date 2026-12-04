@@ -12,7 +12,7 @@
 
 | Service | Cloudflare Account | Live URL | Active Version ID | Git Commit | Cron Triggers |
 |---|---|---|---|---|---|
-| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `2fc64745-9931-44a4-84e7-b937adbb30c6` | `YHWH3/tcg-workspace` `crm/p5-payments` (HEAD) | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
+| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `bf205313-efa4-4dbe-96c3-a9346617f113` (deployed 4 Dec 2026, code-only; rollback target `2fc64745-9931-44a4-84e7-b937adbb30c6`) | `YHWH3/tcg-workspace` `crm/redesign` @ `7f9ca37` (local, not yet pushed) | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
 | **Rebirth Bookings (`tcg-booking-live`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://bookings.thecommonground.living` | `fb56132a-b83d-43e7-a5da-9c7253aad288` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (payment, untouched) · `1-59/2 * * * *` (Workspace sync) |
 | **Website Form Relay & Patrons (`tcg-form-relay`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://tcg-form-relay.thecommongroundindia.workers.dev` | `703ba52b-8416-4f9c-acd9-c66a13e182b8` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (durable delivery retry sweep) |
 
