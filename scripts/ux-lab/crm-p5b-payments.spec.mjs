@@ -138,7 +138,7 @@ test('P5B native payments: links, verified evidence, review queue, booking block
   // 3. Booking detail shows the link block with mode and received amount.
   await navigateReady(page, fixture.base + '/crm/bookings');
   await page.getByRole('button', { name: new RegExp(`Commons Lab ${suffix}`) }).first().click();
-  await page.getByRole('button', { name: /^(Open|Manage booking, participants & attendance)$/ }).first().click();
+  await page.getByRole('button', { name: /^(Open booking for .+|Manage booking, participants & attendance)$/ }).first().click();
   const block = page.getByTestId('object-payment-links');
   await expect(block).toBeVisible({ timeout: 20_000 });
   await expect(block.getByTestId('object-payment-link-row').first()).toContainText(/Paid|Open/);
