@@ -459,7 +459,7 @@ describe('CRM S5 Zoho Mail Adapter, RFC 5322 Threading, Durable Polling & Outbox
     expect(okRes).toMatchObject({ ok: true, externalId: '9876543210' });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://mail.zoho.in/api/accounts/44556677/messages');
-    expect(calls[0]!.init.redirect).toBe('error');
+    expect(calls[0]!.init.redirect).toBe('manual');
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Zoho-oauthtoken 1000.test_access_token');
     const body = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
     expect(body).toMatchObject({
@@ -498,5 +498,181 @@ describe('CRM S5 Zoho Mail Adapter, RFC 5322 Threading, Durable Polling & Outbox
       .run();
     const locked = await pollCrmChannelAccount(fx!.env, 'ch_leased', 1_700_000_000_000);
     expect(locked).toMatchObject({ ok: true, leased: false, ingested: 0 });
+  });
+
+  it('supports verified production Zoho Mail India read-only sync (Inbox + Sent threading, /content + /header?raw=true, HTML stripping, dedupe subrequest skip, backfill cursor preservation, and outbound read-only block)', async () => {
+    await setupFixture({
+      localTest: false,
+      extraEnv: {
+        CRM_ZOHO_MAIL_ENABLED: 'true',
+        CRM_ZOHO_MAIL_OAUTH: JSON.stringify({
+          clientId: '1000.test',
+          clientSecret: 'secret',
+          refreshToken: '1000.refresh',
+        }),
+      },
+    });
+
+    // Configure verified production read-only Zoho Mail India account
+    const cfgRes = await reqCrm('/commands/channel.configure', {
+      method: 'POST',
+      actor: 'admin1',
+      body: {
+        requestId: 'zoho_prod_ro_cfg',
+        input: {
+          channel: 'email',
+          provider: 'email_zoho',
+          label: 'TCG Contact Desk (Read-Only)',
+          externalId: 'contact@thecommonground.living',
+          mode: 'production',
+          active: true,
+          secretName: 'CRM_ZOHO_MAIL_OAUTH',
+          config: {
+            dataCenter: 'in',
+            zohoAccountId: '7658199000000002002',
+            fromAddress: 'contact@thecommonground.living',
+            folderId: '7658199000000002008',
+            sentFolderId: '7658199000000002012',
+            pollSentCopies: true,
+            readOnly: true,
+          },
+        },
+      },
+    });
+    const cfgJson = (await cfgRes.json()) as { ok: boolean; result: { account: { id: string; mode: string; active: boolean } } };
+    expect(cfgJson).toMatchObject({ ok: true, result: { account: { mode: 'production', active: true } } });
+    const accId = cfgJson.result.account.id;
+
+    // Outbound send MUST stay blocked on read-only account
+    const accRow = (await fx!.db.prepare('SELECT * FROM crm_channel_accounts WHERE id = ?').bind(accId).first()) as any;
+    const sendBlocked = await sendViaZohoMail(
+      fx!.env,
+      {
+        account: accRow,
+        config: JSON.parse(accRow.config_json),
+        channel: 'email',
+        messageId: 'msg_ro_1',
+        conversationId: 'conv_ro_1',
+        subject: 'Test',
+        recipientEndpoint: 'tara@example.org',
+        bodyText: 'Should be refused',
+        idempotencyKey: 'req_ro_1',
+        now: 1_700_000_000_000,
+      },
+      async () => new Response('{}', { status: 200 }),
+    );
+    expect(sendBlocked).toEqual({ ok: false, errorClass: 'auth', detail: 'zoho_account_read_only' });
+
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url.startsWith('https://accounts.zoho.in/oauth/v2/token')) {
+        return new Response(JSON.stringify({ access_token: '1000.live_ro_tok' }), { status: 200 });
+      }
+      if (url.includes('/messages/view') && url.includes('folderId=7658199000000002008')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                messageId: 'zm_in_1',
+                folderId: '7658199000000002008',
+                threadId: 'zt_1',
+                fromAddress: 'Tara Patel <tara@example.org>',
+                toAddress: 'contact@thecommonground.living',
+                subject: 'Common Lab enquiry',
+                summary: 'Short summary',
+                receivedTime: '1700000010000',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/messages/view') && url.includes('folderId=7658199000000002012')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                messageId: 'zm_sent_1',
+                folderId: '7658199000000002012',
+                threadId: 'zt_1',
+                fromAddress: 'contact@thecommonground.living',
+                toAddress: 'Tara Patel <tara@example.org>',
+                subject: 'Re: Common Lab enquiry',
+                summary: 'Reply summary',
+                receivedTime: '1700000020000',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/zm_in_1/header?raw=true')) {
+        return new Response(
+          JSON.stringify({ data: { headerContent: 'Message-ID: <in1@example.org>\r\nFrom: tara@example.org\r\n' } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/zm_in_1/content')) {
+        return new Response(
+          JSON.stringify({ data: { content: '<div><p>Hello <b>TCG</b>!</p><p>Asking about Common Lab.</p></div>' } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/zm_sent_1/header?raw=true')) {
+        return new Response(
+          JSON.stringify({
+            data: { headerContent: 'Message-ID: <sent1@thecommonground.living>\r\nIn-Reply-To: <in1@example.org>\r\n' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/zm_sent_1/content')) {
+        return new Response(
+          JSON.stringify({ data: { content: '<p>Thanks Tara, happy to share details.</p>' } }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    // First incremental poll ingests both Inbox + Sent and threads them into ONE conversation linked to person-a!
+    const p1 = await pollCrmChannelAccount(fx!.env, accId, 1_700_000_050_000, { limit: 10, fetchFn: mockFetch });
+    expect(p1).toMatchObject({ ok: true, leased: true, ingested: 2, duplicatesSkipped: 0, cursor: '1700000020000' });
+
+    const convs = (await fx!.db.prepare('SELECT id, person_id, unread_count, last_inbound_at, last_outbound_at FROM crm_conversations').all()).results as any[];
+    expect(convs).toHaveLength(1);
+    expect(convs[0]).toMatchObject({
+      person_id: 'person-a',
+      unread_count: 1,
+      last_inbound_at: 1_700_000_010_000,
+      last_outbound_at: 1_700_000_020_000,
+    });
+    const msgs = (await fx!.db.prepare('SELECT direction, status, body_text, rfc_message_id, in_reply_to FROM crm_messages ORDER BY created_at ASC').all()).results as any[];
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toMatchObject({ direction: 'inbound', status: 'received', rfc_message_id: '<in1@example.org>' });
+    expect(msgs[0].body_text).toContain('Hello TCG !');
+    expect(msgs[1]).toMatchObject({
+      direction: 'outbound',
+      status: 'sent',
+      rfc_message_id: '<sent1@thecommonground.living>',
+      in_reply_to: '<in1@example.org>',
+    });
+
+    // Second poll skips /content + /header subrequests completely for already-ingested messageIds!
+    fetchedUrls.length = 0;
+    const p2 = await pollCrmChannelAccount(fx!.env, accId, 1_700_000_060_000, { limit: 10, fetchFn: mockFetch });
+    expect(p2).toMatchObject({ ok: true, ingested: 0, duplicatesSkipped: 2 });
+    expect(fetchedUrls.some((u) => u.includes('/content') || u.includes('/header'))).toBe(false);
+
+    // Backfill poll leaves live watermark cursor completely unchanged
+    const p3 = await pollCrmChannelAccount(fx!.env, accId, 1_700_000_070_000, {
+      limit: 10,
+      backfillStart: 25,
+      folder: 'inbox',
+      fetchFn: mockFetch,
+    });
+    expect(p3).toMatchObject({ ok: true, cursor: '1700000020000' });
   });
 });

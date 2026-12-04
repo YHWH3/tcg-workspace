@@ -61,6 +61,7 @@ export type AdapterSendOutcome =
 export type AdapterInboundEvent =
   | {
       kind: 'message';
+      direction?: 'inbound' | 'outbound';
       externalEventId: string;
       channel: CrmChannel;
       /** Provider-side receiving account identifier from webhook payload (e.g. phone_number_id, entry.id). */

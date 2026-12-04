@@ -75,6 +75,8 @@ export interface Env {
   /** Dedicated HMAC-SHA256 signing secret(s) for observation-only merchant webhooks (never an API key). */
   CRM_MERCHANT_WEBHOOK_SECRET?: string;
   CRM_MERCHANT_WEBHOOK_PREVIOUS_SECRET?: string;
+  /** '1' or 'true' enables verified production Zoho Mail sync after O-20/O-21/G3 sign-off; default off. */
+  CRM_ZOHO_MAIL_ENABLED?: string;
   DB: D1Database;
   AI: Ai;
   LIVE: DurableObjectNamespace;

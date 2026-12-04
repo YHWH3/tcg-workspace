@@ -10,6 +10,7 @@ import {
 } from '../../../shared/crm/channels';
 import { normalizeEmail } from '../../../shared/crm/identity';
 import type { Env } from '../../auth';
+import { sha256Hex } from '../../password';
 import { isLocalTestSimulatedMode } from './simulated';
 import {
   assertAllowedEgressUrl,
@@ -30,6 +31,55 @@ interface ZohoSecretPayload {
   clientSecret?: string;
 }
 
+export function isZohoProductionEnabled(env: Env): boolean {
+  const v = env.CRM_ZOHO_MAIL_ENABLED?.trim().toLowerCase();
+  return v === '1' || v === 'true';
+}
+
+export function stripZohoHtmlToText(raw: string | null | undefined, maxLen = 8000): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let text = raw
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<\s*(br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/\s*(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (text.length > maxLen) {
+    text = text.slice(0, maxLen).trimEnd() + '…';
+  }
+  return text;
+}
+
+export function extractEmailAddress(raw: string | null | undefined, excludeEmail?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const exclude = excludeEmail ? normalizeEmail(excludeEmail) : null;
+  const parts = raw.split(/[,;]+/);
+  let fallback: string | null = null;
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const angle = trimmed.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+    const candidate = normalizeEmail(angle ? angle[1] : trimmed.replace(/^["']|["']$/g, ''));
+    if (!candidate) continue;
+    if (!fallback) fallback = candidate;
+    if (!exclude || candidate !== exclude) return candidate;
+  }
+  return fallback;
+}
+
 function parseZohoSecret(raw: string | null): ZohoSecretPayload | null {
   if (!raw) return null;
   try {
@@ -41,19 +91,47 @@ function parseZohoSecret(raw: string | null): ZohoSecretPayload | null {
 }
 
 /**
- * Obtains a per-request Zoho OAuth access token (NEVER cached in module-level state).
- * Uses the exact regional `accounts.zoho.<dc>` allowlist and `redirect: 'error'`.
+ * Executes an outbound fetch without following redirects, compatible with both
+ * Cloudflare Workers (`redirect: 'manual'`) and Node test runtimes. Any 3xx response
+ * is treated as a rejected redirect.
+ */
+async function fetchNoRedirect(
+  fetchFn: typeof fetch,
+  url: string,
+  init: Omit<RequestInit, 'redirect'>,
+): Promise<Response> {
+  const res = await fetchFn(url, { ...init, redirect: 'manual' });
+  if (res.status >= 300 && res.status < 400) {
+    throw new Error(`egress_redirect_denied:${res.status}`);
+  }
+  return res;
+}
+
+/**
+ * Obtains a Zoho OAuth access token (never cached in module-level state; uses short-lived
+ * `OAUTH_KV` cache with 50-minute TTL when bound to avoid Zoho's `/oauth/v2/token` rate limit).
+ * Uses the exact regional `accounts.zoho.<dc>` allowlist and rejects redirects.
  */
 async function resolveZohoAccessToken(
+  env: Env,
   dc: ZohoDataCenter,
   secret: ZohoSecretPayload,
   fetchFn: typeof fetch = fetch,
-): Promise<{ ok: true; token: string } | { ok: false; detail: string }> {
+): Promise<{ ok: true; token: string; cacheKey: string | null } | { ok: false; errorClass: 'auth' | 'rate_limited'; detail: string }> {
   if (secret.accessToken && !secret.refreshToken) {
-    return { ok: true, token: secret.accessToken };
+    return { ok: true, token: secret.accessToken, cacheKey: null };
   }
   if (!secret.refreshToken || !secret.clientId || !secret.clientSecret) {
-    return { ok: false, detail: 'zoho_oauth_secret_incomplete' };
+    return { ok: false, errorClass: 'auth', detail: 'zoho_oauth_secret_incomplete' };
+  }
+  const cacheKey = env.OAUTH_KV
+    ? `zoho_tok:${dc}:${(await sha256Hex(`${secret.clientId}:${secret.refreshToken}`)).slice(0, 24)}`
+    : null;
+  if (cacheKey && env.OAUTH_KV) {
+    const cached = await env.OAUTH_KV.get(cacheKey).catch(() => null);
+    if (cached && cached.trim()) {
+      return { ok: true, token: cached.trim(), cacheKey };
+    }
   }
   const accountsHost = ZOHO_ACCOUNTS_HOSTS[dc];
   const url = assertAllowedEgressUrl(`https://${accountsHost}/oauth/v2/token`, [accountsHost]);
@@ -65,23 +143,27 @@ async function resolveZohoAccessToken(
   });
   let res: Response;
   try {
-    res = await fetchFn(url.toString(), {
+    res = await fetchNoRedirect(fetchFn, url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: params.toString(),
-      redirect: 'error',
     });
   } catch {
-    return { ok: false, detail: 'zoho_oauth_network_error' };
+    return { ok: false, errorClass: 'rate_limited', detail: 'zoho_oauth_network_error' };
   }
+  const json = (await res.json().catch(() => null)) as { access_token?: string; error?: string; error_description?: string } | null;
   if (!res.ok) {
-    return { ok: false, detail: `zoho_oauth_http_${res.status}` };
+    const desc = `${json?.error ?? ''} ${json?.error_description ?? ''}`.toLowerCase();
+    const isThrottle = res.status === 429 || desc.includes('too many') || desc.includes('access denied');
+    return { ok: false, errorClass: isThrottle ? 'rate_limited' : 'auth', detail: `zoho_oauth_http_${res.status}` };
   }
-  const json = (await res.json().catch(() => null)) as { access_token?: string } | null;
   if (!json?.access_token) {
-    return { ok: false, detail: 'zoho_oauth_missing_access_token' };
+    return { ok: false, errorClass: 'auth', detail: 'zoho_oauth_missing_access_token' };
   }
-  return { ok: true, token: json.access_token };
+  if (cacheKey && env.OAUTH_KV) {
+    await env.OAUTH_KV.put(cacheKey, json.access_token, { expirationTtl: 3000 }).catch(() => {});
+  }
+  return { ok: true, token: json.access_token, cacheKey };
 }
 
 /**
@@ -117,10 +199,9 @@ export async function sendViaZohoMail(
     });
   }
 
-  // Production Zoho Mail REST API path — explicitly blocked pending G3 owner verification:
-  // Official Zoho docs require separate `/messages/view` (`start`/`limit`), `/folders/{folderId}/messages/{id}/content`,
-  // and `/header?raw=true` (`headerContent`) endpoints plus account-specific O-20/O-21 verification.
-  // Enablement stays blocked until G3 verification is explicitly approved.
+  // Production Zoho Mail REST API path:
+  // Blocked pending G3 unless CRM_ZOHO_MAIL_ENABLED is explicitly enabled after O-20/O-21 verification.
+  // Read-only accounts (default in production unless readOnly === false) refuse outbound dispatch.
   if (account.mode === 'production') {
     const dc: ZohoDataCenter | undefined = config.dataCenter;
     if (!dc || !(dc in ZOHO_API_HOSTS)) {
@@ -130,7 +211,12 @@ export async function sendViaZohoMail(
       return { ok: false, errorClass: 'auth', detail: 'zoho_account_config_incomplete_O20' };
     }
     if (!isLocalTestSimulatedMode(env)) {
-      return { ok: false, errorClass: 'auth', detail: 'zoho_production_pending_G3' };
+      if (!isZohoProductionEnabled(env)) {
+        return { ok: false, errorClass: 'auth', detail: 'zoho_production_pending_G3' };
+      }
+      if (config.readOnly !== false) {
+        return { ok: false, errorClass: 'auth', detail: 'zoho_account_read_only' };
+      }
     }
   }
 
@@ -147,9 +233,9 @@ export async function sendViaZohoMail(
     return { ok: false, errorClass: 'auth', detail: 'zoho_secret_missing' };
   }
 
-  const tokenRes = await resolveZohoAccessToken(dc, secret, fetchFn);
+  const tokenRes = await resolveZohoAccessToken(env, dc, secret, fetchFn);
   if (!tokenRes.ok) {
-    return { ok: false, errorClass: 'auth', detail: tokenRes.detail };
+    return { ok: false, errorClass: tokenRes.errorClass, detail: tokenRes.detail };
   }
 
   const apiHost = ZOHO_API_HOSTS[dc];
@@ -173,14 +259,13 @@ export async function sendViaZohoMail(
 
   let res: Response;
   try {
-    res = await fetchFn(endpoint.toString(), {
+    res = await fetchNoRedirect(fetchFn, endpoint.toString(), {
       method: 'POST',
       headers: {
         Authorization: `Zoho-oauthtoken ${tokenRes.token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
-      redirect: 'error',
     });
   } catch {
     // Request may already have reached Zoho Mail -> NEVER blind retry!
@@ -244,6 +329,9 @@ export async function pollZohoMailInbound(
     cursor: string | null;
     limit: number;
     now: number;
+    backfillStart?: number;
+    folder?: 'inbox' | 'sent';
+    filterSeen?: (externalIds: readonly string[]) => Promise<ReadonlySet<string>>;
     simulatedMessages?: readonly SimulatedZohoPollItem[];
   },
   fetchFn: typeof fetch = fetch,
@@ -297,115 +385,232 @@ export async function pollZohoMailInbound(
     };
   }
 
-  // Production Zoho Mail REST API polling — explicitly blocked pending G3 owner verification:
-  // Official Zoho API separates list (`/messages/view` with `start`/`limit`), body (`/content`),
-  // and RFC 5322 headers (`/header?raw=true` -> `headerContent`). Account-specific folder IDs,
-  // pagination ordering, and Sent copy sync remain unverified until G3 (O-20, O-21).
+  // Production Zoho Mail REST API polling (verified against live Zoho Mail India in G3):
+  // - `/messages/view?folderId=...&start=...&limit=...` returns messages newest-first (`receivedTime` DESC).
+  // - Full body (`/folders/{folderId}/messages/{id}/content`) and raw RFC 5322 headers
+  //   (`/folders/{folderId}/messages/{id}/header?raw=true` -> `headerContent`) are fetched ONLY for unseen messages,
+  //   bounded to stay well under Cloudflare Workers' 50-subrequest limit.
   const dc: ZohoDataCenter | undefined = config.dataCenter;
   if (!dc || !(dc in ZOHO_API_HOSTS) || !config.zohoAccountId) {
     return { ok: false, errorClass: 'auth', detail: 'zoho_account_config_incomplete_O20' };
   }
-  if (!isLocalTestSimulatedMode(env)) {
+  if (!isLocalTestSimulatedMode(env) && !isZohoProductionEnabled(env)) {
     return { ok: false, errorClass: 'auth', detail: 'zoho_production_pending_G3' };
   }
   const secret = parseZohoSecret(readSecretBinding(env, account.secret_name));
   if (!secret) {
     return { ok: false, errorClass: 'auth', detail: 'zoho_secret_missing' };
   }
-  const tokenRes = await resolveZohoAccessToken(dc, secret, fetchFn);
+  const tokenRes = await resolveZohoAccessToken(env, dc, secret, fetchFn);
   if (!tokenRes.ok) {
-    return { ok: false, errorClass: 'auth', detail: tokenRes.detail };
+    return { ok: false, errorClass: tokenRes.errorClass, detail: tokenRes.detail };
   }
 
   const cursorState = parseZohoPollCursor(opts.cursor);
+  const isBackfill = typeof opts.backfillStart === 'number' && opts.backfillStart >= 1;
   const pageLimit = Math.min(25, Math.max(1, opts.limit));
   const apiHost = ZOHO_API_HOSTS[dc];
-  const qs = new URLSearchParams({
-    start: String(cursorState.offset + 1),
-    limit: String(pageLimit),
-    ...(config.folderId ? { folderId: config.folderId } : {}),
-  });
-  const listUrl = assertAllowedEgressUrl(
-    `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/messages/view?${qs.toString()}`,
-    [apiHost],
-  );
+  const ownEmail = normalizeEmail(config.fromAddress ?? account.external_id);
 
-  let listRes: Response;
-  try {
-    listRes = await fetchFn(listUrl.toString(), {
-      method: 'GET',
-      headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
-      redirect: 'error',
-    });
-  } catch {
-    return { ok: false, errorClass: 'transient', detail: 'zoho_poll_network_error' };
-  }
-  if (listRes.status === 401 || listRes.status === 403) {
-    return { ok: false, errorClass: 'auth', detail: `zoho_poll_auth_${listRes.status}` };
-  }
-  if (listRes.status === 429) {
-    return { ok: false, errorClass: 'rate_limited', detail: 'zoho_poll_rate_limited' };
-  }
-  if (!listRes.ok) {
-    return { ok: false, errorClass: 'transient', detail: `zoho_poll_http_${listRes.status}` };
+  type FolderPlan = { folderId?: string; direction: 'inbound' | 'outbound' };
+  const folderPlans: FolderPlan[] = [];
+  if (opts.folder === 'sent') {
+    if (!config.sentFolderId) {
+      return { ok: false, errorClass: 'auth', detail: 'zoho_sent_folder_unconfigured' };
+    }
+    folderPlans.push({ folderId: config.sentFolderId, direction: 'outbound' });
+  } else if (opts.folder === 'inbox') {
+    folderPlans.push({ folderId: config.folderId, direction: 'inbound' });
+  } else {
+    folderPlans.push({ folderId: config.folderId, direction: 'inbound' });
+    if (config.pollSentCopies && config.sentFolderId) {
+      folderPlans.push({ folderId: config.sentFolderId, direction: 'outbound' });
+    }
   }
 
-  const json = (await listRes.json().catch(() => null)) as {
-    data?: Array<{
-      messageId?: string;
-      folderId?: string;
-      threadId?: string;
-      fromAddress?: string;
-      toAddress?: string;
-      subject?: string;
-      summary?: string;
-      receivedTime?: string | number;
-      headerContent?: string;
-      headerMessageId?: string;
-      inReplyTo?: string;
-      references?: string;
-    }>;
-  } | null;
+  interface ZohoListRow {
+    messageId?: string;
+    folderId?: string;
+    threadId?: string;
+    fromAddress?: string;
+    toAddress?: string;
+    subject?: string;
+    summary?: string;
+    receivedTime?: string | number;
+    sentDateInGMT?: string | number;
+    headerContent?: string;
+    headerMessageId?: string;
+    inReplyTo?: string;
+    references?: string;
+  }
 
-  const rows = Array.isArray(json?.data) ? json!.data : [];
   const cursorTs = cursorState.watermarkTs;
+  const overlapWindowMs = 5 * 60_000;
   let maxTs = cursorTs;
+  let anyFolderHasMore = false;
+  const candidates: Array<{ row: ZohoListRow; direction: 'inbound' | 'outbound'; folderId: string | undefined; recTs: number }> = [];
+
+  for (const plan of folderPlans) {
+    const startOffset = isBackfill ? opts.backfillStart! : 1;
+    const qs = new URLSearchParams({
+      start: String(startOffset),
+      limit: String(pageLimit),
+      ...(plan.folderId ? { folderId: plan.folderId } : {}),
+    });
+    const listUrl = assertAllowedEgressUrl(
+      `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/messages/view?${qs.toString()}`,
+      [apiHost],
+    );
+
+    let listRes: Response;
+    try {
+      listRes = await fetchNoRedirect(fetchFn, listUrl.toString(), {
+        method: 'GET',
+        headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
+      });
+    } catch {
+      return { ok: false, errorClass: 'transient', detail: 'zoho_poll_network_error' };
+    }
+    if (listRes.status === 401 || listRes.status === 403) {
+      if (tokenRes.cacheKey && env.OAUTH_KV) {
+        await env.OAUTH_KV.delete(tokenRes.cacheKey).catch(() => {});
+      }
+      return { ok: false, errorClass: 'auth', detail: `zoho_poll_auth_${listRes.status}` };
+    }
+    if (listRes.status === 429) {
+      return { ok: false, errorClass: 'rate_limited', detail: 'zoho_poll_rate_limited' };
+    }
+    if (!listRes.ok) {
+      return { ok: false, errorClass: 'transient', detail: `zoho_poll_http_${listRes.status}` };
+    }
+
+    const json = (await listRes.json().catch(() => null)) as { data?: ZohoListRow[] } | null;
+    const rows = Array.isArray(json?.data) ? json!.data : [];
+    if (rows.length >= pageLimit) {
+      anyFolderHasMore = true;
+    }
+
+    for (const m of rows) {
+      if (!m.messageId) continue;
+      const recTs = Number(m.receivedTime ?? m.sentDateInGMT ?? opts.now) || opts.now;
+      if (!isBackfill && cursorTs > 0 && recTs < Math.max(0, cursorTs - overlapWindowMs)) continue;
+      candidates.push({
+        row: m,
+        direction: plan.direction,
+        folderId: m.folderId ? String(m.folderId) : plan.folderId,
+        recTs,
+      });
+    }
+  }
+
+  const seenIds =
+    opts.filterSeen && candidates.length > 0
+      ? await opts.filterSeen(candidates.map((c) => String(c.row.messageId)))
+      : new Set<string>();
+
+  const maxDetailFetches = 12;
+  let detailFetches = 0;
   const events: AdapterInboundEvent[] = [];
 
-  for (const m of rows) {
-    if (!m.messageId || !m.fromAddress) continue;
-    const recTs = Number(m.receivedTime ?? opts.now) || opts.now;
-    if (cursorTs > 0 && recTs < cursorTs) continue;
-    const fromNorm = normalizeEmail(m.fromAddress);
+  for (const item of candidates) {
+    const m = item.row;
+    const msgIdStr = String(m.messageId);
+    const isSeen = seenIds.has(msgIdStr);
+
+    const fromNorm =
+      item.direction === 'outbound'
+        ? ownEmail ?? extractEmailAddress(m.fromAddress)
+        : extractEmailAddress(m.fromAddress);
+    const toNorm =
+      item.direction === 'outbound'
+        ? extractEmailAddress(m.toAddress, ownEmail)
+        : extractEmailAddress(m.toAddress) ?? ownEmail;
+
     if (!fromNorm) continue;
-    if (recTs > maxTs) maxTs = recTs;
-    const rawHdrs = parseRawRfcHeaders(m.headerContent);
-    const rfcId = rawHdrs.messageId ?? normalizeRfcMessageId(m.headerMessageId ?? `<${m.messageId}@mail.zoho.${dc}>`);
+    if (item.direction === 'outbound' && !toNorm) continue;
+
+    if (!isBackfill && item.recTs > maxTs) {
+      maxTs = item.recTs;
+    }
+
+    // Skip expensive /content + /header HTTP calls for already-ingested messages,
+    // still emitting a lightweight event only when backfill isn't filtering them out (or skip cleanly).
+    if (isSeen) {
+      continue;
+    }
+
+    let headerContent = m.headerContent ?? '';
+    let bodyText = (m.summary ?? '').trim();
+
+    if (item.folderId && detailFetches < maxDetailFetches) {
+      detailFetches += 1;
+      const hdrUrl = assertAllowedEgressUrl(
+        `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/folders/${encodeURIComponent(item.folderId)}/messages/${encodeURIComponent(msgIdStr)}/header?raw=true`,
+        [apiHost],
+      );
+      const cntUrl = assertAllowedEgressUrl(
+        `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/folders/${encodeURIComponent(item.folderId)}/messages/${encodeURIComponent(msgIdStr)}/content`,
+        [apiHost],
+      );
+      const [hdrRes, cntRes] = await Promise.all([
+        fetchNoRedirect(fetchFn, hdrUrl.toString(), {
+          method: 'GET',
+          headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
+        }).catch(() => null),
+        fetchNoRedirect(fetchFn, cntUrl.toString(), {
+          method: 'GET',
+          headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
+        }).catch(() => null),
+      ]);
+      if (hdrRes && hdrRes.ok) {
+        const hdrJson = (await hdrRes.json().catch(() => null)) as { data?: { headerContent?: string } } | null;
+        if (hdrJson?.data?.headerContent) {
+          headerContent = hdrJson.data.headerContent;
+        }
+      }
+      if (cntRes && cntRes.ok) {
+        const cntJson = (await cntRes.json().catch(() => null)) as { data?: { content?: string } } | null;
+        const stripped = stripZohoHtmlToText(cntJson?.data?.content);
+        if (stripped) {
+          bodyText = stripped;
+        }
+      }
+    }
+
+    const rawHdrs = parseRawRfcHeaders(headerContent);
+    const rfcId = rawHdrs.messageId ?? normalizeRfcMessageId(m.headerMessageId ?? `<${msgIdStr}@mail.zoho.${dc}>`);
     const inReplyTo = rawHdrs.inReplyTo ?? normalizeRfcMessageId(m.inReplyTo);
     const refs =
       rawHdrs.references.length > 0 ? rawHdrs.references : parseRfcReferences(m.references ?? inReplyTo ?? null);
+
     events.push({
       kind: 'message',
-      externalEventId: String(m.messageId),
+      direction: item.direction,
+      externalEventId: msgIdStr,
       channel: 'email',
       receivingAccountId: config.zohoAccountId,
       fromEndpoint: fromNorm,
-      toEndpoint: m.toAddress ?? config.fromAddress ?? account.external_id,
+      toEndpoint: toNorm ?? config.fromAddress ?? account.external_id,
       externalThreadId: m.threadId ? String(m.threadId) : null,
       rfcMessageId: rfcId,
       inReplyTo,
       references: refs,
       subject: m.subject?.trim() || 'Email enquiry',
-      bodyText: (m.summary ?? '').trim() || '(No text summary)',
-      receivedAt: recTs,
-      rawHashInput: m,
+      bodyText: bodyText || '(No text content)',
+      receivedAt: item.recTs,
+      rawHashInput: {
+        messageId: msgIdStr,
+        folderId: item.folderId ?? null,
+        direction: item.direction,
+        receivedTime: item.recTs,
+        rfcId,
+      },
     });
   }
 
   events.sort((a, b) => (a.kind === 'message' ? a.receivedAt : 0) - (b.kind === 'message' ? b.receivedAt : 0));
-  const hasMore = rows.length >= pageLimit;
-  const nextCursor = hasMore
-    ? formatZohoPollCursor({ watermarkTs: cursorTs, offset: cursorState.offset + rows.length })
+  const nextCursor = isBackfill
+    ? opts.cursor
     : maxTs > 0
       ? formatZohoPollCursor({ watermarkTs: maxTs, offset: 0 })
       : opts.cursor;
@@ -414,6 +619,6 @@ export async function pollZohoMailInbound(
     ok: true,
     events,
     nextCursor,
-    more: hasMore,
+    more: anyFolderHasMore,
   };
 }

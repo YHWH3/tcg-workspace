@@ -66,7 +66,7 @@ import {
   type AdapterSendOutcome,
   type ChannelAccountRow,
 } from './adapters/types';
-import { pollZohoMailInbound, sendViaZohoMail } from './adapters/zohoMail';
+import { isZohoProductionEnabled, pollZohoMailInbound, sendViaZohoMail } from './adapters/zohoMail';
 import { sendViaWhatsAppCloud } from './adapters/whatsappCloud';
 import { sendViaMetaMessaging } from './adapters/metaMessaging';
 import type { AnyCommandDefinition, CommandDefinition } from './commands';
@@ -273,7 +273,7 @@ function validateProductionAccountConfig(
     if (!config.dataCenter || !config.zohoAccountId || !config.fromAddress) {
       return 'zoho_config_incomplete_pending_O20';
     }
-    if (!isLocalTestSimulatedMode(env)) {
+    if (!isLocalTestSimulatedMode(env) && !isZohoProductionEnabled(env)) {
       return 'zoho_production_pending_G3';
     }
   } else if (provider === 'whatsapp_cloud') {
@@ -760,9 +760,14 @@ export async function ingestChannelInboundEvents(
       continue;
     }
 
-    // Inbound message event
+    // Inbound or synced-Sent message event
+    const isOutboundCopy = ev.direction === 'outbound';
     const fromNorm = normalizeInboundSender(ev.channel, ev.fromEndpoint) ?? ev.fromEndpoint.trim().toLowerCase();
-    const personId = await resolvePersonByInboundEndpoint(env.DB, ev.channel, fromNorm);
+    const toNorm = ev.toEndpoint
+      ? normalizeInboundSender(ev.channel, ev.toEndpoint) ?? ev.toEndpoint.trim().toLowerCase()
+      : account?.external_id ?? null;
+    const counterpartyEndpoint = isOutboundCopy ? (toNorm ?? fromNorm) : fromNorm;
+    const personId = await resolvePersonByInboundEndpoint(env.DB, ev.channel, counterpartyEndpoint);
     const threadIdForConv = scopedThreadKey(account, ev.channel, ev.externalThreadId);
 
     let targetConv: ConvMiniRow | null = null;
@@ -796,57 +801,76 @@ export async function ingestChannelInboundEvents(
       ev.channel === 'email' && ev.references && ev.references.length > 0
         ? JSON.stringify(parseRfcReferences(ev.references))
         : null;
-    const windowExpires = ev.channel === 'email' ? null : ev.receivedAt + STANDARD_WINDOW_MS;
+    const windowExpires = isOutboundCopy || ev.channel === 'email' ? null : ev.receivedAt + STANDARD_WINDOW_MS;
     const humanAgentExpires =
-      ev.channel === 'instagram' || ev.channel === 'facebook'
+      !isOutboundCopy && (ev.channel === 'instagram' || ev.channel === 'facebook')
         ? ev.receivedAt + HUMAN_AGENT_WINDOW_MS
         : null;
 
     const stmts: D1PreparedStatement[] = [];
     if (targetConv) {
-      // Strictly non-regressing window timestamps & last_rfc_message_id under reordered/concurrent events!
-      stmts.push(
-        env.DB
-          .prepare(
-            `UPDATE crm_conversations
-             SET person_id = COALESCE(person_id, ?),
-                 channel_account_id = COALESCE(channel_account_id, ?),
-                 window_expires_at = CASE WHEN ? IS NULL THEN window_expires_at ELSE MAX(COALESCE(window_expires_at, 0), ?) END,
-                 human_agent_window_expires_at = CASE WHEN ? IS NULL THEN human_agent_window_expires_at ELSE MAX(COALESCE(human_agent_window_expires_at, 0), ?) END,
-                 last_rfc_message_id = CASE WHEN ? IS NOT NULL AND ? >= COALESCE(last_inbound_at, 0) THEN ? ELSE last_rfc_message_id END,
-                 last_message_at = MAX(last_message_at, ?),
-                 last_inbound_at = MAX(COALESCE(last_inbound_at, 0), ?),
-                 unread_count = unread_count + 1,
-                 state = CASE WHEN state = 'closed' THEN 'open' ELSE state END,
-                 rev = rev + 1,
-                 updated_at = ?
-             WHERE id = ?`,
-          )
-          .bind(
-            personId,
-            accountId,
-            windowExpires,
-            windowExpires,
-            humanAgentExpires,
-            humanAgentExpires,
-            rfcId,
-            ev.receivedAt,
-            rfcId,
-            ev.receivedAt,
-            ev.receivedAt,
-            now,
-            targetConv.id,
-          ),
-      );
+      if (isOutboundCopy) {
+        stmts.push(
+          env.DB
+            .prepare(
+              `UPDATE crm_conversations
+               SET person_id = COALESCE(person_id, ?),
+                   channel_account_id = COALESCE(channel_account_id, ?),
+                   last_rfc_message_id = CASE WHEN ? IS NOT NULL AND ? >= COALESCE(last_message_at, 0) THEN ? ELSE last_rfc_message_id END,
+                   last_message_at = MAX(last_message_at, ?),
+                   last_outbound_at = MAX(COALESCE(last_outbound_at, 0), ?),
+                   rev = rev + 1,
+                   updated_at = ?
+               WHERE id = ?`,
+            )
+            .bind(personId, accountId, rfcId, ev.receivedAt, rfcId, ev.receivedAt, ev.receivedAt, now, targetConv.id),
+        );
+      } else {
+        // Strictly non-regressing window timestamps & last_rfc_message_id under reordered/concurrent events!
+        stmts.push(
+          env.DB
+            .prepare(
+              `UPDATE crm_conversations
+               SET person_id = COALESCE(person_id, ?),
+                   channel_account_id = COALESCE(channel_account_id, ?),
+                   window_expires_at = CASE WHEN ? IS NULL THEN window_expires_at ELSE MAX(COALESCE(window_expires_at, 0), ?) END,
+                   human_agent_window_expires_at = CASE WHEN ? IS NULL THEN human_agent_window_expires_at ELSE MAX(COALESCE(human_agent_window_expires_at, 0), ?) END,
+                   last_rfc_message_id = CASE WHEN ? IS NOT NULL AND ? >= COALESCE(last_inbound_at, 0) THEN ? ELSE last_rfc_message_id END,
+                   last_message_at = MAX(last_message_at, ?),
+                   last_inbound_at = MAX(COALESCE(last_inbound_at, 0), ?),
+                   unread_count = unread_count + 1,
+                   state = CASE WHEN state = 'closed' THEN 'open' ELSE state END,
+                   rev = rev + 1,
+                   updated_at = ?
+               WHERE id = ?`,
+            )
+            .bind(
+              personId,
+              accountId,
+              windowExpires,
+              windowExpires,
+              humanAgentExpires,
+              humanAgentExpires,
+              rfcId,
+              ev.receivedAt,
+              rfcId,
+              ev.receivedAt,
+              ev.receivedAt,
+              now,
+              targetConv.id,
+            ),
+        );
+      }
     } else {
-      const subject = ev.subject?.trim() || `Inbound ${ev.channel} from ${fromNorm}`;
+      const subject =
+        ev.subject?.trim() || (isOutboundCopy ? `Sent ${ev.channel} to ${counterpartyEndpoint}` : `Inbound ${ev.channel} from ${fromNorm}`);
       const subjNorm = ev.channel === 'email' ? normalizeEmailSubject(subject) : null;
       stmts.push(
         env.DB
           .prepare(
             `INSERT INTO crm_conversations
                (id, channel, channel_account_id, external_thread_id, person_id, organisation_id, programme_slug, application_id, subject, state, assignee_id, window_expires_at, human_agent_window_expires_at, last_rfc_message_id, email_subject_norm, last_message_at, last_inbound_at, last_outbound_at, unread_count, rev, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, 'open', NULL, ?, ?, ?, ?, ?, ?, NULL, 1, 1, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, 'open', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
           )
           .bind(
             convId,
@@ -860,7 +884,9 @@ export async function ingestChannelInboundEvents(
             rfcId,
             subjNorm,
             ev.receivedAt,
-            ev.receivedAt,
+            isOutboundCopy ? null : ev.receivedAt,
+            isOutboundCopy ? ev.receivedAt : null,
+            isOutboundCopy ? 0 : 1,
             now,
             now,
           ),
@@ -872,19 +898,22 @@ export async function ingestChannelInboundEvents(
         .prepare(
           `INSERT INTO crm_messages
              (id, conversation_id, direction, status, channel, sender_endpoint, recipient_endpoint, author_user_id, body_text, body_html_sanitized, external_message_id, rfc_message_id, in_reply_to, references_json, template_id, template_params_json, message_tag, ai_metadata_json, error_code, error_detail, sent_at, delivered_at, read_at, created_at, updated_at)
-           VALUES (?, ?, 'inbound', 'received', ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, ?)`,
         )
         .bind(
           msgId,
           convId,
+          isOutboundCopy ? 'outbound' : 'inbound',
+          isOutboundCopy ? 'sent' : 'received',
           ev.channel,
           fromNorm,
-          ev.toEndpoint ?? account?.external_id ?? null,
+          toNorm,
           ev.bodyText,
           ev.externalEventId,
           rfcId,
           inReplyTo,
           refsJson,
+          isOutboundCopy ? ev.receivedAt : null,
           ev.receivedAt,
           now,
         ),
@@ -896,7 +925,7 @@ export async function ingestChannelInboundEvents(
         .bind(inboundId, ev.channel, accountId, dedupKey, payloadHash, convId, msgId, now),
     );
 
-    const optOutTriggered = Boolean(ev.isOptOut || isOptOutMessageText(ev.bodyText));
+    const optOutTriggered = !isOutboundCopy && Boolean(ev.isOptOut || isOptOutMessageText(ev.bodyText));
     if (optOutTriggered && personId) {
       stmts.push(...buildOptOutStatements(env.DB, personId, ev.channel, ev.externalEventId, ev.receivedAt));
     }
@@ -1466,6 +1495,8 @@ export async function pollCrmChannelAccount(
   now = Date.now(),
   opts: {
     limit?: number;
+    backfillStart?: number;
+    folder?: 'inbox' | 'sent';
     simulatedMessages?: PollChannelNowInput['simulatedMessages'];
     fetchFn?: typeof fetch;
   } = {},
@@ -1478,6 +1509,8 @@ export async function pollCrmChannelAccount(
       optOutsRecorded: number;
       cursor: string | null;
       healthState: ChannelHealthState;
+      hasMore?: boolean;
+      nextBackfillStart?: number | null;
     }
   | { ok: false; error: 'not_found' | 'invalid_input' | 'provider_unavailable'; detail?: Record<string, unknown> }
 > {
@@ -1517,13 +1550,39 @@ export async function pollCrmChannelAccount(
     };
   }
 
+  const effectiveLimit = Math.min(25, Math.max(1, opts.limit ?? 15));
+  let preSkippedDuplicates = 0;
+  const filterSeen = async (externalIds: readonly string[]): Promise<ReadonlySet<string>> => {
+    if (!externalIds.length || !hasD1Budget(env.DB, 4)) return new Set();
+    const scopedKeys = externalIds.map((id) => scopedInboundEventKey(account.id, id));
+    const { results } = await env.DB
+      .prepare(
+        `SELECT external_event_id FROM crm_inbound_events
+         WHERE channel = 'email' AND external_event_id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(JSON.stringify(scopedKeys))
+      .all<{ external_event_id: string }>();
+    const foundScoped = new Set(results.map((r) => r.external_event_id));
+    const foundRaw = new Set<string>();
+    for (let i = 0; i < externalIds.length; i += 1) {
+      if (foundScoped.has(scopedKeys[i]!)) {
+        foundRaw.add(externalIds[i]!);
+      }
+    }
+    preSkippedDuplicates += foundRaw.size;
+    return foundRaw;
+  };
+
   const pollRes = await pollZohoMailInbound(
     env,
     account,
     {
       cursor: account.poll_cursor,
-      limit: Math.min(25, Math.max(1, opts.limit ?? 15)),
+      limit: effectiveLimit,
       now,
+      backfillStart: opts.backfillStart,
+      folder: opts.folder,
+      filterSeen,
       simulatedMessages: opts.simulatedMessages,
     },
     opts.fetchFn ?? fetch,
@@ -1548,15 +1607,18 @@ export async function pollCrmChannelAccount(
 
   const ingest = await ingestChannelInboundEvents(env, account, pollRes.events, now);
 
-  // NEVER advance the polling cursor beyond durably processed events!
+  // NEVER advance the polling cursor beyond durably processed events,
+  // and NEVER overwrite the live cursor during bounded historical backfill!
   let nextCursor = account.poll_cursor;
-  if (ingest.budgetExhausted || ingest.unprocessedCount > 0) {
-    const prevWatermark = parseZohoPollCursor(account.poll_cursor).watermarkTs;
-    if (ingest.lastProcessedReceivedAt !== null && ingest.lastProcessedReceivedAt > prevWatermark) {
-      nextCursor = formatZohoPollCursor({ watermarkTs: ingest.lastProcessedReceivedAt, offset: 0 });
+  if (opts.backfillStart === undefined) {
+    if (ingest.budgetExhausted || ingest.unprocessedCount > 0) {
+      const prevWatermark = parseZohoPollCursor(account.poll_cursor).watermarkTs;
+      if (ingest.lastProcessedReceivedAt !== null && ingest.lastProcessedReceivedAt > prevWatermark) {
+        nextCursor = formatZohoPollCursor({ watermarkTs: ingest.lastProcessedReceivedAt, offset: 0 });
+      }
+    } else {
+      nextCursor = pollRes.nextCursor ?? account.poll_cursor;
     }
-  } else {
-    nextCursor = pollRes.nextCursor ?? account.poll_cursor;
   }
 
   const nextHealth: ChannelHealthState = ingest.budgetExhausted ? 'degraded' : 'connected';
@@ -1576,10 +1638,13 @@ export async function pollCrmChannelAccount(
     ok: true,
     leased: true,
     ingested: ingest.ingested,
-    duplicatesSkipped: ingest.duplicatesSkipped,
+    duplicatesSkipped: ingest.duplicatesSkipped + preSkippedDuplicates,
     optOutsRecorded: ingest.optOutsRecorded,
     cursor: nextCursor,
     healthState: nextHealth,
+    hasMore: pollRes.more,
+    nextBackfillStart:
+      opts.backfillStart !== undefined && pollRes.more ? opts.backfillStart + effectiveLimit : null,
   };
 }
 
@@ -1833,6 +1898,8 @@ function pollChannelNowCommand(): CommandDefinition<
     optOutsRecorded: number;
     cursor: string | null;
     healthState: ChannelHealthState;
+    hasMore?: boolean;
+    nextBackfillStart?: number | null;
   }
 > {
   return {
@@ -1872,6 +1939,8 @@ function pollChannelNowCommand(): CommandDefinition<
         postCommitExecute: async ({ env: execEnv, now: execNow }) => {
           const res = await pollCrmChannelAccount(execEnv, input.accountId, execNow, {
             limit: input.limit,
+            backfillStart: input.backfillStart,
+            folder: input.folder,
             simulatedMessages: input.simulatedMessages,
           });
           if (!res.ok) {
@@ -1887,6 +1956,8 @@ function pollChannelNowCommand(): CommandDefinition<
               optOutsRecorded: res.optOutsRecorded,
               cursor: res.cursor,
               healthState: res.healthState,
+              hasMore: res.hasMore,
+              nextBackfillStart: res.nextBackfillStart ?? null,
             },
           };
         },

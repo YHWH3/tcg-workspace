@@ -361,12 +361,14 @@ export function normalizeMetaScopedId(channel: 'instagram' | 'facebook', rawId: 
 /* ---------- Channel Account, Template & Delivery DTOs ---------- */
 
 export const ChannelAccountConfigSchema = z.object({
-  // Zoho Mail (O-20 pending before production enablement)
+  // Zoho Mail (O-20/O-21 verified for production read-only sync when CRM_ZOHO_MAIL_ENABLED is on)
   dataCenter: ZohoDataCenterSchema.optional(),
   zohoAccountId: z.string().trim().min(1).max(128).optional(),
   fromAddress: z.string().trim().email().max(254).optional(),
   folderId: z.string().trim().min(1).max(128).optional(),
+  sentFolderId: z.string().trim().min(1).max(128).optional(),
   pollSentCopies: z.boolean().optional(),
+  readOnly: z.boolean().optional(),
   fallbackProtocol: z.enum(['none', 'imap_smtp']).optional(),
   // Meta WhatsApp / Instagram / Facebook (O-04 pending before production enablement)
   graphVersion: z.string().regex(/^v\d+\.\d+$/).optional(),
@@ -498,6 +500,10 @@ export type SetChannelAccountModeInput = z.infer<typeof SetChannelAccountModeInp
 export const PollChannelNowInputSchema = z.object({
   accountId: z.string().min(1).max(64),
   limit: z.number().int().min(1).max(25).optional(),
+  /** Optional 1-based Zoho `/messages/view` start offset for bounded historical backfill (leaves live cursor unchanged). */
+  backfillStart: z.number().int().min(1).max(50000).optional(),
+  /** Optional folder selector for targeted backfill ('inbox' | 'sent'). */
+  folder: z.enum(['inbox', 'sent']).optional(),
   /** Local-test simulated inbound batch (ignored outside local-test). */
   simulatedMessages: z
     .array(
