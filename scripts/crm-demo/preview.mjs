@@ -22,6 +22,8 @@ import {
 
 const root = resolve(import.meta.dirname, '../..');
 const check = process.argv.includes('--check');
+// --serve: headless seeding, then keep the seeded fixture running for local design iteration.
+const serve = process.argv.includes('--serve');
 const artifacts = join(root, '.artifacts/crm-demo');
 mkdirSync(artifacts, { recursive: true });
 const scratch = mkdtempSync(join(artifacts, 'run-'));
@@ -194,7 +196,7 @@ try {
     format: 'der',
   });
   browser = await chromium.launch({
-    headless: check,
+    headless: check || serve,
     args: [
       '--window-size=1440,960',
       '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64'),
@@ -1806,6 +1808,11 @@ try {
 
   if (!check) {
     console.log('Preview ready at ' + fixture.base + '/crm');
+    if (serve) {
+      // Disposable local-test credentials only (never production).
+      writeFileSync(join(artifacts, 'serve.json'), JSON.stringify({ base: fixture.base, directory: fixture.directory, username: COMMONS_OWNER.username, password }, null, 2), { mode: 0o600 });
+      console.log('Serve details: ' + join(artifacts, 'serve.json'));
+    }
     await new Promise((resolveDone) => {
       process.once('SIGINT', resolveDone);
       process.once('SIGTERM', resolveDone);
