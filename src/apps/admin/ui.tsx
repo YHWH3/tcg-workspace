@@ -31,8 +31,8 @@ export function PageHeader({
   return (
     <div className="mb-5 flex flex-col gap-3 border-b border-neutral-200/80 pb-4 sm:flex-row sm:items-end sm:justify-between dark:border-neutral-800">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight text-neutral-900 dark:text-white">{title}</h1>
-        {description && <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{description}</p>}
+        <h1 className="text-[22px] font-semibold tracking-tight text-neutral-900 dark:text-white">{title}</h1>
+        {description && <p className="mt-1 text-[13px] text-neutral-500 dark:text-neutral-400">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
     </div>
@@ -55,7 +55,7 @@ export function Card({
   return (
     <section
       className={cn(
-        'rounded-xl border border-neutral-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-900/60',
+        'min-w-0 rounded-lg border border-neutral-200/90 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900/40',
         className,
       )}
     >
@@ -85,7 +85,7 @@ export function StatTile({
   tone?: 'default' | 'ok' | 'warn' | 'danger';
 }) {
   return (
-    <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 dark:border-neutral-800 dark:bg-neutral-900/60">
+    <div className="py-1 lg:border-l lg:border-neutral-200/90 lg:pl-4 lg:first:border-l-0 lg:first:pl-0 dark:lg:border-neutral-800">
       <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{label}</div>
       <div
         className={cn(

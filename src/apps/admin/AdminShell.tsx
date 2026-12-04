@@ -56,6 +56,8 @@ export default function AdminShell() {
   const user = useStore(authStore).user;
   const mobile = useIsMobile();
   const location = useLocation();
+  const currentNav =
+    NAV_ITEMS.find((item) => item.path !== '' && location.pathname.startsWith(`/admin/${item.path}`)) ?? NAV_ITEMS[0];
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const isAuthorized = Boolean(
@@ -160,7 +162,7 @@ export default function AdminShell() {
   }
 
   const navContent = (onNavigate?: () => void) => (
-    <div className="flex h-full flex-col bg-neutral-50/70 dark:bg-neutral-900/50">
+    <div className="flex h-full flex-col bg-stone-50 dark:bg-neutral-900/40">
       <div className="flex items-center justify-between gap-2 border-b border-neutral-200/70 px-3 py-3 dark:border-neutral-800">
         <AppSwitcher current="admin" onSelect={onNavigate} />
       </div>
@@ -176,14 +178,14 @@ export default function AdminShell() {
               onClick={onNavigate}
               className={({ isActive }) =>
                 cn(
-                  'flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors',
+                  'flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors pointer-coarse:min-h-11',
                   isActive
-                    ? 'bg-neutral-900 font-medium text-white dark:bg-white dark:text-neutral-900'
-                    : 'text-neutral-700 hover:bg-neutral-200/60 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white',
+                    ? 'bg-neutral-900/[0.07] font-medium text-neutral-900 dark:bg-white/10 dark:text-white'
+                    : 'text-neutral-600 hover:bg-neutral-900/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/5 dark:hover:text-white',
                 )
               }
             >
-              <Icon size={16} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+              <Icon size={15} strokeWidth={1.8} className="shrink-0 opacity-80" aria-hidden="true" />
               <span className="truncate">{item.label}</span>
             </NavLink>
           );
@@ -222,9 +224,9 @@ export default function AdminShell() {
         refreshReauth,
       }}
     >
-      <div className="vv-fit flex min-h-screen bg-neutral-50/40 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
+      <div className="vv-fit flex min-h-screen bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
         {!mobile && (
-          <aside className="w-64 shrink-0 border-r border-neutral-200/80 dark:border-neutral-800">
+          <aside className="w-60 shrink-0 border-r border-neutral-200/80 dark:border-neutral-800">
             {navContent()}
           </aside>
         )}
@@ -252,7 +254,22 @@ export default function AdminShell() {
             </header>
           )}
 
-          <main className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
+          {!mobile && (
+            <header className="flex h-12 shrink-0 items-center border-b border-neutral-200/80 px-5 text-[13px] dark:border-neutral-800">
+              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+                <Link to="/admin" className="text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
+                  Admin Center
+                </Link>
+                {currentNav && currentNav.path !== '' && (
+                  <>
+                    <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">/</span>
+                    <span aria-current="page" className="truncate font-medium">{currentNav.label}</span>
+                  </>
+                )}
+              </nav>
+            </header>
+          )}
+          <main className="min-w-0 flex-1 overflow-y-auto px-5 py-6 md:px-8 md:py-7">
             <div className="mx-auto w-full max-w-6xl">
               <Routes>
                 <Route index element={<OverviewSection />} />

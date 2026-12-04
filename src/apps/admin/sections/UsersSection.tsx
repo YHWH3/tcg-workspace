@@ -182,7 +182,7 @@ export function UsersSection() {
               aria-label="Filter by role"
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
-              className="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+              className="min-h-8 rounded-md border border-neutral-200 bg-white px-2.5 text-[13px] pointer-coarse:min-h-11 dark:border-neutral-700 dark:bg-neutral-900"
             >
               <option value="all">All roles</option>
               <option value="owner">Owner</option>
@@ -194,7 +194,7 @@ export function UsersSection() {
               aria-label="Filter by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+              className="min-h-8 rounded-md border border-neutral-200 bg-white px-2.5 text-[13px] pointer-coarse:min-h-11 dark:border-neutral-700 dark:bg-neutral-900"
             >
               <option value="all">All statuses</option>
               <option value="active">Active</option>
