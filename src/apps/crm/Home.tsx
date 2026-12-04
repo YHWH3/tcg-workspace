@@ -218,8 +218,10 @@ export function CrmHome({ status }: { status: CrmStatus }) {
     <div className="crm-page crm-page-wide">
       <header className="flex flex-wrap items-center justify-between gap-4 pb-7">
         <div className="min-w-0">
-          <p className="text-[13px] text-[var(--crm-text-muted)]">{dateLine}</p>
-          <h1 className="crm-h1 mt-0.5">
+          <p className="text-[13px] text-[var(--crm-text-muted)]">
+            <time dateTime={today.toISOString().slice(0, 10)}>{dateLine}</time>
+          </p>
+          <h1 className="crm-h1 mt-0.5" data-crm-greeting>
             {greeting(today)}, {firstName}
           </h1>
           <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]" role="status">

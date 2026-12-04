@@ -49,7 +49,7 @@ test('CRM switcher, Home empty state, and Accounts/Capabilities/History accessib
     await menu.getByRole('menuitem', { name: /CRM/ }).click();
 
     await expect(page).toHaveURL(/\/crm$/);
-    await expect(page.getByRole('heading', { name: /Welcome,/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening), / })).toBeVisible();
     await expect(page.getByText('13 of 13 enabled')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await health(page, 'crm-home', info);
@@ -57,7 +57,10 @@ test('CRM switcher, Home empty state, and Accounts/Capabilities/History accessib
     // Keep the P4 baseline for the surrounding Home. Exercise the added notice separately below.
     await privacy.evaluate((element) => { element.style.display = 'none'; });
     try {
-      await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-home.png');
+      // The date and time-of-day greeting change daily; mask them so the baseline stays stable.
+      await expect(page.locator('[data-app="crm"]')).toHaveScreenshot('crm-home.png', {
+        mask: [page.locator('[data-app="crm"] time'), page.locator('[data-crm-greeting]')],
+      });
     } finally {
       await privacy.evaluate((element) => { element.style.removeProperty('display'); });
     }
@@ -266,7 +269,7 @@ test('CRM access denied, automatic and manual revocation, 320px reflow and 200% 
     // 320x568 reflow and 200% text scaling on owner CRM Home & Settings
     await navigateReady(page, fixture.base + '/crm');
     await page.setViewportSize({ width: 320, height: 568 });
-    await expect(page.getByRole('heading', { name: /Welcome,/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening), / })).toBeVisible();
     const reflowHome = await page.evaluate(() => ({
       width: innerWidth,
       scroll: document.documentElement.scrollWidth,

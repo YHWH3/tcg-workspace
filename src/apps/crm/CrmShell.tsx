@@ -432,7 +432,8 @@ export default function CrmShell() {
               <button
                 type="button"
                 onClick={() => paletteStore.set(true)}
-                aria-label="Search"
+                aria-label={compactRail ? 'Search' : undefined}
+                aria-keyshortcuts="Meta+K Control+K"
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-md border border-[var(--crm-border)] bg-[var(--crm-surface)] text-[13px] text-[var(--crm-text-muted)] transition-colors hover:border-[var(--crm-border-strong)] hover:text-[var(--crm-text)]',
                   compactRail ? 'min-h-8 justify-center px-0' : 'min-h-8 px-2.5',
@@ -442,7 +443,7 @@ export default function CrmShell() {
                 {!compactRail && (
                   <>
                     <span className="flex-1 text-left">Search</span>
-                    <kbd className="font-sans text-[10px] text-[var(--crm-text-subtle)]">⌘K</kbd>
+                    <kbd aria-hidden="true" className="font-sans text-[10px] text-[var(--crm-text-subtle)]">⌘K</kbd>
                   </>
                 )}
               </button>

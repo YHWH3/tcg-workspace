@@ -242,7 +242,7 @@ try {
   await menu.getByRole('menuitem', { name: /CRM/ }).click();
 
   await expect(page).toHaveURL(/\/crm$/);
-  await expect(page.getByRole('heading', { name: 'Welcome, Pia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening), Pia$/ })).toBeVisible();
   await expect(page.getByText('13 of 13 enabled')).toBeVisible();
   shots.homeDesktopLight = await capture(page, 'home-desktop-light.png');
 
@@ -291,7 +291,7 @@ try {
   shots.capabilitiesDesktopDark = await capture(page, 'capabilities-desktop-dark.png');
 
   await page.getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Pia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening), Pia$/ })).toBeVisible();
   shots.homeDesktopDark = await capture(page, 'home-desktop-dark.png');
 
   // Switch back to Light mode on desktop owner page before capturing P1 light screenshots
@@ -321,7 +321,7 @@ try {
     colorScheme: 'light',
   });
   await mobileLight.goto(fixture.base + '/crm');
-  await expect(mobileLight.getByRole('heading', { name: 'Welcome, Pia' })).toBeVisible();
+  await expect(mobileLight.getByRole('heading', { name: /^Good (morning|afternoon|evening), Pia$/ })).toBeVisible();
   shots.homeMobileLight = await capture(mobileLight, 'home-mobile-light.png');
 
   await mobileLight.getByRole('link', { name: 'Settings' }).click();

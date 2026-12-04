@@ -577,7 +577,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
 
       {backfillOpen && (
         <AdaptiveDialog title="Endpoint backfill and collision check" onClose={() => setBackfillOpen(false)}>
-          <div className="space-y-4 text-sm">
+          <div data-app="crm" className="space-y-4 text-sm">
             <p className="text-xs text-[var(--crm-text-muted)]">
               Reads up to 25 People records per pass, normalises Email &amp; Phone into server endpoints, reports collisions without overwriting, and queues any conflicts into Duplicate review.
             </p>

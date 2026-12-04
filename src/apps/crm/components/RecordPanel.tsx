@@ -1110,7 +1110,11 @@ export function RecordPanel({
         </aside>
       ) : (
         <Sheet onClose={onClose} label={`${noun}: ${recordTitle(record)}`}>
-          {content}
+          {/* Sheet renders in a portal outside the CRM root; re-enter the CRM scope
+              so its tokens, theme and control sizes apply. `contents` adds no box. */}
+          <div data-app="crm" className="contents">
+            {content}
+          </div>
         </Sheet>
       )}
       {followUpOpen && activityTarget && (
