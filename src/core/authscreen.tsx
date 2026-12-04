@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api } from './api';
+import { ApiError, api } from './api';
 import { signIn, signUp } from './auth';
 import { APP_NAME } from './config';
 import { Button, Field, Input, Spinner } from './ui';
@@ -118,6 +118,10 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [mfaStep, setMfaStep] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -126,9 +130,23 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'login') await signIn({ username, password });
-      else await signUp({ username, name, password, inviteCode });
+      if (mode === 'login') {
+        await signIn({
+          username,
+          password,
+          ...(mfaStep && !useRecovery && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+          ...(mfaStep && useRecovery && recoveryCode.trim() ? { recoveryCode: recoveryCode.trim() } : {}),
+        });
+      } else {
+        await signUp({ username, name, password, inviteCode });
+      }
     } catch (err) {
+      if (err instanceof ApiError && (err.body as { mfaRequired?: boolean } | null)?.mfaRequired) {
+        setMfaStep(true);
+        setError(mfaStep ? err.message : null);
+        setBusy(false);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed');
       setBusy(false);
     }
@@ -143,6 +161,7 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
             key={m}
             onClick={() => {
               setMode(m);
+              setMfaStep(false);
               setError(null);
             }}
             className={cn(
@@ -154,7 +173,7 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
           </button>
         ))}
       </div>
-      <FormShell submitLabel={mode === 'login' ? 'Sign in' : 'Join workspace'} busy={busy} error={error} onSubmit={submit}>
+      <FormShell submitLabel={mode === 'login' ? (mfaStep ? 'Verify & sign in' : 'Sign in') : 'Join workspace'} busy={busy} error={error} onSubmit={submit}>
         {mode === 'join' && (
           <Field label="Invite code">
             <Input value={inviteCode} onChange={(e) => setInviteCode(e.target.value.toUpperCase())} placeholder="XXXXXX99" autoFocus required className="tracking-widest" />
@@ -166,11 +185,48 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
           </Field>
         )}
         <Field label="Username">
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ada" autoComplete="username" autoFocus={mode === 'login'} required />
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ada" autoComplete="username" autoFocus={mode === 'login' && !mfaStep} required />
         </Field>
         <Field label="Password">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'join' ? 8 : undefined} />
         </Field>
+        {mode === 'login' && mfaStep && (
+          <div className="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/60">
+            {!useRecovery ? (
+              <Field label="Authenticator code" hint="Enter the 6-digit code from your authenticator app.">
+                <Input
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                />
+              </Field>
+            ) : (
+              <Field label="Recovery code" hint="Enter one of your single-use recovery codes.">
+                <Input
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                  placeholder="XXXX-XXXX"
+                  autoFocus
+                  required
+                />
+              </Field>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setUseRecovery((v) => !v);
+                setError(null);
+              }}
+              className="text-xs font-medium text-neutral-600 underline hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+            >
+              {useRecovery ? 'Use authenticator code instead' : 'Use a recovery code instead'}
+            </button>
+          </div>
+        )}
         {mode === 'join' && <p className="text-center text-xs text-neutral-400">{7 - seatsUsed} of 7 seats remaining</p>}
       </FormShell>
     </Center>

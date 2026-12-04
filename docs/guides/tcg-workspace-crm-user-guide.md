@@ -1,0 +1,124 @@
+# The Common Ground — Workspace & CRM End-User Guide
+
+Welcome to **The Common Ground Workspace & CRM**. This guide is for everyday team members and collaborators. It explains how to sign in, organise work in Workspace, manage relationships and operations in CRM, and understand how our website, Rebirth bookings, Zoho Mail, Razorpay financial visibility, and AI tools work together.
+
+> **Security note:** This guide contains no passwords, secrets, or personal data. Never share your password in chat or email.
+
+---
+
+## 1. Getting Started & Account Security
+
+### Signing in
+1. Open **`https://workspace.teqlume-platform-ui.workers.dev/`** in any modern desktop or mobile browser.
+2. Enter your **username** and **password**, then click **Sign in**.
+3. If an administrator issued you a temporary password, you will be prompted automatically to choose a permanent personal password before entering the workspace.
+4. You can also install the app on your phone or computer (**Add to Home Screen** / browser install icon) for quick access and offline reliability.
+
+### Changing your password
+1. Open your profile menu in the bottom-left corner of the Workspace sidebar and select **Settings** (or open **Admin Center → Authentication and security** if you are an administrator).
+2. Enter your current password and a strong new password (at least 12 characters with mixed uppercase/lowercase letters and a number).
+3. Saving your new password immediately signs out any other browsers or devices for safety.
+
+### Optional two-factor authentication (Authenticator App)
+- You can optionally protect your account with any standard TOTP authenticator app (Apple Passwords, 1Password, Bitwarden, Google Authenticator, or Authy).
+- Save your one-time recovery codes in your personal password manager when you enable two-factor sign-in.
+
+---
+
+## 2. Moving Between Workspace and CRM
+
+Use the **App Switcher** in the top-left corner of the sidebar (on mobile, tap the menu button in the top-left):
+
+- **Workspace (`/`):** Your team's shared knowledge base, pages, databases, task boards, moodboards, files, and activity feed.
+- **CRM (`/crm`):** The Common Ground's operational system for people, organisations, programmes, applications, bookings, memberships, conversations, financial visibility, and reports.
+- **Admin Center (`/admin`):** Visible only to authorised Workspace Owners and Administrators for managing user accounts, roles, security, integrations, and audits.
+
+---
+
+## 3. Working in TCG Workspace
+
+### Pages & Knowledge Base
+- Create nested pages for meeting notes, programme playbooks, retreat handbooks, and creative briefs.
+- Type **`/`** inside a page to insert headings, checklists, callouts, images, audio memos, files, Google Drive embeds, or embedded task boards.
+- Type **`@`** to mention a teammate or link to another page.
+- Turn frequently used page layouts into **Templates** from the page menu so new editions or projects start consistently.
+
+### Boards, Databases & Views
+- Switch between **Board (Kanban)**, **Table**, **List**, and **Gallery** views on any database.
+- Filter, sort, and group records by status, assignee, priority, or custom fields.
+- Open any task or record to edit its full page body, attach files, add sub-records, link related records, or leave comments.
+
+### Quick Capture & Search
+- Press **`⌘K`** (or **`Ctrl+K`**) from anywhere to search pages, tasks, and boards instantly.
+- Press **`C`** (when not typing in a field) or tap **`+`** on mobile to capture a quick note, photo, or voice memo to your inbox.
+
+### Moodboards & Files
+- Use **Moodboards** to collect visual references, arrange items on an infinite canvas, extract colour palettes, and convert ideas directly into tasks.
+- Attach images, documents, audio notes, or Google Drive links to pages and tasks.
+
+### Offline Work & Sync
+- Workspace works **local-first**. If your internet connection drops while you are editing notes or tasks, your edits are saved safely on your device and sync automatically once you reconnect.
+- Check the subtle sync indicator at the bottom of the sidebar before signing out on a shared computer.
+
+---
+
+## 4. Working in TCG CRM
+
+Open **CRM** from the App Switcher to manage community relationships and programme operations across The Common Ground.
+
+### Home & My Work (`/crm`)
+- Start your day here to see open follow-ups, assigned tasks, recent conversations, and quick links to active programmes.
+
+### People & Organisations (`/crm/people`, `/crm/organisations`)
+- Maintain clean, deduplicated profiles for community members, facilitators, applicants, patrons, partners, and guests.
+- Each person's timeline brings together their programme applications, bookings, memberships, Zoho email threads, notes, and follow-up activities in one place.
+
+### Programmes & Events (`/crm/programmes`, `/crm/events`)
+- Browse all 14 canonical TCG programmes and their editions/events (such as **Rebirth 2026–27**), tracking capacity, participant rosters, and programme notes.
+
+### Applications & Website Enquiries (`/crm/applications`)
+- Review incoming website contact, volunteer, internship, collaboration, and patron submissions.
+- Triage enquiries, match or link them to canonical People records, and move them through clear stages without losing submission history.
+
+### Bookings & Rebirth (`/crm/bookings`, `/crm/bookings/external`)
+- **Native CRM Bookings:** Manage programme registrations, holds, and screening decisions created inside the CRM.
+- **Rebirth Bookings Mirror:** View live Rebirth bookings, attendee details, capacity, and original-currency payment status synced automatically from `bookings.thecommonground.living`.
+- **Important:** The Rebirth booking system remains the authoritative source for Rebirth seats, payments, and refunds. In the CRM, you coordinate participants, map the Rebirth edition to its canonical Event, and link confirmed participants to their People profiles.
+
+### Memberships (`/crm/memberships`)
+- Track membership schemes, active periods, renewals, and supporter relationships.
+
+### Conversations (`/crm/conversations`)
+- Read threaded email conversations synced automatically from `contact@thecommonground.living` (Zoho Mail India).
+- Conversations are **read-only inside the CRM** so replies remain deliberate and human-sent from Zoho Mail, preserving consent and approval rules.
+
+### Money & Financial Evidence (`/crm/money`)
+- Available only to accounts explicitly granted finance capabilities.
+- Separates three distinct kinds of financial information so figures are never conflated:
+  1. **CRM operational ledger & payment requests** (native CRM obligations)
+  2. **Rebirth booking payment mirrors** (read-only from Rebirth, in original currencies: INR, JPY, USD)
+  3. **Razorpay merchant evidence** (owner-only read-only visibility from live webhooks and protected Razorpay CSV exports)
+
+### Working Reports (`/crm/reports`)
+All 11 operational reports respect your individual permissions and show original currencies without guessing conversions:
+- People & engagement summaries, programme participation, edition occupancy, Rebirth event reports, application conversion, membership status, conversation volume, and finance/reconciliation summaries (for finance-authorised users).
+
+---
+
+## 5. How Connected Services Work Together
+
+| Connected Service | What flows into Workspace / CRM | What stays authoritative outside |
+|---|---|---|
+| **The Common Ground Website** (`thecommonground.living`) | New website forms (Contact, Volunteer, Internship, Collaboration, Patron) arrive automatically in the **Website inbox** and **CRM Applications** within seconds. | Website pages and original submitted form payloads live on the website relay. |
+| **Rebirth Bookings** (`bookings.thecommonground.living`) | Bookings, attendees, capacity, and captures sync read-only every 2 minutes into **CRM → Bookings → Rebirth**. | Seats, pricing, Razorpay checkout, and refunds are managed exclusively in Rebirth. |
+| **Zoho Mail India** (`contact@thecommonground.living`) | New Inbox and Sent emails sync read-only every 15 minutes into **CRM → Conversations** and link automatically to matching People. | Zoho Mail remains the mailbox for reading full legacy archives and sending replies. |
+| **Razorpay Live Merchant Evidence** | New live gateway events push read-only into **CRM → Money → Razorpay evidence** (supplemented periodically by owner CSV imports). | Razorpay Dashboard owns live payment processing, refunds, and settlements. |
+| **Unified AI & MCP** | Authorised AI assistants (such as Claude connected via OAuth) can search and summarise only the Workspace and CRM records your own account is allowed to see. | No AI assistant can post financial entries, send external emails, or bypass human approval. |
+
+---
+
+## 6. Everyday Tips & Privacy
+
+- **Original currencies:** Never manually convert INR, JPY, or USD totals into a single blended number; each system preserves original currencies.
+- **Privacy & sensitive details:** Screening notes and restricted fields are visible only to authorised roles and follow The Common Ground's retention standards (inactive relationship review at 24 months, post-programme screening cleanup at 90 days).
+- **Need access or a password reset?** Contact a Workspace Owner or Administrator, who can adjust your role, grant specific CRM capabilities, issue a one-time temporary password, or revoke a lost device's session from the **Admin Center**.

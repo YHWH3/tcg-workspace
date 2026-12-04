@@ -2,7 +2,7 @@
 
 **Status:** Internal production operation (owner-only pilot per revised A-33)  
 **Effective date:** 4 December 2026  
-**Companion registers:** [Integration coverage](../integrations/coverage.md) · [CRM progress](../crm/PROGRESS.md) · [Decision ledger](../crm/01-DECISIONS.md) · [Rebirth runbook](../integrations/rebirth-bookings-runbook.md)
+**Companion registers:** [Integration coverage](../integrations/coverage.md) · [CRM progress](../crm/PROGRESS.md) · [Decision ledger](../crm/01-DECISIONS.md) · [Rebirth runbook](../integrations/rebirth-bookings-runbook.md) · [End-user guide](../guides/tcg-workspace-crm-user-guide.md)
 
 ---
 
@@ -12,13 +12,13 @@
 
 | Service | Cloudflare Account | Live URL | Active Version ID | Git Commit | Cron Triggers |
 |---|---|---|---|---|---|
-| **Workspace & CRM (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` | `90805818-0332-4254-bb1a-29903a547bd3` | `YHWH3/tcg-workspace` `crm/p5-payments` (`eea4f8f` runtime; closure docs at HEAD) | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
+| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `2fc64745-9931-44a4-84e7-b937adbb30c6` | `YHWH3/tcg-workspace` `crm/p5-payments` (HEAD) | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
 | **Rebirth Bookings (`tcg-booking-live`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://bookings.thecommonground.living` | `fb56132a-b83d-43e7-a5da-9c7253aad288` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (payment, untouched) · `1-59/2 * * * *` (Workspace sync) |
 | **Website Form Relay & Patrons (`tcg-form-relay`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://tcg-form-relay.thecommongroundindia.workers.dev` | `703ba52b-8416-4f9c-acd9-c66a13e182b8` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (durable delivery retry sweep) |
 
 ### Production Storage & State
 
-- **Workspace D1 (`workspace-db`):** `59b10ca8-3018-4e26-aa42-c9eeeb2fccc6` — migrations `0001–0062` applied (`62` immutable hashes verified by `npm run release:preflight`). Preserves all `219` pre-cutover Workspace records plus the TCG Operating Pack (`20` canonical databases), canonical Event `ev_rebirth_2026_27`, `9` canonical People, `9` verified `crm_endpoints`, `8` recovered pre-cutover website enquiries (`1` archived verification record `verify-live-20261204-01`), `67` Zoho-synced conversations (`79` messages), and `0` `crm_ledger_entries`.
+- **Workspace D1 (`workspace-db`):** `59b10ca8-3018-4e26-aa42-c9eeeb2fccc6` — migrations `0001–0063` applied (`63` immutable hashes verified by `npm run release:preflight`, including `0063_admin_center.sql` for TCG Admin Center, password policy, optional TOTP MFA, groups, and sensitive-action re-authentication). Preserves all `219` pre-cutover Workspace records plus the TCG Operating Pack (`20` canonical databases, `778` total records), canonical Event `ev_rebirth_2026_27`, `9` canonical People, `9` verified `crm_endpoints`, `8` recovered pre-cutover website enquiries (`1` archived verification record `verify-live-20261204-01`), `67` Zoho-synced conversations (`79` messages), and `0` `crm_ledger_entries`.
 - **Workspace KV (`OAUTH_KV`):** `93e1cd3d50204666baeb2dbfb62189dc` — holds OAuth 2.1/MCP grants (preserving owner `Claude` grant `wBDz6HEHd-3bQFBb`) and the stateless 50-minute Zoho Mail OAuth access-token cache (`zoho_tok:in:*`).
 - **Workspace Durable Object (`LIVE`):** `LiveRoom` (presence and instant sync).
 - **Rebirth D1 (`tcg-bookings-live`):** `9e06d5d2-05aa-4fcd-8955-584b4cb69ef7` — scoped migrations `0011–0012`.
@@ -79,7 +79,10 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
 - **Owner-only pre-cutover SQL exports (`chmod 600`, outside Git):**
   - `.artifacts/production-readiness/cutover-20261203/workspace-pre-cutover.sql` (SHA-256 `8d3ee3b2…`, D1 Time Travel bookmark `00000122-00000000-00005136-c18c3003b5898e2d9883beac557e0e75`)
   - `.artifacts/production-readiness/cutover-20261203/rebirth-pre-cutover.sql` (SHA-256 `c4932286…`, D1 Time Travel bookmark `00000183-00000028-00005136-696c88a8dd18b748f0ccdf9cf84c6079`)
-  - Pre-owner-password-reset `workspace-db` Time Travel bookmark: `00000143-00000000-00005136-207d5afa606535e6914990baf56d2200`
+  - Pre-owner-password-reset `workspace-db` Time Travel bookmark (initial recovery): `00000143-00000000-00005136-207d5afa606535e6914990baf56d2200`
+  - Pre-owner-handover-reset `workspace-db` Time Travel bookmark (4 Dec 2026): `00000178-00000000-00005137-34719eaaa7807145e382cfb0381b048c`
+  - Pre-migration `0063_admin_center.sql` `workspace-db` Time Travel bookmark (4 Dec 2026): `00000178-00000040-00005137-1be1ae3c4766ee412e50ce92e724ec11`
+- **Admin Center (`/admin`):** Centralised owner/admin console (`Overview`, `Users`, `Roles and permissions`, `Groups and teams`, `Workspace and programme access`, `Authentication and security`, `Active sessions`, `Connected applications`, `AI and MCP access`, `Integrations`, `Audit logs`, `System health`, `Organisation settings`, `Backup and recovery`), guarded by server-side `owner`/`admin` checks, sensitive-action password re-authentication, non-escalation & last-owner SQL fences, and safe record-preserving user removal.
 - **D1 Time Travel:** `npx wrangler d1 time-travel info workspace-db --json` before any future schema or administrative operation.
 
 ### Zoho Mail OAuth Token Recovery / Rotation

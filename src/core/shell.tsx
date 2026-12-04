@@ -5,7 +5,7 @@ import {WorkspaceDateNotice} from './WorkspaceSettingsPanel';
 import {SpaceSwitcher} from './SpaceHome';
 import { useEffect, useState } from 'react';
 import { matchPath, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { Search, Settings, LogOut, Moon, Sun, Monitor, CloudOff, RefreshCw, Check, AlertTriangle, PanelLeft, Plus, Camera, X, Sparkles } from 'lucide-react';
+import { Search, Settings, ShieldCheck, LogOut, Moon, Sun, Monitor, CloudOff, RefreshCw, Check, AlertTriangle, PanelLeft, Plus, Camera, X, Sparkles } from 'lucide-react';
 import { toastStore } from './files';
 import { modules } from '../modules';
 import type { AppModule } from '../modules/types';
@@ -181,6 +181,9 @@ function UserMenu() {
             <Menu
               close={close}
               items={[
+                ...(user.workspaceRole === 'owner' || user.workspaceRole === 'admin' || user.role === 'admin'
+                  ? [{ label: 'Admin Center', icon: ShieldCheck, onClick: () => navigate('/admin') }]
+                  : []),
                 { label: 'Settings', icon: Settings, onClick: () => navigate('/settings') },
                 'divider',
                 { label: 'Sign out', icon: LogOut, onClick: () => void trySignOut() },

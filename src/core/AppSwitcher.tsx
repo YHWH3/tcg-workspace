@@ -1,20 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
-import { Check, ChevronDown, KanbanSquare, Users } from 'lucide-react';
+import { Check, ChevronDown, KanbanSquare, ShieldCheck, Users } from 'lucide-react';
+import { authStore } from './auth';
 import { LAST_APP_STORAGE_KEY, useCrmStatus } from './crmStatus';
 import { placePopover } from './popoverPosition';
+import { useStore } from './store';
 import { cn } from './utils';
 
 interface AppSwitcherProps {
-  current: 'workspace' | 'crm';
+  current: 'workspace' | 'crm' | 'admin';
   fallback?: ReactNode;
   compact?: boolean;
   onSelect?: () => void;
   className?: string;
 }
 
-const APPS = [
+const ALL_APPS = [
   {
     id: 'workspace' as const,
     label: 'Workspace',
@@ -29,22 +31,47 @@ const APPS = [
     path: '/crm',
     icon: Users,
   },
+  {
+    id: 'admin' as const,
+    label: 'Admin Center',
+    description: 'Users, roles, security, integrations and audit',
+    path: '/admin',
+    icon: ShieldCheck,
+  },
 ];
 
 export function AppSwitcher({ current, fallback, compact = false, onSelect, className }: AppSwitcherProps) {
   const crm = useCrmStatus();
+  const user = useStore(authStore).user;
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
-  const [focusIndex, setFocusIndex] = useState<number>(current === 'crm' ? 1 : 0);
+
+  const crmAvailable = Boolean(crm.data?.enabled && crm.data?.access);
+  const isAdmin = Boolean(
+    user && (user.workspaceRole === 'owner' || user.workspaceRole === 'admin' || user.role === 'admin'),
+  );
+
+  const visibleApps = useMemo(
+    () =>
+      ALL_APPS.filter((a) => {
+        if (a.id === 'workspace') return true;
+        if (a.id === 'crm') return crmAvailable || current === 'crm';
+        if (a.id === 'admin') return isAdmin || current === 'admin';
+        return false;
+      }),
+    [crmAvailable, isAdmin, current],
+  );
+
+  const currentIdx = Math.max(0, visibleApps.findIndex((a) => a.id === current));
+  const [focusIndex, setFocusIndex] = useState<number>(currentIdx);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const menuId = useId();
 
-  const available = Boolean(crm.data?.enabled && crm.data?.access);
-  const showSwitcher = current === 'crm' || available;
+  const showSwitcher = visibleApps.length > 1;
 
   useEffect(() => {
     if (!showSwitcher && open) {
@@ -114,19 +141,21 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
     setOpen(true);
   };
 
-  const selectApp = (app: (typeof APPS)[number]) => {
+  const selectApp = (app: (typeof ALL_APPS)[number]) => {
     setOpen(false);
-    try {
-      localStorage.setItem(LAST_APP_STORAGE_KEY, app.id);
-    } catch {
-      /* preference only */
+    if (app.id === 'workspace' || app.id === 'crm') {
+      try {
+        localStorage.setItem(LAST_APP_STORAGE_KEY, app.id);
+      } catch {
+        /* preference only */
+      }
     }
     onSelect?.();
     navigate(app.path);
   };
 
-  const currentLabel = current === 'crm' ? 'CRM' : 'Workspace';
-  const currentMonogram = current === 'crm' ? 'C' : 'W';
+  const currentLabel = current === 'crm' ? 'CRM' : current === 'admin' ? 'Admin Center' : 'Workspace';
+  const currentMonogram = current === 'crm' ? 'C' : current === 'admin' ? 'A' : 'W';
 
   return (
     <div className={cn('relative inline-flex max-w-full', className)}>
@@ -137,14 +166,14 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => (open ? setOpen(false) : openWithFocus(current === 'crm' ? 1 : 0))}
+        onClick={() => (open ? setOpen(false) : openWithFocus(currentIdx))}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             openWithFocus(0);
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            openWithFocus(APPS.length - 1);
+            openWithFocus(visibleApps.length - 1);
           }
         }}
         className={cn(
@@ -199,12 +228,12 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  const next = (focusIndex + 1) % APPS.length;
+                  const next = (focusIndex + 1) % visibleApps.length;
                   setFocusIndex(next);
                   itemRefs.current[next]?.focus();
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  const next = (focusIndex - 1 + APPS.length) % APPS.length;
+                  const next = (focusIndex - 1 + visibleApps.length) % visibleApps.length;
                   setFocusIndex(next);
                   itemRefs.current[next]?.focus();
                 } else if (e.key === 'Home') {
@@ -213,13 +242,13 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
                   itemRefs.current[0]?.focus();
                 } else if (e.key === 'End') {
                   e.preventDefault();
-                  const last = APPS.length - 1;
+                  const last = visibleApps.length - 1;
                   setFocusIndex(last);
                   itemRefs.current[last]?.focus();
                 }
               }}
             >
-              {APPS.map((app, idx) => {
+              {visibleApps.map((app, idx) => {
                 const active = app.id === current;
                 const Icon = app.icon;
                 return (

@@ -155,7 +155,7 @@ export async function signUp(input: { username: string; name: string; password: 
   await finishLogin(res.token, res.user);
 }
 
-export async function signIn(input: { username: string; password: string }) {
+export async function signIn(input: { username: string; password: string; totpCode?: string; recoveryCode?: string }) {
   const res = await api<{ token: string; user: PublicUser }>('/api/auth/login', { method: 'POST', body: input });
   await finishLogin(res.token, res.user);
 }

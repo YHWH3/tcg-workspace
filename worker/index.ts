@@ -19,6 +19,7 @@ import { sync } from './sync';
 import { accessApi } from './syncAccess';
 import { spacesApi } from './spacesApi';
 import { admin } from './admin';
+import { adminCenterApi } from './adminCenter';
 import { files } from './files';
 import { shares } from './shares';
 import { publicApi } from './public';
@@ -131,6 +132,7 @@ app.route('/api/crm/webhooks', crmWebhooksApi);
 app.route('/api/crm/payment-webhooks', crmPaymentWebhooksApi);
 app.route('/api/crm/merchant-webhooks', crmMerchantWebhooksApi);
 app.route('/api/crm', crmApi);
+app.route('/api/admin-center', adminCenterApi);
 app.route('/api', admin);
 
 app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));

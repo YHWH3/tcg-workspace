@@ -7,6 +7,7 @@ import { authStore } from './core/auth';
 import { AuthScreen } from './core/authscreen';
 import { GuestJoin } from './core/GuestJoin';
 import { stripNotionPrefix } from './core/notionPath';
+import { PasswordChangeGate } from './core/PasswordChangeGate';
 import { SettingsPage } from './core/settings';
 import { Shell } from './core/shell';
 import { SpaceHome } from './core/SpaceHome';
@@ -18,6 +19,7 @@ import { PublicCanvas } from './public/PublicCanvas';
 import { PublicView } from './public/PublicView';
 
 const CrmShell = lazy(() => import('./apps/crm/CrmShell'));
+const AdminShell = lazy(() => import('./apps/admin/AdminShell'));
 
 function Loading() {
   return (
@@ -28,9 +30,10 @@ function Loading() {
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { status } = useStore(authStore);
+  const { status, user } = useStore(authStore);
   if (status === 'loading') return <Loading />;
   if (status === 'unauthed') return <AuthScreen />;
+  if (user?.mustChangePassword) return <PasswordChangeGate />;
   return <AccessBarrier>{children}</AccessBarrier>;
 }
 
@@ -74,6 +77,16 @@ export const routes: RouteObject[] = [
       <RequireAuth>
         <Suspense fallback={<Loading />}>
           <CrmShell />
+        </Suspense>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: 'admin/*',
+    element: (
+      <RequireAuth>
+        <Suspense fallback={<Loading />}>
+          <AdminShell />
         </Suspense>
       </RequireAuth>
     ),
