@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TRIAGE_KINDS } from './triage';
 import { CRM_CHANNELS } from './capabilities';
 import { CrmTemplateDtoSchema } from './channels';
 import { CrmConsentScopeSchema } from './identity';
@@ -24,6 +25,7 @@ export const CONVERSATION_FILTERS = [
   'unmatched',
   'snoozed',
   'closed',
+  'notifications',
 ] as const;
 export type ConversationFilter = (typeof CONVERSATION_FILTERS)[number];
 
@@ -234,6 +236,13 @@ export const CrmConversationDtoSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
   rev: z.number().int().min(1),
   createdAt: z.number().int().nonnegative(),
+  /** Read-time triage of the latest inbound message (list reads only). */
+  triage: z.enum(TRIAGE_KINDS).optional(),
+  triageReason: z.string().optional(),
+  /** Short plain-text preview of the latest inbound/outbound message (list reads only). */
+  preview: z.string().optional(),
+  /** Sender endpoint of the latest inbound message (list reads only), shown for unmatched contacts. */
+  lastSender: z.string().optional(),
 }).strict();
 export type CrmConversationDto = z.infer<typeof CrmConversationDtoSchema>;
 
@@ -247,6 +256,7 @@ export const ConversationsPageResponseSchema = z.object({
     unmatched: z.number().int().nonnegative(),
     snoozed: z.number().int().nonnegative(),
     closed: z.number().int().nonnegative(),
+    notifications: z.number().int().nonnegative().optional(),
   }).strict(),
   simulatedMode: z.boolean(),
   partial: z.boolean(),

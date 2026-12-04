@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
+  BellOff,
   Bot,
   CheckCircle2,
+  Mail,
+  Phone,
+  Search,
+  Users,
   Clock,
   Lock,
   MessageSquare,
@@ -19,7 +24,6 @@ import { CRM_CHANNELS, type CrmChannel } from '../../../../shared/crm/capabiliti
 import type { CrmStatus } from '../../../../shared/crm/contracts';
 import {
   CONVERSATION_CHANNELS,
-  CONVERSATION_FILTERS,
   CONVERSATION_STATES,
   type ConversationChannel,
   type ConversationDetailResponse,
@@ -64,6 +68,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   const people = tasks.filter((t) => !t.deleted && peopleDb && t.boardId === peopleDb.id && !t.parentId);
 
   const [filter, setFilter] = useState<ConversationFilter>('all');
+  const [listQuery, setListQuery] = useState('');
   const [channelFilter, setChannelFilter] = useState<string>('');
   const [listData, setListData] = useState<ConversationsPageResponse | null>(null);
   const [listLoading, setListLoading] = useState(false);
@@ -317,11 +322,11 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   const showThreadPane = !isCompact || Boolean(conversationId);
 
   const contextBody = detail ? (
-    <div className="space-y-4 p-4 text-xs">
-      <div className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
-        <p className="font-semibold">Person link</p>
+    <div className="divide-y divide-[var(--crm-border)] text-xs">
+      <div className="space-y-2 p-4">
+        <p className="crm-label">Person</p>
         {detail.conversation.personName ? (
-          <Link to={`/crm/people/${detail.conversation.personId}`} className="inline-flex items-center gap-1.5 font-semibold text-[var(--crm-primary)] hover:underline">
+          <Link to={`/crm/people/${detail.conversation.personId}`} className="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline">
             <UserCheck size={13} aria-hidden="true" />
             <span>{detail.conversation.personName}</span>
           </Link>
@@ -331,7 +336,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
         <div className="flex items-center gap-2 pt-1">
           <select
             aria-label="Link person"
-            className="crm-select !min-h-9 !text-xs flex-1"
+            className="crm-select !text-xs flex-1"
             value={linkPersonId}
             onChange={(e) => setLinkPersonId(e.target.value)}
           >
@@ -351,15 +356,15 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 { requestId: generateCrmRequestId() },
               ).then(() => Promise.all([loadDetail(), loadList()]))
             }
-            className="crm-btn-secondary !min-h-9 !px-2.5 !py-1 !text-xs"
+            className="crm-btn-secondary !px-2.5 !py-1 !text-xs"
           >
             Link
           </button>
         </div>
       </div>
 
-      <div className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
-        <p className="font-semibold">Channel & consent status</p>
+      <div className="space-y-1.5 p-4">
+        <p className="crm-label">Channel and consent</p>
         <p>
           Consent: <strong className="capitalize">{detail.consentStatus}</strong>
         </p>
@@ -380,10 +385,10 @@ export function ConversationsView(_props: { status: CrmStatus }) {
         )}
       </div>
 
-      <div className="space-y-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
+      <div className="space-y-2 p-4">
         <div className="flex items-center justify-between gap-2">
-          <p className="font-semibold">Verified facts ({detail.verifiedFacts.length})</p>
-          <Link to="/crm/settings/facts" className="text-[var(--crm-primary)] hover:underline">
+          <p className="crm-label">Verified facts ({detail.verifiedFacts.length})</p>
+          <Link to="/crm/settings/facts" className="crm-link">
             Manage
           </Link>
         </div>
@@ -397,8 +402,8 @@ export function ConversationsView(_props: { status: CrmStatus }) {
         ) : (
           <ul className="space-y-1.5">
             {detail.verifiedFacts.slice(0, 5).map((f: CrmFactDto) => (
-              <li key={f.id} className="rounded border border-[var(--crm-border)] bg-[var(--crm-surface)] p-2">
-                <p className="font-semibold">{f.title}</p>
+              <li key={f.id} className="border-l-2 border-[var(--crm-border-strong)] py-0.5 pl-2.5">
+                <p className="font-medium">{f.title}</p>
                 <p className="mt-0.5 text-[var(--crm-text-muted)]">{f.statement}</p>
               </li>
             ))}
@@ -408,130 +413,164 @@ export function ConversationsView(_props: { status: CrmStatus }) {
     </div>
   ) : null;
 
+  const q = listQuery.trim().toLowerCase();
+  const visibleItems = (listData?.items ?? []).filter(
+    (c) => !q || [c.subject, c.personName ?? '', c.preview ?? '', c.assigneeName ?? ''].some((v) => v.toLowerCase().includes(q)),
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       {showListPane && (
-        <aside className="flex w-full shrink-0 flex-col border-r border-[var(--crm-border)] bg-[var(--crm-surface)] md:w-[310px]">
-          <div className="space-y-2.5 border-b border-[var(--crm-border)] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="text-base font-semibold">Conversations</h1>
-              <div className="flex flex-wrap items-center gap-1">
+        <aside className="flex w-full shrink-0 flex-col border-r border-[var(--crm-border)] bg-[var(--crm-surface)] md:w-[22rem]">
+          <div className="space-y-3 px-4 pb-0 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-[15px] font-semibold tracking-tight">Conversations</h1>
+              <div className="flex items-center gap-0.5">
                 {listData?.simulatedMode && (
-                  <button
-                    type="button"
-                    onClick={() => setSimOpen(true)}
-                    disabled={isOffline}
-                    className="crm-btn-secondary !min-h-9 !px-2 !py-1 !text-xs"
-                  >
+                  <button type="button" onClick={() => setSimOpen(true)} disabled={isOffline} className="crm-btn-secondary !min-h-7 !px-2 !text-xs">
                     Simulate
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setLogOpen(true)}
-                  disabled={isOffline}
-                  className="crm-btn-primary !min-h-9 !px-2.5 !py-1 !text-xs"
-                >
+                <Link to="/crm/settings/channels" className="crm-icon-btn" title="Channels" aria-label="Channels">
+                  <Radio size={14} aria-hidden="true" />
+                </Link>
+                <button type="button" onClick={() => void loadList()} disabled={isOffline || listLoading} className="crm-icon-btn" aria-label="Refresh conversations">
+                  <RefreshCw size={14} aria-hidden="true" className={listLoading ? 'animate-spin' : ''} />
+                </button>
+                <button type="button" onClick={() => setLogOpen(true)} disabled={isOffline} className="crm-btn-primary !min-h-7 !px-2 !text-xs">
                   <Plus size={13} aria-hidden="true" />
                   <span>Log</span>
                 </button>
-                <Link
-                  to="/crm/settings/channels"
-                  className="crm-btn-secondary !min-h-9 !px-2.5 !py-1 !text-xs"
-                  title="Channel settings & delivery history"
-                >
-                  <Radio size={13} aria-hidden="true" />
-                  <span>Channels</span>
-                </Link>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Conversation filters">
-              {CONVERSATION_FILTERS.map((f) => {
+            <div className="flex items-center gap-2">
+              <label className="relative min-w-0 flex-1">
+                <span className="sr-only">Search conversations</span>
+                <Search size={13} aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--crm-text-subtle)]" />
+                <input
+                  type="search"
+                  value={listQuery}
+                  onChange={(e) => setListQuery(e.target.value)}
+                  placeholder="Search"
+                  className="crm-input !pl-7"
+                />
+              </label>
+              <select
+                aria-label="Filter by channel"
+                className="crm-select !w-auto !text-xs"
+                value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value)}
+              >
+                <option value="">All channels</option>
+                {CONVERSATION_CHANNELS.map((c) => (
+                  <option key={c} value={c}>
+                    {channelLabel(c)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="crm-tabs -mx-4 !gap-3.5 px-4" role="tablist" aria-label="Conversation filters">
+              {FILTER_ORDER.map((f) => {
                 const count = listData?.counts[f];
                 const active = filter === f;
                 return (
-                  <button
-                    key={f}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setFilter(f)}
-                    className={`min-h-8 rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize ${
-                      active
-                        ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
-                        : 'bg-[var(--crm-bg)] text-[var(--crm-text-muted)] hover:bg-[var(--crm-surface-2)]'
-                    }`}
-                  >
-                    {f} {count !== undefined ? `(${count})` : ''}
+                  <button key={f} type="button" role="tab" aria-selected={active} onClick={() => setFilter(f)} className="crm-tab">
+                    {FILTER_LABELS[f]}
+                    {count !== undefined && count > 0 && <span className="crm-count">{count}</span>}
                   </button>
                 );
               })}
             </div>
-
-            <select
-              aria-label="Filter by channel"
-              className="crm-select !min-h-9 !text-xs"
-              value={channelFilter}
-              onChange={(e) => setChannelFilter(e.target.value)}
-            >
-              <option value="">All channels</option>
-              {CONVERSATION_CHANNELS.map((c) => (
-                <option key={c} value={c}>
-                  {c.replace('_', ' ')}
-                </option>
-              ))}
-            </select>
           </div>
 
-          <div
-            role="region"
-            aria-label="Conversation threads"
-            tabIndex={0}
-            className="min-h-0 flex-1 overflow-y-auto divide-y divide-[var(--crm-border)]"
-          >
+          <div role="region" aria-label="Conversation threads" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            {filter === 'notifications' && (
+              <p className="border-b border-[var(--crm-border)] px-4 py-2 text-xs text-[var(--crm-text-muted)]">
+                Automated mail (sign-in alerts, receipts, provider notices). Still open, never hidden; reassign or close as usual.
+              </p>
+            )}
             {listLoading && !listData ? (
-              <p className="p-4 text-xs text-[var(--crm-text-muted)]">Loading conversations…</p>
-            ) : !listData || listData.items.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--crm-text-muted)]">
-                No conversations in this bucket yet.
+              <div className="space-y-px p-2" aria-hidden="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="crm-skeleton h-16 w-full" />
+                ))}
+              </div>
+            ) : !visibleItems.length ? (
+              <div className="px-6 py-12 text-center">
+                <p className="text-[13px] font-medium">{listQuery ? 'No matches' : 'Nothing here'}</p>
+                <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
+                  {listQuery ? 'Try a different name or subject.' : 'No conversations in this bucket yet.'}
+                </p>
               </div>
             ) : (
-              listData.items.map((c) => {
-                const active = conversationId === c.id;
-                return (
-                  <Link
-                    key={c.id}
-                    to={`/crm/conversations/${c.id}`}
-                    className={`block px-3.5 py-3 text-xs transition-colors hover:bg-[var(--crm-surface-2)] ${
-                      active ? 'bg-[var(--crm-primary-soft)]' : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded bg-[var(--crm-surface-2)] px-1.5 py-0.5 text-[10px] font-semibold uppercase">
-                        {c.channel.replace('_', ' ')}
-                      </span>
-                      <time
-                        dateTime={new Date(c.lastMessageAt).toISOString()}
-                        className="crm-tabular text-[11px] text-[var(--crm-text-muted)]"
+              <ul>
+                {visibleItems.map((c) => {
+                  const active = conversationId === c.id;
+                  const who = c.personName ?? c.lastSender ?? 'Unmatched contact';
+                  const unread = c.unreadCount > 0 && c.state === 'open';
+                  return (
+                    <li key={c.id}>
+                      <Link
+                        to={`/crm/conversations/${c.id}`}
+                        aria-current={active ? 'page' : undefined}
+                        className={`relative flex gap-3 border-b border-[var(--crm-border)] px-4 py-3 transition-colors hover:bg-[var(--crm-surface-2)] ${
+                          active ? 'bg-[var(--crm-surface-2)] before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-[var(--crm-text)]' : ''
+                        }`}
                       >
-                        {new Date(c.lastMessageAt).toLocaleDateString()}
-                      </time>
-                    </div>
-                    <p className="mt-1 truncate text-sm font-semibold">{c.subject}</p>
-                    <p className="mt-0.5 truncate text-[var(--crm-text-muted)]">
-                      {c.personName ?? 'Unmatched contact'} · {c.state}
-                    </p>
-                  </Link>
-                );
-              })
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                            c.triage === 'notification'
+                              ? 'bg-[var(--crm-surface-2)] text-[var(--crm-text-subtle)]'
+                              : 'bg-[color-mix(in_srgb,var(--crm-text)_8%,transparent)] text-[var(--crm-text)]'
+                          }`}
+                        >
+                          {c.triage === 'notification' ? <BellOff size={13} /> : c.personName ? initials(c.personName) : <ChannelIcon channel={c.channel} />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-medium'} ${c.personName ? '' : 'text-[var(--crm-text-muted)]'}`}>
+                              {who}
+                            </span>
+                            <time dateTime={new Date(c.lastMessageAt).toISOString()} className="shrink-0 text-[11px] tabular-nums text-[var(--crm-text-subtle)]">
+                              {shortTime(c.lastMessageAt)}
+                            </time>
+                          </span>
+                          <span className={`block truncate text-[13px] ${unread ? 'text-[var(--crm-text)]' : 'text-[var(--crm-text-muted)]'}`}>{c.subject}</span>
+                          {c.preview && <span className="block truncate text-xs text-[var(--crm-text-subtle)]">{c.preview}</span>}
+                          <span className="mt-1.5 flex flex-wrap items-center gap-1">
+                            <span className="crm-chip">
+                              <ChannelIcon channel={c.channel} />
+                              {channelLabel(c.channel)}
+                            </span>
+                            {c.triage === 'notification' && <span className="crm-chip" title={c.triageReason}>Automated</span>}
+                            {c.triage === 'uncertain' && <span className="crm-chip" data-tone="warn" title={c.triageReason}>Check: may be automated</span>}
+                            {!c.personId && c.triage !== 'notification' && <span className="crm-chip" data-tone="warn">Unmatched</span>}
+                            {c.state !== 'open' && <span className="crm-chip">{c.state}</span>}
+                            {c.assigneeName ? (
+                              <span className="crm-chip" title={`Assigned to ${c.assigneeName}`}>
+                                <UserCheck size={11} aria-hidden="true" />
+                                {c.assigneeName.split(/\s+/)[0]}
+                              </span>
+                            ) : c.state === 'open' && c.triage !== 'notification' ? (
+                              <span className="crm-chip" data-tone="info">Unassigned</span>
+                            ) : null}
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         </aside>
       )}
 
       {showThreadPane && (
-        <section className="flex min-w-0 flex-1 flex-col bg-[var(--crm-bg)]">
+        <section className="flex min-w-0 flex-1 flex-col bg-[var(--crm-surface)]">
           {!conversationId ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-[var(--crm-text-muted)]">
               <MessageSquare size={28} aria-hidden="true" className="mb-2 opacity-60" />
@@ -546,15 +585,15 @@ export function ConversationsView(_props: { status: CrmStatus }) {
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col">
                 {/* Thread header */}
-                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-4 py-3 text-xs">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-5 py-3 text-xs">
                   <div className="flex min-w-0 items-center gap-2">
                     {isCompact && (
-                      <Link to="/crm/conversations" className="crm-btn-secondary !min-h-9 !px-2.5 !py-1 !text-xs">
+                      <Link to="/crm/conversations" className="crm-btn-secondary !text-xs">
                         Back
                       </Link>
                     )}
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold">{detail.conversation.subject}</h2>
+                      <h2 className="truncate text-[15px] font-semibold tracking-tight">{detail.conversation.subject}</h2>
                       <p className="truncate text-[var(--crm-text-muted)]">
                         {detail.conversation.channel} ·{' '}
                         {detail.conversation.humanAgentEligible
@@ -571,7 +610,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       aria-label="Conversation state"
-                      className="crm-select !min-h-9 !w-auto !py-1 !text-xs"
+                      className="crm-select !w-auto !text-xs capitalize"
                       value={detail.conversation.state}
                       disabled={isOffline}
                       onChange={(e) =>
@@ -593,7 +632,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                     </select>
                     <select
                       aria-label="Assign teammate"
-                      className="crm-select !min-h-9 !w-auto !py-1 !text-xs"
+                      className="crm-select !w-auto !text-xs"
                       value={detail.conversation.assigneeId ?? ''}
                       disabled={isOffline}
                       onChange={(e) =>
@@ -618,7 +657,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                       <button
                         type="button"
                         onClick={() => setContextOpen(true)}
-                        className="crm-btn-secondary !min-h-9 !px-2.5 !py-1 !text-xs"
+                        className="crm-btn-secondary !px-2.5 !py-1 !text-xs"
                       >
                         Context
                       </button>
@@ -643,7 +682,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                   role="region"
                   aria-label="Conversation messages"
                   tabIndex={0}
-                  className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+                  className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5"
                 >
                   {detail.messages.map((m) => {
                     const isNote = m.direction === 'note';
@@ -652,15 +691,17 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                     return (
                       <article
                         key={m.id}
-                        className={`max-w-2xl rounded-lg border p-3 text-xs ${
+                        className={`max-w-2xl rounded-lg px-3.5 py-3 text-xs ${
                           isNote
-                            ? 'border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] text-[var(--crm-warn-text)]'
-                            : isInbound
-                              ? 'border-[var(--crm-border)] bg-[var(--crm-surface)]'
-                              : 'ml-auto border-[var(--crm-border)] bg-[var(--crm-primary-soft)]'
+                            ? 'border border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] text-[var(--crm-warn-text)]'
+                            : isDraft
+                              ? 'ml-auto border border-dashed border-[var(--crm-border-strong)] bg-[var(--crm-surface)]'
+                              : isInbound
+                                ? 'border border-[var(--crm-border)] bg-[var(--crm-surface)]'
+                                : 'ml-auto bg-[var(--crm-surface-2)]'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[var(--crm-text-muted)]">
                           <span className="inline-flex items-center gap-1">
                             {isNote ? <StickyNote size={12} aria-hidden="true" /> : isDraft ? <Bot size={12} aria-hidden="true" /> : null}
                             <span>
@@ -669,15 +710,15 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                                 : isDraft
                                   ? 'Draft (not sent)'
                                   : isInbound
-                                    ? `Inbound (${m.senderEndpoint ?? m.channel})`
-                                    : `Sent by ${m.authorName ?? 'team'} (${m.status})`}
+                                    ? (detail.conversation.personName ?? m.senderEndpoint ?? channelLabel(m.channel))
+                                    : `Sent by ${m.authorName ?? 'team'} · ${m.status}`}
                             </span>
                           </span>
                           <time
                             dateTime={new Date(m.createdAt).toISOString()}
                             className={isNote ? 'crm-tabular text-[var(--crm-warn-text)]' : 'crm-tabular text-[var(--crm-text-muted)]'}
                           >
-                            {new Date(m.createdAt).toLocaleString()}
+                            {new Date(m.createdAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
                           </time>
                         </div>
                         <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--crm-text)]">
@@ -765,18 +806,18 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 {/* Sticky keyboard-safe composer */}
                 <form
                   onSubmit={(e) => void handleSendOrNote(e)}
-                  className="shrink-0 space-y-2.5 border-t border-[var(--crm-border)] bg-[var(--crm-surface)] p-3"
+                  className="shrink-0 space-y-2 border-t border-[var(--crm-border)] bg-[var(--crm-surface)] px-5 py-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div role="tablist" aria-label="Composer mode" className="flex items-center gap-1 rounded-md border border-[var(--crm-border)] p-0.5 text-xs">
+                    <div role="tablist" aria-label="Composer mode" className="flex items-center gap-0.5 rounded-md bg-[var(--crm-surface-2)] p-0.5 text-xs">
                       <button
                         type="button"
                         role="tab"
                         aria-selected={composerMode === 'reply'}
                         onClick={() => setComposerMode('reply')}
-                        className={`min-h-9 rounded px-2.5 py-1 font-semibold ${
+                        className={`min-h-7 rounded px-2.5 py-1 font-medium ${
                           composerMode === 'reply'
-                            ? 'bg-[var(--crm-primary)] text-[var(--crm-primary-contrast)]'
+                            ? 'bg-[var(--crm-surface)] text-[var(--crm-text)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                             : 'text-[var(--crm-text-muted)]'
                         }`}
                       >
@@ -787,7 +828,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                         role="tab"
                         aria-selected={composerMode === 'note'}
                         onClick={() => setComposerMode('note')}
-                        className={`min-h-9 rounded px-2.5 py-1 font-semibold ${
+                        className={`min-h-7 rounded px-2.5 py-1 font-medium ${
                           composerMode === 'note'
                             ? 'bg-[var(--crm-warn-bg)] text-[var(--crm-warn-text)]'
                             : 'text-[var(--crm-text-muted)]'
@@ -801,7 +842,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                       type="button"
                       disabled={isOffline || busyAction}
                       onClick={() => void handleGenerateAiDraft()}
-                      className="crm-btn-secondary !min-h-9 !px-2.5 !py-1 !text-xs"
+                      className="crm-btn-secondary !text-xs"
                     >
                       <Sparkles size={13} aria-hidden="true" />
                       <span>Draft with AI</span>
@@ -922,7 +963,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
               </div>
 
               {layout === 'expanded' && (
-                <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-[var(--crm-border)] bg-[var(--crm-surface)]">
+                <aside aria-label="Conversation context" className="w-[18rem] shrink-0 overflow-y-auto border-l border-[var(--crm-border)] bg-[var(--crm-sidebar)]">
                   {contextBody}
                 </aside>
               )}
@@ -1015,4 +1056,40 @@ export function ConversationsView(_props: { status: CrmStatus }) {
       )}
     </div>
   );
+}
+
+const FILTER_ORDER: ConversationFilter[] = ['all', 'mine', 'unassigned', 'unmatched', 'notifications', 'snoozed', 'closed'];
+const FILTER_LABELS: Record<ConversationFilter, string> = {
+  all: 'All',
+  mine: 'Mine',
+  unassigned: 'Unassigned',
+  unmatched: 'Unmatched',
+  notifications: 'Notifications',
+  snoozed: 'Snoozed',
+  closed: 'Closed',
+};
+
+function channelLabel(c: string): string {
+  if (c === 'in_person') return 'In person';
+  if (c === 'whatsapp') return 'WhatsApp';
+  return c.charAt(0).toUpperCase() + c.slice(1).replace('_', ' ');
+}
+
+function ChannelIcon({ channel }: { channel: string }) {
+  const Icon = channel === 'email' ? Mail : channel === 'call' ? Phone : channel === 'in_person' ? Users : MessageSquare;
+  return <Icon size={11} aria-hidden="true" />;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+}
+
+function shortTime(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const diffDays = (now.getTime() - ts) / 86_400_000;
+  if (diffDays < 6) return d.toLocaleDateString(undefined, { weekday: 'short' });
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }

@@ -1,3 +1,4 @@
+import { classifyConversation, type TriageResult } from '../../shared/crm/triage';
 import { CRM_CHANNELS, type CrmCapability, type CrmChannel } from '../../shared/crm/capabilities';
 import {
   AddMessageNoteInputSchema,
@@ -2016,7 +2017,16 @@ export async function readConversations(
     sessionAuthStmt(env.DB, actorId, tokenHash, batchNow),
     actorGrantsStmt(env.DB, actorId),
     env.DB
-      .prepare(`SELECT * FROM crm_conversations ORDER BY last_message_at DESC, id DESC LIMIT ?`)
+      .prepare(
+        `SELECT c.*,
+                (SELECT m.sender_endpoint FROM crm_messages m
+                  WHERE m.conversation_id = c.id AND m.direction = 'inbound'
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
+                (SELECT substr(m.body_text, 1, 160) FROM crm_messages m
+                  WHERE m.conversation_id = c.id AND m.direction IN ('inbound', 'outbound')
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_preview
+         FROM crm_conversations c ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?`,
+      )
       .bind(CONV_SCAN_LIMIT + 1),
     env.DB.prepare(`SELECT id, name FROM users`),
   ]);
@@ -2027,7 +2037,7 @@ export async function readConversations(
   );
   if (!batchAuth.ok) return { status: batchAuth.status, body: batchAuth.body };
 
-  const rawConvs = convRes.results as unknown as ConvRow[];
+  const rawConvs = convRes.results as unknown as (ConvRow & { last_sender?: string | null; last_preview?: string | null })[];
   let partial = rawConvs.length > CONV_SCAN_LIMIT;
   const rows = rawConvs.slice(0, CONV_SCAN_LIMIT);
   const userNameById = new Map<string, string>(
@@ -2045,8 +2055,9 @@ export async function readConversations(
   ];
   const readableLinked = await loadReadableTaskRecords(env, gate, linkedIds);
 
-  const counts = { all: 0, unassigned: 0, mine: 0, unmatched: 0, snoozed: 0, closed: 0 };
-  const visible: ConvRow[] = [];
+  const counts = { all: 0, unassigned: 0, mine: 0, unmatched: 0, snoozed: 0, closed: 0, notifications: 0 };
+  const visible: typeof rows = [];
+  const triageById = new Map<string, TriageResult>();
   for (const r of rows) {
     const linkedOk =
       (!r.person_id || readableLinked.has(r.person_id)) &&
@@ -2063,13 +2074,16 @@ export async function readConversations(
     if (r.state === 'open' && !r.person_id) counts.unmatched += 1;
     if (r.state === 'snoozed') counts.snoozed += 1;
     if (r.state === 'closed' || r.state === 'spam') counts.closed += 1;
+    const triage = classifyConversation({ channel: r.channel, senderEndpoint: r.last_sender, subject: r.subject });
+    triageById.set(r.id, triage);
+    if (r.state === 'open' && triage.kind === 'notification') counts.notifications += 1;
   }
 
   const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
 
   const filter: ConversationFilter =
-    opts.filter === 'unassigned' || opts.filter === 'mine' || opts.filter === 'unmatched' || opts.filter === 'snoozed' || opts.filter === 'closed'
+    opts.filter === 'unassigned' || opts.filter === 'mine' || opts.filter === 'unmatched' || opts.filter === 'snoozed' || opts.filter === 'closed' || opts.filter === 'notifications'
       ? opts.filter
       : 'all';
 
@@ -2080,6 +2094,7 @@ export async function readConversations(
     if (filter === 'unmatched') return r.state === 'open' && !r.person_id;
     if (filter === 'snoozed') return r.state === 'snoozed';
     if (filter === 'closed') return r.state === 'closed' || r.state === 'spam';
+    if (filter === 'notifications') return r.state === 'open' && triageById.get(r.id)?.kind === 'notification';
     return r.state !== 'spam';
   });
 
@@ -2108,11 +2123,17 @@ export async function readConversations(
             : pRec
               ? 'Untitled'
               : null;
-        return mapConvRow(r, {
-          personName: pTitle,
-          assigneeName: r.assignee_id ? userNameById.get(r.assignee_id) ?? null : null,
-          now,
-        });
+        const triage = triageById.get(r.id);
+        return {
+          ...mapConvRow(r, {
+            personName: pTitle,
+            assigneeName: r.assignee_id ? userNameById.get(r.assignee_id) ?? null : null,
+            now,
+          }),
+          ...(triage ? { triage: triage.kind, triageReason: triage.reason } : {}),
+          ...(r.last_preview ? { preview: r.last_preview.replace(/\s+/g, ' ').trim() } : {}),
+          ...(r.last_sender ? { lastSender: r.last_sender } : {}),
+        };
       }),
       next,
       counts,

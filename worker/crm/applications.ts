@@ -45,6 +45,7 @@ import {
   type CrmSessionRow,
 } from './read';
 import { canAccessCrmApi } from './rules';
+import { classifyConversation } from '../../shared/crm/triage';
 
 interface RawRow {
   id: string;
@@ -967,12 +968,15 @@ export async function readCrmHome(
          LIMIT 1000`,
       ),
       env.DB.prepare(
-        `SELECT id, channel, person_id, organisation_id, application_id, subject, last_inbound_at, last_outbound_at, last_message_at, assignee_id
-         FROM crm_conversations
-         WHERE state = 'open'
-           AND last_inbound_at IS NOT NULL
-           AND (last_outbound_at IS NULL OR last_inbound_at > last_outbound_at)
-         ORDER BY last_inbound_at DESC, id DESC
+        `SELECT c.id, c.channel, c.person_id, c.organisation_id, c.application_id, c.subject, c.last_inbound_at, c.last_outbound_at, c.last_message_at, c.assignee_id,
+                (SELECT m.sender_endpoint FROM crm_messages m
+                  WHERE m.conversation_id = c.id AND m.direction = 'inbound'
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender
+         FROM crm_conversations c
+         WHERE c.state = 'open'
+           AND c.last_inbound_at IS NOT NULL
+           AND (c.last_outbound_at IS NULL OR c.last_inbound_at > c.last_outbound_at)
+         ORDER BY c.last_inbound_at DESC, c.id DESC
          LIMIT 60`,
       ),
       env.DB.prepare(`SELECT slug, programme_record_id, profile_json FROM crm_programme_profiles`),
@@ -1026,6 +1030,7 @@ export async function readCrmHome(
     last_outbound_at: number | null;
     last_message_at: number;
     assignee_id: string | null;
+    last_sender: string | null;
   }[];
   const convLinkedIds = [
     ...new Set(
@@ -1090,6 +1095,7 @@ export async function readCrmHome(
   const shared: HomeWorkItemDto[] = [];
   const thisWeek: HomeWorkItemDto[] = [];
   const recently: HomeWorkItemDto[] = [];
+  const notifications: HomeWorkItemDto[] = [];
   let ageingApplications = 0;
   let dueFollowUps = 0;
   let unansweredConversations = 0;
@@ -1122,6 +1128,23 @@ export async function readCrmHome(
       partial = true;
       continue;
     }
+    // Read-time triage: automated mail is listed for review, never as awaiting a reply.
+    const triage = classifyConversation({ channel: conv.channel, senderEndpoint: conv.last_sender, subject: conv.subject });
+    if (triage.kind === 'notification') {
+      notifications.push({
+        id: `conv:${conv.id}`,
+        kind: 'conversation_unanswered',
+        title: conv.subject || `${conv.channel} notification`,
+        subtitle: triage.reason,
+        dueTs: conv.last_inbound_at,
+        updatedTs: conv.last_message_at,
+        route: `/crm/conversations/${conv.id}`,
+        urgency: 'low',
+        conversationId: conv.id,
+        triage: triage.kind,
+      });
+      continue;
+    }
     if (conv.assignee_id === actorId) {
       unansweredConversations += 1;
       today.push({
@@ -1134,6 +1157,7 @@ export async function readCrmHome(
         route: `/crm/conversations/${conv.id}`,
         urgency: 'high',
         conversationId: conv.id,
+        triage: triage.kind,
       });
     } else if (!conv.assignee_id) {
       unansweredConversations += 1;
@@ -1148,6 +1172,7 @@ export async function readCrmHome(
         route: `/crm/conversations/${conv.id}`,
         urgency: 'normal',
         conversationId: conv.id,
+        triage: triage.kind,
       });
     }
   }
@@ -1416,6 +1441,7 @@ export async function readCrmHome(
       shared: shared.slice(0, 25),
       thisWeek: thisWeek.slice(0, 25),
       recently: recently.slice(0, 15),
+      notifications: notifications.slice(0, 25),
       counts: {
         ageingApplications,
         pendingApprovals: pendingApprovalsCount,
@@ -1423,6 +1449,7 @@ export async function readCrmHome(
         unansweredConversations,
         unassignedFollowUps,
         unassignedConversations,
+        notifications: notifications.length,
       },
       partial,
     },

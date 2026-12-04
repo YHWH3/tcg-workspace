@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TRIAGE_KINDS } from './triage';
 
 export const CRM_WORK_AREAS = [
   { id: 'experiences_learning', label: 'Experiences and learning', description: 'Workshops, residences, and learning cohorts' },
@@ -393,6 +394,8 @@ export const HomeWorkItemDtoSchema = z.object({
   recordId: z.string().nullable().optional(),
   boardId: z.string().nullable().optional(),
   conversationId: z.string().nullable().optional(),
+  /** Read-time conversation triage (shared/crm/triage.ts); absent for non-conversation items. */
+  triage: z.enum(TRIAGE_KINDS).optional(),
 }).strict();
 export type HomeWorkItemDto = z.infer<typeof HomeWorkItemDtoSchema>;
 
@@ -401,6 +404,8 @@ export const HomeSummaryResponseSchema = z.object({
   shared: z.array(HomeWorkItemDtoSchema),
   thisWeek: z.array(HomeWorkItemDtoSchema),
   recently: z.array(HomeWorkItemDtoSchema),
+  /** Automated notifications kept out of "awaiting reply"; still open and reviewable. */
+  notifications: z.array(HomeWorkItemDtoSchema).optional(),
   counts: z.object({
     ageingApplications: z.number().int().nonnegative(),
     pendingApprovals: z.number().int().nonnegative(),
@@ -408,6 +413,7 @@ export const HomeSummaryResponseSchema = z.object({
     unansweredConversations: z.number().int().nonnegative(),
     unassignedFollowUps: z.number().int().nonnegative(),
     unassignedConversations: z.number().int().nonnegative(),
+    notifications: z.number().int().nonnegative().optional(),
   }).strict(),
   partial: z.boolean(),
 }).strict();
