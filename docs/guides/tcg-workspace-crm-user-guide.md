@@ -66,8 +66,16 @@ Use the **App Switcher** in the top-left corner of the sidebar (on mobile, tap t
 
 Open **CRM** from the App Switcher to manage community relationships and programme operations across The Common Ground.
 
-### Home & My Work (`/crm`)
-- Start your day here to see open follow-ups, assigned tasks, recent conversations, and quick links to active programmes.
+A visual walkthrough of every CRM screen, with pictures, is published separately as **Using the CRM**. Ask an administrator for the link.
+
+### Look and feel
+- The CRM and Admin Center use The Common Ground's own colours and type: warm paper and ink in light mode, near-black in dark mode.
+- The CRM follows your device's light or dark setting. To choose one yourself, use the sun, screen and moon buttons at the bottom of the sidebar.
+
+### Home (`/crm`)
+- Start your day here. Home lists what is waiting on you, grouped by the kind of action it needs: **Awaiting your reply** (conversations assigned to you), **New conversations** (nobody has picked them up yet), overdue follow-ups, approvals, bookings that need action, follow-ups due soon and membership renewals.
+- Select any row to open it. The **At a glance** figures on the right also open their lists.
+- **Automated emails stay out of your count.** Sign-in alerts, receipts and payment notices are collected under **Automated notifications** at the bottom of Home, closed by default. Nothing is hidden or deleted; the Inbox's **Notifications** filter shows the same messages. When the CRM is unsure whether a message came from a person, it stays in your list with the label **Possibly automated**.
 
 ### People & Organisations (`/crm/people`, `/crm/organisations`)
 - Maintain clean, deduplicated profiles for community members, facilitators, applicants, patrons, partners, and guests.
@@ -88,8 +96,9 @@ Open **CRM** from the App Switcher to manage community relationships and program
 ### Memberships (`/crm/memberships`)
 - Track membership schemes, active periods, renewals, and supporter relationships.
 
-### Conversations (`/crm/conversations`)
+### Inbox (`/crm/conversations`)
 - Read threaded email conversations synced automatically from `contact@thecommonground.living` (Zoho Mail India).
+- Use the filters **All**, **Mine**, **Unassigned**, **Unmatched**, **Notifications**, **Snoozed** and **Closed** to narrow the list. Inside a conversation, **Assign teammate** hands it to a colleague and **Add internal note** leaves a note only the team sees.
 - Conversations are **read-only inside the CRM** so replies remain deliberate and human-sent from Zoho Mail, preserving consent and approval rules.
 
 ### Money & Financial Evidence (`/crm/money`)
@@ -111,7 +120,7 @@ All 11 operational reports respect your individual permissions and show original
 |---|---|---|
 | **The Common Ground Website** (`thecommonground.living`) | New website forms (Contact, Volunteer, Internship, Collaboration, Patron) arrive automatically in the **Website inbox** and **CRM Applications** within seconds. | Website pages and original submitted form payloads live on the website relay. |
 | **Rebirth Bookings** (`bookings.thecommonground.living`) | Bookings, attendees, capacity, and captures sync read-only every 2 minutes into **CRM → Bookings → Rebirth**. | Seats, pricing, Razorpay checkout, and refunds are managed exclusively in Rebirth. |
-| **Zoho Mail India** (`contact@thecommonground.living`) | New Inbox and Sent emails sync read-only every 15 minutes into **CRM → Conversations** and link automatically to matching People. | Zoho Mail remains the mailbox for reading full legacy archives and sending replies. |
+| **Zoho Mail India** (`contact@thecommonground.living`) | New Inbox and Sent emails sync read-only every 15 minutes into **CRM → Inbox** and link automatically to matching People. | Zoho Mail remains the mailbox for reading full legacy archives and sending replies. |
 | **Razorpay Live Merchant Evidence** | New live gateway events push read-only into **CRM → Money → Razorpay evidence** (supplemented periodically by owner CSV imports). | Razorpay Dashboard owns live payment processing, refunds, and settlements. |
 | **Unified AI & MCP** | Authorised AI assistants (such as Claude connected via OAuth) can search and summarise only the Workspace and CRM records your own account is allowed to see. | No AI assistant can post financial entries, send external emails, or bypass human approval. |
 
