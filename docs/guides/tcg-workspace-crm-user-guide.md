@@ -66,7 +66,7 @@ Use the **App Switcher** in the top-left corner of the sidebar (on mobile, tap t
 
 Open **CRM** from the App Switcher to manage community relationships and programme operations across The Common Ground.
 
-A visual walkthrough of every CRM screen, with pictures, is published separately as **Using the CRM**. Ask an administrator for the link.
+A visual walkthrough of every CRM screen, with pictures, is published separately as **Using the TCG CRM**. The Workspace owner shares its link with the team.
 
 ### Look and feel
 - The CRM and Admin Center use The Common Ground's own colours and type: warm paper and ink in light mode, near-black in dark mode.
