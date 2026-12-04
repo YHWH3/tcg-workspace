@@ -385,7 +385,7 @@ export function UsersSection() {
               </StatusBadge>
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              <h3 className="text-xs font-semibold text-neutral-500">
                 CRM capabilities ({inspectTarget.capabilities.filter((c) => c.held).length})
               </h3>
               {inspectTarget.capabilities.filter((c) => c.held).length === 0 ? (
@@ -403,7 +403,7 @@ export function UsersSection() {
               )}
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Spaces ({inspectTarget.spaces.length})</h3>
+              <h3 className="text-xs font-semibold text-neutral-500">Spaces ({inspectTarget.spaces.length})</h3>
               {inspectTarget.spaces.length === 0 ? (
                 <p className="mt-1 text-xs text-neutral-500">Default workspace access only.</p>
               ) : (
@@ -418,7 +418,7 @@ export function UsersSection() {
               )}
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Groups ({inspectTarget.groups.length})</h3>
+              <h3 className="text-xs font-semibold text-neutral-500">Groups ({inspectTarget.groups.length})</h3>
               {inspectTarget.groups.length === 0 ? (
                 <p className="mt-1 text-xs text-neutral-500">Not a member of any administrative group.</p>
               ) : (
@@ -432,7 +432,7 @@ export function UsersSection() {
               )}
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              <h3 className="text-xs font-semibold text-neutral-500">
                 Sessions ({inspectTarget.sessions.length}) &amp; Connected Apps ({inspectTarget.oauthGrants.length})
               </h3>
               <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">

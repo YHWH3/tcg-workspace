@@ -40,6 +40,7 @@ import { CommandPalette, paletteStore } from '../../core/search';
 import { Avatar, Sheet } from '../../core/ui';
 import { cn } from '../../core/utils';
 import { CrmRoutes } from './routes';
+import '../brand/commonGround.css';
 import './crm.css';
 
 function CrmThemeControls({ compact = false }: { compact?: boolean }) {
@@ -452,7 +453,7 @@ export default function CrmShell() {
                 group.items.length === 0 ? null : (
                   <div key={group.label ?? gi} className={gi > 0 ? 'mt-4' : ''}>
                     {group.label && !compactRail && (
-                      <p className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--crm-text-subtle)]">
+                      <p className="px-2.5 pb-1 text-xs font-medium text-[var(--crm-text-subtle)]">
                         {group.label}
                       </p>
                     )}
@@ -583,7 +584,7 @@ export default function CrmShell() {
                   group.items.length === 0 ? null : (
                     <div key={group.label ?? `g${gi}`} className={gi > 0 ? 'pt-3' : ''}>
                       {group.label && (
-                        <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--crm-text-subtle)]">{group.label}</p>
+                        <p className="px-3 pb-1 text-xs font-medium text-[var(--crm-text-subtle)]">{group.label}</p>
                       )}
                       {group.items.map((item) => {
                         const Icon = item.icon;

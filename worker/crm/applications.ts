@@ -1,3 +1,4 @@
+import { channelLabel, seatsLabel } from '../../shared/crm/channelLabel';
 import {
   ConvertApplicationInputSchema,
   CreateApplicationFromSubmissionInputSchema,
@@ -771,8 +772,8 @@ export async function readTimeline(
       id: `conv:${conv.id}`,
       kind: 'conversation',
       ts: conv.last_message_at,
-      title: conv.subject || `${conv.channel} conversation`,
-      subtitle: `${conv.channel} · ${conv.state}`,
+      title: conv.subject || `${channelLabel(conv.channel)} conversation`,
+      subtitle: `${channelLabel(conv.channel)} · ${conv.state}`,
       actorName: null,
       conversationId: conv.id,
     });
@@ -860,7 +861,7 @@ export async function readTimeline(
       kind: 'booking',
       ts: b.updated_at,
       title: `Booking: ${b.edition_title}`,
-      subtitle: `${b.seats} seat(s) · ${b.state}${finance ? ` · ${b.payment_status}` : ''}`,
+      subtitle: `${seatsLabel(b.seats)} · ${b.state}${finance ? ` · ${b.payment_status}` : ''}`,
       actorName: null,
       linkToRecordId: b.event_record_id,
     });
@@ -1134,7 +1135,7 @@ export async function readCrmHome(
       notifications.push({
         id: `conv:${conv.id}`,
         kind: 'conversation_unanswered',
-        title: conv.subject || `${conv.channel} notification`,
+        title: conv.subject || `${channelLabel(conv.channel)} notification`,
         subtitle: triage.reason,
         dueTs: conv.last_inbound_at,
         updatedTs: conv.last_message_at,
@@ -1150,8 +1151,8 @@ export async function readCrmHome(
       today.push({
         id: `conv:${conv.id}`,
         kind: 'conversation_unanswered',
-        title: conv.subject || `Unanswered ${conv.channel} thread`,
-        subtitle: `${conv.channel} · assigned to you`,
+        title: conv.subject || `Unanswered ${channelLabel(conv.channel)} thread`,
+        subtitle: `${channelLabel(conv.channel)} · assigned to you`,
         dueTs: conv.last_inbound_at,
         updatedTs: conv.last_message_at,
         route: `/crm/conversations/${conv.id}`,
@@ -1165,8 +1166,8 @@ export async function readCrmHome(
       shared.push({
         id: `conv:${conv.id}`,
         kind: 'conversation_unanswered',
-        title: conv.subject || `Unassigned ${conv.channel} thread`,
-        subtitle: `${conv.channel} · unassigned awaiting reply`,
+        title: conv.subject || `Unassigned ${channelLabel(conv.channel)} thread`,
+        subtitle: `${channelLabel(conv.channel)} · unassigned, awaiting reply`,
         dueTs: conv.last_inbound_at,
         updatedTs: conv.last_message_at,
         route: `/crm/conversations/${conv.id}`,
@@ -1389,7 +1390,7 @@ export async function readCrmHome(
         id: `bk_pws:${b.id}`,
         kind: 'paid_without_seat',
         title: `Paid without seat: ${bookerName}`,
-        subtitle: `${b.edition_title} · ${b.seats} seat(s) — human review required`,
+        subtitle: `${b.edition_title} · ${seatsLabel(b.seats)} · needs a person to review`,
         dueTs: b.updated_at,
         updatedTs: b.updated_at,
         route: `/crm/bookings?edition=${encodeURIComponent(b.edition_id)}`,
@@ -1400,7 +1401,7 @@ export async function readCrmHome(
         id: `bk_hold:${b.id}`,
         kind: 'hold_expiring',
         title: `Hold expiring: ${bookerName}`,
-        subtitle: `${b.edition_title} · ${b.seats} seat(s)`,
+        subtitle: `${b.edition_title} · ${seatsLabel(b.seats)}`,
         dueTs: b.hold_expires_at,
         updatedTs: b.updated_at,
         route: `/crm/bookings?edition=${encodeURIComponent(b.edition_id)}`,

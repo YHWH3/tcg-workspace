@@ -216,7 +216,7 @@ export function CrmHome({ status }: { status: CrmStatus }) {
 
   return (
     <div className="crm-page crm-page-wide">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 pb-7">
         <div className="min-w-0">
           <p className="text-[13px] text-[var(--crm-text-muted)]">{dateLine}</p>
           <h1 className="crm-h1 mt-0.5">

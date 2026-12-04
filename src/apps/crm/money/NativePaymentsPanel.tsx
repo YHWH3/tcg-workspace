@@ -52,7 +52,7 @@ export function modeLabel(mode: PaymentAccountMode): string {
 function ModeBadge({ mode }: { mode: PaymentAccountMode }) {
   return (
     <span
-      className="rounded-full border border-[var(--crm-border)] px-2 py-0.5 text-[10px] font-semibold uppercase"
+      className="rounded-full border border-[var(--crm-border)] px-2 py-0.5 inline-block text-xs font-medium first-letter:uppercase"
       data-testid="payment-mode-badge"
     >
       {modeLabel(mode)}
@@ -62,7 +62,7 @@ function ModeBadge({ mode }: { mode: PaymentAccountMode }) {
 
 function StateBadge({ link }: { link: CrmPaymentLinkDto }) {
   return (
-    <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[10px] font-semibold uppercase">
+    <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 inline-block text-xs font-medium first-letter:uppercase">
       {LINK_STATE_TEXT[link.state]}
       {link.outcomeUnknown ? ' · outcome unknown' : ''}
     </span>

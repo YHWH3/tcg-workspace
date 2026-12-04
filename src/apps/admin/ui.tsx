@@ -31,7 +31,7 @@ export function PageHeader({
   return (
     <div className="mb-5 flex flex-col gap-3 border-b border-neutral-200/80 pb-4 sm:flex-row sm:items-end sm:justify-between dark:border-neutral-800">
       <div className="min-w-0">
-        <h1 className="text-[22px] font-semibold tracking-tight text-neutral-900 dark:text-white">{title}</h1>
+        <h1 className="cg-title text-[26px] font-semibold tracking-tight text-neutral-900 dark:text-white">{title}</h1>
         {description && <p className="mt-1 text-[13px] text-neutral-500 dark:text-neutral-400">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}

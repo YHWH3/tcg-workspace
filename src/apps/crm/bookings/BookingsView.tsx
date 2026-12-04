@@ -897,7 +897,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                         </p>
                       </div>
                       <span
-                        className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase"
+                        className="shrink-0 rounded-full px-2.5 py-0.5 inline-block text-xs font-medium first-letter:uppercase"
                         style={{ backgroundColor: badge.bg, color: badge.fg }}
                       >
                         {bk.effectiveState.replace(/_/g, ' ')}
@@ -1303,7 +1303,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
                   <div>
                     <p className="font-semibold">
-                      State: <span className="uppercase">{bookingDetail.booking.effectiveState.replace(/_/g, ' ')}</span>
+                      State: <span className="inline-block first-letter:uppercase">{bookingDetail.booking.effectiveState.replace(/_/g, ' ')}</span>
                     </p>
                     <p className="text-[var(--crm-text-muted)]">
                       {bookingDetail.booking.seats} seat{bookingDetail.booking.seats === 1 ? '' : 's'} · Payment:{' '}
@@ -1358,7 +1358,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                       }
                       className="crm-btn-primary min-h-11"
                     >
-                      Hold seat(s)
+                      Hold seats
                     </button>
                   )}
                   {(bookingDetail.booking.effectiveState === 'held' ||
@@ -1638,7 +1638,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                                 {bookingDetail.participants.find((p) => p.id === scr.participantId)?.displayName ??
                                   scr.participantId}
                               </span>
-                              <span className="rounded-full bg-[var(--crm-primary-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--crm-primary)]">
+                              <span className="rounded-full bg-[var(--crm-primary-soft)] px-2 py-0.5 inline-block text-xs font-medium first-letter:uppercase text-[var(--crm-primary)]">
                                 {scr.state.replace(/_/g, ' ')}
                               </span>
                             </div>

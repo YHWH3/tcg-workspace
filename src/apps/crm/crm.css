@@ -1,29 +1,34 @@
 [data-app="crm"] {
-  /* Workspace product family: neutral surfaces, near-black primary, quiet borders.
-   * Semantic (ok/warn/err) and status hues stay; everything else is greyscale. */
-  --crm-bg: #FFFFFF;
-  --crm-surface: #FFFFFF;
-  --crm-surface-2: #F5F5F4;
-  --crm-sidebar: #FAFAF9;
-  --crm-border: #E7E5E4;
-  --crm-border-strong: #D6D3D1;
-  --crm-text: #1C1917;
-  --crm-text-muted: #6B6560;
-  --crm-text-subtle: #8A847F;
-  --crm-primary: #1C1917;
-  --crm-primary-contrast: #FFFFFF;
-  --crm-primary-soft: #F5F5F4;
-  --crm-link: #1D5FA0;
-  --crm-accent: #B4532A;
-  --crm-accent-soft: #FAECE6;
+  /* The Common Ground: paper surfaces, forest-ink text and primary, clay accent,
+   * the brand yellow only on the mark. No blue anywhere: links are ink and underlined.
+   * Dark is near-true black with paper text. Semantic ok/warn/err hues stay. */
+  --crm-brand: #FFCC00;
+  --crm-brand-ink: #17211B;
+  --crm-font-serif: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, serif;
+  --crm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --crm-bg: #FDFCF9;
+  --crm-surface: #FDFCF9;
+  --crm-surface-2: #EFEBE2;
+  --crm-sidebar: #F4F0E6;
+  --crm-border: #E3DED3;
+  --crm-border-strong: #CFC9BC;
+  --crm-text: #17211B;
+  --crm-text-muted: #565A51;
+  --crm-text-subtle: #64665D;
+  --crm-primary: #14241C;
+  --crm-primary-contrast: #F6F1E6;
+  --crm-primary-soft: #ECE9E0;
+  --crm-link: #14241C;
+  --crm-accent: #7C3220;
+  --crm-accent-soft: #F4E4DC;
 
-  --crm-status-clay: #B4532A;
+  --crm-status-clay: #A2492B;
   --crm-status-ochre: #8A6100;
-  --crm-status-leaf: #2F7A4B;
-  --crm-status-river: #1F6FA8;
+  --crm-status-leaf: #1C6B38;
+  --crm-status-river: #2F6656;
   --crm-status-dusk: #6B4FA3;
   --crm-status-berry: #A83A64;
-  --crm-status-stone: #5E6672;
+  --crm-status-stone: #64655D;
   --crm-status-ember: #B42318;
   --crm-status-teal: #0E7C7B;
   --crm-status-fg: #FFFFFF;
@@ -47,8 +52,10 @@
 
   background-color: var(--crm-bg);
   color: var(--crm-text);
-  font-family: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  font-feature-settings: 'cv11', 'ss01';
+  font-family: 'Source Sans 3 Variable', 'Source Sans 3', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  accent-color: var(--crm-primary);
   line-height: 1.45;
 }
 
@@ -58,32 +65,32 @@
 }
 
 .dark [data-app="crm"] {
-  --crm-bg: #0C0A09;
-  --crm-surface: #0C0A09;
-  --crm-surface-2: #1C1917;
-  --crm-sidebar: #131110;
-  --crm-border: #292524;
-  --crm-border-strong: #3A3532;
-  --crm-text: #EDEBE9;
-  --crm-text-muted: #A8A29E;
-  --crm-text-subtle: #8A847F;
-  --crm-primary: #F5F5F4;
-  --crm-primary-contrast: #0C0A09;
-  --crm-primary-soft: #1C1917;
-  --crm-link: #8CC4F0;
-  --crm-accent: #F0A07A;
-  --crm-accent-soft: #312018;
+  --crm-bg: #050706;
+  --crm-surface: #050706;
+  --crm-surface-2: #141915;
+  --crm-sidebar: #0B0E0C;
+  --crm-border: #1E2420;
+  --crm-border-strong: #2E3630;
+  --crm-text: #ECE8DD;
+  --crm-text-muted: #A9A598;
+  --crm-text-subtle: #8E8A7E;
+  --crm-primary: #F3EEE4;
+  --crm-primary-contrast: #0B0F0C;
+  --crm-primary-soft: #151A16;
+  --crm-link: #F3EEE4;
+  --crm-accent: #E39A7F;
+  --crm-accent-soft: #2A1812;
 
-  --crm-status-clay: #F0A07A;
+  --crm-status-clay: #E39A7F;
   --crm-status-ochre: #E8C15A;
   --crm-status-leaf: #7FD1A0;
-  --crm-status-river: #8CC4F0;
+  --crm-status-river: #8CC9AE;
   --crm-status-dusk: #C4AEF2;
   --crm-status-berry: #F29BBE;
-  --crm-status-stone: #B8C0CC;
+  --crm-status-stone: #BCB7AA;
   --crm-status-ember: #FF9C8F;
   --crm-status-teal: #7BD8D6;
-  --crm-status-fg: #14161A;
+  --crm-status-fg: #0B0F0C;
 
   --crm-ok-bg: #12241A;
   --crm-ok-text: #8CE0AC;
@@ -392,9 +399,13 @@
 [data-app="crm"] a.crm-link,
 [data-app="crm"] .crm-link {
   color: var(--crm-link);
-  text-underline-offset: 2px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--crm-motion-ms) ease;
 }
-[data-app="crm"] .crm-link:hover { text-decoration: underline; }
+[data-app="crm"] .crm-link:hover { text-decoration-color: currentColor; }
 
 [data-app="crm"] .crm-icon-btn {
   display: inline-flex;
@@ -480,10 +491,12 @@
 [data-app="crm"] .crm-page-narrow { max-width: 64rem; }
 [data-app="crm"] .crm-page-wide { max-width: 90rem; }
 [data-app="crm"] .crm-h1 {
-  font-size: 1.375rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.25;
+  font-family: var(--crm-font-serif);
+  font-size: 1.75rem;
+  font-weight: 560;
+  letter-spacing: -0.018em;
+  line-height: 1.12;
+  text-wrap: balance;
 }
 [data-app="crm"] .crm-h2 {
   font-size: 0.9375rem;
@@ -491,11 +504,9 @@
   letter-spacing: -0.005em;
 }
 [data-app="crm"] .crm-label {
-  font-size: 0.6875rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--crm-text-subtle);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--crm-text);
 }
 [data-app="crm"] .crm-muted { color: var(--crm-text-muted); }
 
@@ -646,3 +657,22 @@
   [data-app="crm"] :is(button, a, select, [role="tab"]):is(.min-h-7, .min-h-8, .min-h-9, .min-h-10, .\!min-h-7, .\!min-h-8) { min-height: 2.75rem; }
   [data-app="crm"] :is(.crm-btn-ghost, .crm-icon-btn, .crm-tab) { min-height: 2.75rem; }
 }
+
+/* Overflowing tab strips fade at the trailing edge instead of being cut mid-word;
+ * the end padding keeps a non-overflowing last tab clear of the fade. */
+[data-app="crm"] .crm-tabs {
+  padding-inline-end: 2rem;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+/* Row-select checkboxes sit on the row's optical centre line. */
+[data-app="crm"] .crm-table td.crm-sticky-col > input[type="checkbox"] {
+  display: block;
+  margin: 0 auto;
+  vertical-align: middle;
+}
+
+/* Popovers get a soft ring plus lift rather than a hard border alone. */
+[data-app="crm"] { --crm-shadow-pop: 0 0 0 1px rgba(23, 33, 27, 0.06), 0 2px 4px rgba(23, 33, 27, 0.05), 0 12px 32px -6px rgba(23, 33, 27, 0.14); }
+.dark [data-app="crm"] { --crm-shadow-pop: 0 0 0 1px rgba(243, 238, 228, 0.09), 0 16px 40px -8px rgba(0, 0, 0, 0.7); }

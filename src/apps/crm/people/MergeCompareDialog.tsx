@@ -340,7 +340,7 @@ export function MergeCompareDialog({
               {/* Survivor vs Loser header cards */}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div className="rounded-lg border border-[var(--crm-ok-border)] bg-[var(--crm-ok-bg)] p-3.5 text-[var(--crm-ok-text)]">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide">
+                  <p className="text-xs font-semibold">
                     Keep — canonical person (<span className="crm-tabular" data-ux-random-id="true">rev {preview.survivor.rev}</span>)
                   </p>
                   <p className="mt-1 text-sm font-semibold text-[var(--crm-text)] break-words">
@@ -352,7 +352,7 @@ export function MergeCompareDialog({
                 </div>
 
                 <div className="rounded-lg border border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] p-3.5 text-[var(--crm-warn-text)]">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide">
+                  <p className="text-xs font-semibold">
                     Archive — merge into survivor (<span className="crm-tabular" data-ux-random-id="true">rev {preview.loser.rev}</span>)
                   </p>
                   <p className="mt-1 text-sm font-semibold text-[var(--crm-text)] break-words">
@@ -419,7 +419,7 @@ export function MergeCompareDialog({
 
               {/* Field comparisons */}
               <section className="space-y-2.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                <h3 className="text-xs font-semibold text-[var(--crm-text-muted)]">
                   Field resolution ({preview.fieldComparisons.length})
                 </h3>
                 {preview.fieldComparisons.length === 0 ? (
@@ -465,7 +465,7 @@ export function MergeCompareDialog({
                         </div>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <div className="rounded border border-[var(--crm-border)] bg-[var(--crm-surface)] p-2">
-                            <span className="block text-[10px] uppercase tracking-wide text-[var(--crm-text-muted)]">
+                            <span className="block text-xs text-[var(--crm-text-muted)]">
                               Canonical
                             </span>
                             <span className="mt-0.5 block break-words font-medium text-[var(--crm-text)]">
@@ -473,7 +473,7 @@ export function MergeCompareDialog({
                             </span>
                           </div>
                           <div className="rounded border border-[var(--crm-border)] bg-[var(--crm-surface)] p-2">
-                            <span className="block text-[10px] uppercase tracking-wide text-[var(--crm-text-muted)]">
+                            <span className="block text-xs text-[var(--crm-text-muted)]">
                               Archived
                             </span>
                             <span className="mt-0.5 block break-words font-medium text-[var(--crm-text)]">
@@ -490,7 +490,7 @@ export function MergeCompareDialog({
               {/* Endpoints plan */}
               {preview.endpointPlans.length > 0 && (
                 <section className="space-y-2.5">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                  <h3 className="text-xs font-semibold text-[var(--crm-text-muted)]">
                     Endpoints &amp; primary selection
                   </h3>
                   <ul className="space-y-2">
@@ -503,7 +503,7 @@ export function MergeCompareDialog({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <span className="font-semibold uppercase text-[var(--crm-text)]">{plan.kind}</span>
+                              <span className="inline-block font-semibold first-letter:uppercase text-[var(--crm-text)]">{plan.kind}</span>
                               <span className="ml-2 text-[var(--crm-text-muted)]">
                                 {plan.survivorEndpoints.length} canonical · {plan.loserEndpoints.length} archived
                                 {plan.collisionCount > 0 ? ` · ${plan.collisionCount} exact duplicate retired` : ''}
@@ -538,7 +538,7 @@ export function MergeCompareDialog({
 
               {/* Non-broadening consent preview */}
               <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--crm-text-muted)]">
                   <ShieldAlert size={13} aria-hidden="true" />
                   <span>Consent result (withdrawal never broadened)</span>
                 </h3>
@@ -583,7 +583,7 @@ export function MergeCompareDialog({
 
               {/* Reference counts */}
               <section className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                <h3 className="text-xs font-semibold text-[var(--crm-text-muted)]">
                   Linked data summary
                 </h3>
                 <div className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3 space-y-1.5">

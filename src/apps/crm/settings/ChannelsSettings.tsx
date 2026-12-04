@@ -1,3 +1,4 @@
+import { channelLabel } from '../../../../shared/crm/channelLabel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -495,8 +496,8 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold">{acc.label}</span>
-                      <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 text-[11px] font-semibold uppercase">
-                        {acc.channel} · {acc.provider}
+                      <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 inline-block text-xs font-medium first-letter:uppercase">
+                        {channelLabel(acc.channel)} · {acc.provider}
                       </span>
                       <span
                         className="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize"
@@ -601,8 +602,8 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold">{tpl.name}</span>
-                      <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 text-[11px] uppercase">
-                        {tpl.channel} · {tpl.language} · {tpl.category}
+                      <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 inline-block text-xs first-letter:uppercase">
+                        {channelLabel(tpl.channel)} · {tpl.language} · {tpl.category}
                       </span>
                       <span className="rounded-full border border-[var(--crm-border)] px-2.5 py-0.5 text-[11px] font-semibold capitalize">
                         {tpl.status}
@@ -719,8 +720,8 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
                           >
                             {d.conversationSubject || d.conversationId}
                           </Link>
-                          <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 text-[11px] uppercase">
-                            {d.channel}
+                          <span className="rounded bg-[var(--crm-surface-2)] px-2 py-0.5 inline-block text-xs first-letter:uppercase">
+                            {channelLabel(d.channel)}
                           </span>
                           <span className="rounded-full border border-[var(--crm-border)] px-2.5 py-0.5 text-[11px] font-semibold">
                             {d.status.replace('_', ' ')}

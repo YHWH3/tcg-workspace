@@ -27,6 +27,7 @@ import { useStore } from '../../core/store';
 import { Button, Dialog, Field, Input, Sheet } from '../../core/ui';
 import { cn } from '../../core/utils';
 import { adminApi, isReauthRequired } from './api';
+import '../brand/commonGround.css';
 import { AiMcpSection, ConnectedAppsSection, IntegrationsSection } from './sections/AppsIntegrationsSection';
 import { AuditSection, BackupRecoverySection, HealthSection, OrgSettingsSection } from './sections/AuditHealthOrgRecoverySection';
 import { OverviewSection } from './sections/OverviewSection';
@@ -139,7 +140,7 @@ export default function AdminShell() {
 
   if (!isAuthorized) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-6 dark:bg-neutral-950">
+      <div data-app="admin" className="flex min-h-screen items-center justify-center bg-neutral-50 p-6 dark:bg-neutral-950">
         <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 text-center shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
           <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-neutral-900">
             <ShieldCheck size={20} />
@@ -224,7 +225,7 @@ export default function AdminShell() {
         refreshReauth,
       }}
     >
-      <div className="vv-fit flex min-h-screen bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
+      <div data-app="admin" className="vv-fit flex min-h-screen bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
         {!mobile && (
           <aside className="w-60 shrink-0 border-r border-neutral-200/80 dark:border-neutral-800">
             {navContent()}

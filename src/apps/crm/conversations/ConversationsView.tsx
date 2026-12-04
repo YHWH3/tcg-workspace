@@ -1,3 +1,4 @@
+import { channelLabel } from '../../../../shared/crm/channelLabel';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
@@ -1068,12 +1069,6 @@ const FILTER_LABELS: Record<ConversationFilter, string> = {
   snoozed: 'Snoozed',
   closed: 'Closed',
 };
-
-function channelLabel(c: string): string {
-  if (c === 'in_person') return 'In person';
-  if (c === 'whatsapp') return 'WhatsApp';
-  return c.charAt(0).toUpperCase() + c.slice(1).replace('_', ' ');
-}
 
 function ChannelIcon({ channel }: { channel: string }) {
   const Icon = channel === 'email' ? Mail : channel === 'call' ? Phone : channel === 'in_person' ? Users : MessageSquare;

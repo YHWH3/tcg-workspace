@@ -399,7 +399,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
         </ul>
         <div className="hidden overflow-x-auto rounded-xl border border-[var(--crm-border)] md:block" role="region" aria-label="Bookings table" tabIndex={0}>
           <table className="w-full text-left text-sm">
-            <thead className="bg-[var(--crm-bg)] text-xs uppercase tracking-wide text-[var(--crm-text-muted)]">
+            <thead className="bg-[var(--crm-bg)] text-xs font-medium text-[var(--crm-text-muted)]">
               <tr>
                 <th scope="col" className="px-3 py-2">Lead</th>
                 <th scope="col" className="px-3 py-2">Reference</th>
@@ -593,7 +593,7 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
       </p>
       <div className="overflow-x-auto" role="region" aria-label="Money by currency" tabIndex={0}>
         <table className="w-full text-left text-sm">
-          <thead className="text-xs uppercase tracking-wide text-[var(--crm-text-muted)]">
+          <thead className="text-xs font-medium text-[var(--crm-text-muted)]">
             <tr>
               <th scope="col" className="py-1 pr-3">Currency</th>
               <th scope="col" className="py-1 pr-3">Agreed</th>
@@ -632,7 +632,7 @@ function MoneyPanel({ report }: { report: ExtEventReportResponse }) {
       <h3 className="text-sm font-semibold">Money moved, all bookings (original currency, before fees and settlement)</h3>
       <div className="overflow-x-auto" role="region" aria-label="Money moved by currency" tabIndex={0}>
         <table className="w-full text-left text-sm">
-          <thead className="text-xs uppercase tracking-wide text-[var(--crm-text-muted)]">
+          <thead className="text-xs font-medium text-[var(--crm-text-muted)]">
             <tr>
               <th scope="col" className="py-1 pr-3">Currency</th>
               <th scope="col" className="py-1 pr-3">Captured online</th>

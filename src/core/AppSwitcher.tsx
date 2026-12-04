@@ -189,8 +189,8 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
           className={cn(
             'flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-md text-[11px] font-bold',
             current === 'crm'
-              ? 'bg-[var(--crm-primary)] text-white dark:text-[#14161A]'
-              : 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900',
+              ? 'cg-mark bg-[var(--crm-primary)] text-white dark:text-[#14161A]'
+              : 'cg-mark bg-neutral-900 text-white dark:bg-white dark:text-neutral-900',
           )}
         >
           {currentMonogram}
@@ -281,7 +281,7 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
                             className={cn(
                               'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium',
                               current === 'crm'
-                                ? 'bg-[var(--crm-primary)] text-white dark:text-[#14161A]'
+                                ? 'cg-mark bg-[var(--crm-primary)] text-white dark:text-[#14161A]'
                                 : 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900',
                             )}
                           >

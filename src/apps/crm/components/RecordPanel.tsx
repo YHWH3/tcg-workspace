@@ -905,7 +905,7 @@ export function RecordPanel({
           </div>
         ) : tab === 'affiliations' ? (
           <div className="space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-text-muted)] flex items-center gap-1.5">
+            <h3 className="text-xs font-semibold text-[var(--crm-text-muted)] flex items-center gap-1.5">
               <Users size={13} aria-hidden="true" />
               <span>{entityKind === 'person' ? 'Organisations' : 'Affiliated people'}</span>
             </h3>
@@ -1029,7 +1029,7 @@ export function RecordPanel({
                       className="border-t border-[var(--crm-border)] pt-3 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--crm-text-muted)]">
+                        <span className="rounded-full bg-[var(--crm-surface-2)] px-2 py-0.5 inline-block text-xs font-medium first-letter:uppercase text-[var(--crm-text-muted)]">
                           {item.kind.replace(/_/g, ' ')}
                         </span>
                         <time
