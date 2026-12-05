@@ -4,6 +4,8 @@ Welcome to **The Common Ground Workspace & CRM**. This guide is for everyday tea
 
 > **Security note:** This guide contains no passwords, secrets, or personal data. Never share your password in chat or email.
 
+> **Illustrated guides:** [The TCG Handbook](https://claude.ai/artifact/S5ny5HDoeapTSgXfyey9sb) covers Workspace, CRM, website forms, payments and email step by step with screenshots for computer, tablet and phone. [Using the TCG CRM](https://claude.ai/artifact/7UwjiZ5cGwVSQ8aBs7pz9P) covers every CRM screen. Both are private until the owner shares them.
+
 ---
 
 ## 1. Getting Started & Account Security
@@ -19,9 +21,10 @@ Welcome to **The Common Ground Workspace & CRM**. This guide is for everyday tea
 2. Enter your current password and a strong new password (at least 12 characters with mixed uppercase/lowercase letters and a number).
 3. Saving your new password immediately signs out any other browsers or devices for safety.
 
-### Optional two-factor authentication (Authenticator App)
-- You can optionally protect your account with any standard TOTP authenticator app (Apple Passwords, 1Password, Bitwarden, Google Authenticator, or Authy).
-- Save your one-time recovery codes in your personal password manager when you enable two-factor sign-in.
+### Two-step sign-in (authenticator app)
+- Two-step sign-in is set up by an administrator in **Admin Center → Authentication and security**; there is no self-service switch in personal Settings. Ask the owner if you would like it on your account.
+- Once it is on, sign-in also asks for a code from a standard TOTP authenticator app (Apple Passwords, 1Password, Bitwarden, Google Authenticator, or Authy).
+- Keep any one-time recovery codes in your personal password manager, never in chat, email or shared documents.
 
 ---
 
