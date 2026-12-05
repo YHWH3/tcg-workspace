@@ -145,7 +145,7 @@ Delete its entry from `modules` in `src/modules/index.ts` — nav, routes, sideb
 
 ## Cross-phase invariants (from the 2026-10 audit — see `docs/reviews/cross-phase-audit.md`)
 
-- **Server-only tables, not collections.** `workspace_settings`, `notifications`, `approvals`, `form_tokens`, `form_submissions`, `website_ingest`, `rate_limits`, `event_outbox`, `date_index`, `reminder_sent`, `automation_runs`, `changesets`/`changeset_items`, `undo_*`, `mcp_requests`, `mcp_write_jobs`, `search_documents`/`search_fts`/`search_dirty` are D1 tables read through authenticated endpoints. Never add them to `COLLECTIONS`.
+- **Server-only tables, not collections.** `workspace_settings`, `notifications`, `approvals`, `form_tokens`, `form_submissions`, `website_ingest`, `rate_limits`, `event_outbox`, `date_index`, `reminder_sent`, `automation_runs`, `changesets`/`changeset_items`, `undo_*`, `mcp_requests`, `mcp_write_jobs`, `search_documents`/`search_fts`/`search_dirty`, `guide_progress` are D1 tables read through authenticated endpoints. Never add them to `COLLECTIONS`.
 - **Client input is untrusted.** Timestamps are bounded (`shared/clock.ts`: server clamps to now+60 s, client refuses to observe larger); record size is bounded (`record_too_large`); a MIME string, SVG bytes and `kind` are attacker-chosen.
 - **One serving policy.** Stored files are served only through `servedFile()`/`servedFileHeaders()` (`worker/files.ts`); object URLs are created only through `renderableBlob()` (`src/core/renderable.ts`). Never emit an uploader-supplied `Content-Type`.
 - **A policy refusal is item-wise.** Anything that can reject a write must be a pre-check in `applyChanges` returning a `rejectedItems` reason; a SQL guard that aborts the batch is only a race backstop (`gateTransition` is the single gate predicate).
@@ -352,6 +352,31 @@ include auth renewal and the final credential fence; SQL work is separate.
 Do not add a scheduler journal or rerun action by silently changing existing
 recovery budgets/rotation. Full phase certification remains required; incremental
 presentation changes run their affected feature checks per TESTING-SCOPE-AUDIT.md.
+
+
+## Guided course
+
+In-app product tour and course page (`/guide`). Progress model: `shared/guide.ts`
+(pure; step ids, per-chapter `run` epochs so Restart beats stale completions,
+commutative merge, client times clamped to `MAX_FUTURE_SKEW_MS`). Server-only
+`guide_progress` (migration 0064) via `worker/guide.ts` (`GET/PUT
+/api/guide/progress`, version CAS, ≤12 binding calls). Client: `src/core/tour/`
+(`progress.ts` account-keyed local mirror, `engine.ts`, lazily loaded
+`TourLayer.tsx`/`course.ts`, `TourHost.tsx` welcome/section prompts,
+`GuideHub.tsx`). Chapter content is plain data in `src/core/tour/chapters/`
+and never imports app modules; CRM and Admin shells import only from core, so
+no file outside the CRM app names its folder (`tests/crm-isolation.test.ts`).
+- Point steps at stable `data-tour` anchors, aria-labels, or `text:<css>|<exact
+  label>` (`text^:` = starts with). Route tokens: `@board:<templateDbKey>`,
+  `@record:<key>`, `@page:<title>|*`, `@moodboard:*`; never internal ids.
+- Overlays mark the tour layer `data-overlay-exempt` (never inerted, keys
+  ignored by sheet traps); shell shortcuts ignore events from `[data-tour-layer]`.
+- A phone step needs `compactOpen`/`compactTarget` or `only` when its target is
+  sidebar-only. `tests/guide-chapters.test.ts` checks ids, text and that every
+  target exists; `node scripts/verify-guide.mjs` (seeded demo `--serve`) plays
+  every step per browser/layout and fails on unexpected missing highlights.
+- Teaching text states only verified facts (what is on/off) and must match
+  `docs/guide` and the Handbook; no internal ids, addresses or secrets.
 
 ## Phase 13 history
 

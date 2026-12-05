@@ -30,6 +30,8 @@ import { revokeAllGrants } from './ratelimit';
 import { pokeLive } from './sync';
 import { generateTemporaryPassword } from './totp';
 import { readSecretBinding } from './crm/adapters/types';
+import { websiteAuthority, websiteIntakeHealth } from './websiteAuthority';
+import { ingestConfigured } from './websiteIngest';
 
 type AdminCtx = Context<{
   Bindings: Env;
@@ -1728,7 +1730,7 @@ adminCenterApi.delete('/connected-apps/:grantId', async (c) => {
 
 adminCenterApi.get('/integrations', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const [zohoAcc, rebirthSrc, rebirthCount, quarantineCount, webIngestCount, webhookState, merchantPayments, zohoCounts] = await Promise.all([
+  const [zohoAcc, rebirthSrc, rebirthCount, quarantineCount, webIngestCount, webhookState, merchantPayments, zohoCounts, websiteGrant] = await Promise.all([
     c.env.DB
       .prepare(`SELECT id, external_id, mode, active, secret_name, health_state, poll_cursor, last_poll_at, last_error FROM crm_channel_accounts WHERE provider = 'email_zoho' LIMIT 1`)
       .first<{
@@ -1749,7 +1751,7 @@ adminCenterApi.get('/integrations', async (c) => {
       .catch(() => null),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_ext_bookings`).first<{ n: number }>().catch(() => ({ n: 0 })),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_ext_quarantine`).first<{ n: number }>().catch(() => ({ n: 0 })),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n, MAX(received_at) AS last_at FROM website_ingest`).first<{ n: number; last_at: number | null }>().catch(() => ({ n: 0, last_at: null })),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n, MAX(updated_at) AS last_at FROM website_ingest WHERE state = 'accepted'`).first<{ n: number; last_at: number | null }>().catch(() => ({ n: 0, last_at: null })),
     c.env.DB
       .prepare(`SELECT account_id, enabled_since, last_received_at, last_applied_at, last_event_name, applied_count, duplicate_count, conflict_count FROM crm_merchant_webhook_state WHERE mode = 'live' LIMIT 1`)
       .first<{
@@ -1774,19 +1776,22 @@ adminCenterApi.get('/integrations', async (c) => {
       )
       .first<{ in_cnt: number | null; out_cnt: number | null; oldest_in: number | null }>()
       .catch(() => ({ in_cnt: 0, out_cnt: 0, oldest_in: null })),
+    // The same authority check the intake route runs: a switched-on flag is not proof forms can be filed.
+    websiteAuthority(c.env).catch(() => null),
   ]);
+  const website = websiteIntakeHealth(ingestConfigured(c.env), !!websiteGrant);
 
   const integrations: AdminIntegrationDto[] = [
     {
       id: 'website',
       name: 'The Common Ground Website & Form Relay',
       category: 'website',
-      status: c.env.WEBSITE_INGEST_ENABLED === 'true' || c.env.WEBSITE_INGEST_ENABLED === '1' ? 'connected' : 'disabled',
+      status: website.status,
       connectedAccount: 'thecommongroundindia@gmail.com (tcg-form-relay)',
       purpose: 'Signed delivery of website contact, volunteer, internship, collaboration, and patron enquiries into Website inbox.',
       syncDirection: 'Inbound push (HMAC-SHA256 + 1-minute retry sweep)',
       lastActivityAt: webIngestCount?.last_at ?? null,
-      lastError: null,
+      lastError: website.lastError,
       historicalCoverage: 'Live signed intake active since 4 Dec 2026; 8/8 genuine pre-cutover website enquiries (Oct–Dec 2026) recovered from Zoho Mail.',
       grantedPermissions: 'Write Website inbox & People matches via owner-sponsored website_ingest_grant (space-core).',
       credentialBindings: [{ name: 'WEBSITE_INGEST_SECRET', bound: Boolean(readSecretBinding(c.env, 'WEBSITE_INGEST_SECRET')) }],

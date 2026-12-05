@@ -250,5 +250,9 @@
   {
     "name": "0063_admin_center.sql",
     "sha256": "214a339ee7d2f547ca8c4d6005e373bea12a2804847e2131c8da09b596db92bf"
+  },
+  {
+    "name": "0064_guide_progress.sql",
+    "sha256": "17aff8b0e7ea8b48dd6fba9dc1011cb921f4a4df901f97d6763e88b1e7336274"
   }
 ]

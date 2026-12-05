@@ -6,6 +6,7 @@ import { authStore } from './auth';
 import { LAST_APP_STORAGE_KEY, useCrmStatus } from './crmStatus';
 import { placePopover } from './popoverPosition';
 import { useStore } from './store';
+import { registerTourSurface } from './tour/surfaces';
 import { cn } from './utils';
 
 interface AppSwitcherProps {
@@ -72,6 +73,16 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
   const menuId = useId();
 
   const showSwitcher = visibleApps.length > 1;
+  // Opened by the guided course: keep focus on the step card instead of the menu.
+  const openedByTour = useRef(false);
+  useEffect(
+    () =>
+      registerTourSurface('app-switcher', {
+        open: () => { openedByTour.current = true; setOpen(true); },
+        close: () => { openedByTour.current = false; setOpen(false); },
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!showSwitcher && open) {
@@ -100,10 +111,12 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      if ((target as Element).closest?.('[data-tour-layer]')) return;
       setOpen(false);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as Element | null)?.closest?.('[data-tour-layer]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -127,6 +140,7 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
   useLayoutEffect(() => {
     if (!open || !pos) return;
     const raf = requestAnimationFrame(() => {
+      if (openedByTour.current) return;
       itemRefs.current[focusIndex]?.focus();
     });
     return () => cancelAnimationFrame(raf);
@@ -214,6 +228,7 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
           <div data-app={current === 'crm' ? 'crm' : undefined}>
             <div
               ref={menuRef}
+              data-tour="app-switcher-menu"
               id={menuId}
               role="menu"
               aria-label="Switch application"

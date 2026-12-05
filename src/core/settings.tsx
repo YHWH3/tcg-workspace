@@ -38,7 +38,7 @@ interface InviteRow {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-2xl border border-neutral-200/80 bg-white dark:border-neutral-800 dark:bg-neutral-900/50">
+    <section data-tour={`settings:${title.split(' ·')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-')}`} className="rounded-2xl border border-neutral-200/80 bg-white dark:border-neutral-800 dark:bg-neutral-900/50">
       <h2 className="border-b border-neutral-100 px-5 py-3 text-xs font-semibold tracking-wide text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400">{title}</h2>
       <div className="p-5">{children}</div>
     </section>

@@ -151,7 +151,7 @@ export function DatabasePage({ recordId: propRecordId }: { recordId?: string }) 
             compact
           />
           <MoveSpaceButton root={board}/>
-          <Button size="sm" onClick={() => void createRecord(board.id, {}).then((id) => navigate(view?.id ? `/boards/${board.id}/views/${view.id}/records/${id}` : `/boards/${board.id}/tasks/${id}`))}>
+          <Button size="sm" data-tour="db-new" onClick={() => void createRecord(board.id, {}).then((id) => navigate(view?.id ? `/boards/${board.id}/views/${view.id}/records/${id}` : `/boards/${board.id}/tasks/${id}`))}>
             <Plus size={14} /> New {noun.toLowerCase()}
           </Button>
           <Popover
@@ -526,7 +526,7 @@ function ViewToolbar({ board, view, noun }: { board: BoardRow; view: ViewRow; no
         adaptive
         label="Filters"
         trigger={
-          <button className={cn('flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors', filters.length ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400' : 'text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800')} style={{ minHeight: 32 }} aria-label={filterLabel}>
+          <button data-tour="db-filter" className={cn('flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors', filters.length ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400' : 'text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800')} style={{ minHeight: 32 }} aria-label={filterLabel}>
             <Filter size={12} /> <span className="hidden sm:inline">{filterLabel}</span>
           </button>
         }
@@ -546,7 +546,7 @@ function ViewToolbar({ board, view, noun }: { board: BoardRow; view: ViewRow; no
       <Popover
         align="right"
         trigger={
-          <button className={cn('flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors', sorts.length ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400' : 'text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800')} style={{ minHeight: 32 }} aria-label={sortLabel}>
+          <button data-tour="db-sort" className={cn('flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors', sorts.length ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400' : 'text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800')} style={{ minHeight: 32 }} aria-label={sortLabel}>
             <ArrowUpDown size={12} /> <span className="hidden sm:inline">{sortLabel}</span>
           </button>
         }

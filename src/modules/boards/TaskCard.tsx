@@ -33,6 +33,7 @@ export function TaskCard({ task, board, overlay, hasMenu }: { task: TaskRow; boa
 
   return (
     <div
+      data-tour="record-card"
       onClick={open}
       className={cn(
         'group cursor-pointer overflow-hidden rounded-xl border border-neutral-200/80 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900',
