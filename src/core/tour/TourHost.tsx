@@ -15,11 +15,18 @@ const QUIET = [/^\/capture/, /^\/guide/, /^\/ai\/chat/, /^\/admin\/security/];
 // `/` redirects to the first page, so a page route counts as the Workspace home.
 const isHome = (p: string) => p === '/' || /^\/pages\/[^/]+$/.test(p) || /^\/crm\/?$/.test(p) || /^\/admin\/?$/.test(p);
 
+const OPEN_SURFACES = '[aria-modal="true"],[role="dialog"],[role="menu"],[role="listbox"],[role="alertdialog"]';
+
 function busy(): boolean {
-  // Never interrupt: an open dialog/sheet, a focused text field, or an active upload/recording.
-  if (document.querySelector('[aria-modal="true"]')) return true;
+  // Never interrupt: any open dialog, sheet, popover or menu (not just modal ones),
+  // a focused text field, or a select being used.
+  for (const el of document.querySelectorAll<HTMLElement>(OPEN_SURFACES)) {
+    if (el.closest('[data-tour-layer]')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return true;
+  }
   const a = document.activeElement as HTMLElement | null;
-  return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
+  return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
 }
 
 /**
@@ -35,18 +42,31 @@ export function TourHost() {
   const compact = useIsMobile();
   const [ready, setReady] = useState(false);
 
-  // Prompts wait a moment after each navigation and only appear when the reader is not busy.
-  useEffect(() => {
-    setReady(false);
-    const t = setTimeout(() => setReady(true), 2500);
-    return () => clearTimeout(t);
-  }, [location.pathname]);
+  // Prompts appear only after the reader has paused (no clicks, keys or
+  // navigation for a moment), and vanish at once if a menu, popover or
+  // dialog opens or a field takes focus, so they never cover work in hand.
   const [, force] = useState(0);
   useEffect(() => {
-    if (!ready) return;
-    const i = setInterval(() => force((n) => n + 1), 1500);
-    return () => clearInterval(i);
-  }, [ready]);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const idleAgain = () => { setReady(false); clearTimeout(t); t = setTimeout(() => setReady(true), 2500); };
+    const recheck = () => force((n) => n + 1);
+    const onInput = (e: Event) => { if (!(e.target as Element | null)?.closest?.('[data-tour-layer]')) idleAgain(); };
+    idleAgain();
+    window.addEventListener('pointerdown', onInput, true);
+    window.addEventListener('keydown', onInput, true);
+    document.addEventListener('focusin', recheck, true);
+    document.addEventListener('focusout', recheck, true);
+    const mo = new MutationObserver(recheck);
+    mo.observe(document.body, { childList: true });
+    const i = setInterval(recheck, 1500);
+    return () => {
+      clearTimeout(t); clearInterval(i); mo.disconnect();
+      window.removeEventListener('pointerdown', onInput, true);
+      window.removeEventListener('keydown', onInput, true);
+      document.removeEventListener('focusin', recheck, true);
+      document.removeEventListener('focusout', recheck, true);
+    };
+  }, [location.pathname]);
 
   // Opted-in readers get section offers, which need chapter metadata.
   useEffect(() => { if (progress.welcome === 'started' && !chapters) void loadCourse(); }, [progress.welcome, chapters]);
