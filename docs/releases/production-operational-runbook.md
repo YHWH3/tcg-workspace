@@ -62,6 +62,8 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
    - Displays `Signed merchant webhooks: Configured (push-only observation) · acc_U5IAPwIw2cJdKE`, `Applied`, `Duplicates skipped`, `Conflicting event IDs flagged` (`conflictCount` / `crm_merchant_webhook_conflicts`), `Last applied` timestamp + event name (or `No deliveries received yet`), and per-stream CSV scan checkpoints (`History starts`, `Scanned through`, `Last successful sync`, `Sync error`).
 4. **Website Form Relay (`tcg-form-relay /health` & `tcg-patrons.relay_deliveries`):**
    - `/health` returns HTTP `200`; failed forwards retry automatically every minute via `relay_deliveries`.
+   - `/health` only proves the relay is up. Workspace intake also needs `GET /api/admin/website-ingest` → `available: true`; it is false (and every forward gets HTTP `503 ingest_authority_unavailable`) when the grant's Website inbox or People database is archived, deleted or outside the grant's space.
+   - **Incident 4–6 Dec 2026:** the cutover archived `board-website-people` in favour of the Operating Pack People database (`inst_3627ac373ec00f16`) without repointing the grant, so forms reached contact@ only. Fixed 6 Dec via `PUT /api/admin/website-ingest {spaceId:'space-core', peopleId:'inst_3627ac373ec00f16'}` (grant version 2). The two held deliveries were replayed (`relay_deliveries` → pending, attempts 0) and were accepted on the first attempt. Before archiving or replacing either destination, repoint the grant first.
 
 ---
 
