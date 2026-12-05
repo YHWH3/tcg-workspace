@@ -128,6 +128,7 @@ function Column({ board, col, tasks }: { board: BoardRow; col: BoardColumn; task
   return (
     <section
       ref={setNodeRef}
+      data-tour="board-column"
       aria-label={col.name}
       className={cn('flex w-64 shrink-0 snap-start flex-col rounded-xl bg-neutral-50 p-2 transition-colors sm:w-72 dark:bg-neutral-900/60', isOver && 'ring-2 ring-blue-400/50')}
     >

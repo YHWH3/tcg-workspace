@@ -104,7 +104,7 @@ export function GroupBoard({ board, view, records }: { board: BoardRow; view: Vi
 function GroupColumn({ board, view, group, groups, onAdd, onMove }: { board: BoardRow; view: ViewRow; group: Group; groups: Group[]; onAdd: () => void; onMove: (r: TaskRow, k: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: `g:${group.key}` });
   return (
-    <div className="flex w-64 shrink-0 flex-col">
+    <div data-tour="board-column" className="flex w-64 shrink-0 flex-col">
       <h2 className="mb-1.5 flex min-w-0 items-center gap-2 px-1.5 text-sm">
         <span className="min-w-0 break-words rounded-md bg-neutral-100 px-2 py-1 font-semibold text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200 [overflow-wrap:anywhere]"
           style={fieldOptionStyle(group.color || '#737373')}>{group.label}</span>
@@ -137,7 +137,7 @@ function GroupCard({ board, view, rec, groups, onMove }: { board: BoardRow; view
   const visible = (view.config?.visible?.length ? view.config.visible : []).filter((k) => k !== 'title' && !k.startsWith('rel_')).slice(0, 3);
   const cur = groups.find((g) => g.rows.some((x) => x.id === rec.id))?.key ?? '';
   return (
-    <div ref={setNodeRef} onPointerDown={(e) => listeners?.onPointerDown?.(e)} role="group" aria-label={recordTitle(rec)} className={cn('group rounded-xl border border-neutral-200/70 bg-white p-3 text-sm shadow-sm dark:border-neutral-800 dark:bg-neutral-900', isDragging && 'opacity-40')}>
+    <div ref={setNodeRef} data-tour="record-card" onPointerDown={(e) => listeners?.onPointerDown?.(e)} role="group" aria-label={recordTitle(rec)} className={cn('group rounded-xl border border-neutral-200/70 bg-white p-3 text-sm shadow-sm dark:border-neutral-800 dark:bg-neutral-900', isDragging && 'opacity-40')}>
       <div className="flex items-start gap-1">
         <button className="min-h-11 min-w-0 flex-1 text-left" onClick={() => navigate(`/boards/${board.id}/views/${view.id}/records/${rec.id}`)}>
           <span className="block break-words font-medium [overflow-wrap:anywhere]">{renderPlain(recordTitle(rec), resolve)}</span>

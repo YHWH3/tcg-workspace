@@ -20,6 +20,7 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  GraduationCap,
   RefreshCw,
   Search,
   Settings,
@@ -42,6 +43,8 @@ import { cn } from '../../core/utils';
 import { CrmRoutes } from './routes';
 import '../brand/commonGround.css';
 import './crm.css';
+import { TourHost } from '../../core/tour/TourHost';
+import { registerTourSurface } from '../../core/tour/surfaces';
 
 function CrmThemeControls({ compact = false }: { compact?: boolean }) {
   const [theme, setTheme] = useTheme();
@@ -113,6 +116,7 @@ function CrmNavLink({
     <NavLink
       to={item.to}
       end={item.end}
+      data-tour={`crm-nav:${item.to}`}
       title={compact ? item.label : undefined}
       className={({ isActive }) =>
         cn(
@@ -169,6 +173,7 @@ export default function CrmShell() {
   const { pathname } = useLocation();
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => registerTourSurface('crm-more', { open: () => setMoreOpen(true), close: () => setMoreOpen(false) }), []);
 
   // Presence path privacy (SC-9): never broadcast /crm/* paths over LiveRoom while
   // Workspace permissions may be off.
@@ -415,10 +420,11 @@ export default function CrmShell() {
               compactRail ? 'w-[56px]' : 'w-60',
             )}
           >
-            <div className={cn('flex items-center gap-1 pb-1 pt-3', compactRail ? 'flex-col px-2' : 'justify-between pl-3 pr-2')}>
+            <div data-tour="crm-app-switcher" className={cn('flex items-center gap-1 pb-1 pt-3', compactRail ? 'flex-col px-2' : 'justify-between pl-3 pr-2')}>
               <AppSwitcher current="crm" compact={compactRail} />
               <button
                 type="button"
+                data-tour="crm-collapse"
                 onClick={() => setRailCollapsed((v) => !v)}
                 aria-label={compactRail ? 'Expand sidebar' : 'Collapse sidebar'}
                 aria-expanded={!compactRail}
@@ -431,6 +437,7 @@ export default function CrmShell() {
             <div className={cn('py-2', compactRail ? 'px-2' : 'px-2')}>
               <button
                 type="button"
+                data-tour="crm-search"
                 onClick={() => paletteStore.set(true)}
                 aria-label={compactRail ? 'Search' : undefined}
                 aria-keyshortcuts="Meta+K Control+K"
@@ -471,6 +478,11 @@ export default function CrmShell() {
 
             <div className="flex flex-col gap-1 border-t border-[var(--crm-border)] p-2">
               <CrmNavLink item={settingsItem} compact={compactRail} />
+              <Link to="/guide" data-tour="guide-link" title={compactRail ? 'Guided course' : undefined} className={cn('crm-nav-item', compactRail && 'justify-center px-0')}>
+                <GraduationCap size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <span className={compactRail ? 'sr-only' : 'truncate'}>Guided course</span>
+              </Link>
+              <div data-tour="crm-theme">
               {compactRail ? (
                 <div className="flex justify-center">
                   <CrmThemeControls compact />
@@ -478,6 +490,7 @@ export default function CrmShell() {
               ) : (
                 <CrmThemeControls />
               )}
+              </div>
             </div>
           </aside>
         )}
@@ -485,18 +498,18 @@ export default function CrmShell() {
         <div className="flex min-w-0 flex-1 flex-col">
           {layout === 'compact' ? (
             <header className="pt-safe flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-3 py-1">
-              <AppSwitcher current="crm" className="min-w-0" />
+              <div data-tour="crm-app-switcher" className="min-w-0"><AppSwitcher current="crm" className="min-w-0" /></div>
               <div className="flex shrink-0 items-center gap-1">
-                <button type="button" aria-label="Search" onClick={() => paletteStore.set(true)} className="crm-icon-btn">
+                <button type="button" aria-label="Search" data-tour="crm-search" onClick={() => paletteStore.set(true)} className="crm-icon-btn">
                   <Search size={17} aria-hidden="true" />
                 </button>
-                <CrmThemeControls compact />
+                <span data-tour="crm-theme"><CrmThemeControls compact /></span>
                 {user && <Avatar name={user.name} color={user.color} size={28} />}
               </div>
             </header>
           ) : (
             <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-5">
-              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
+              <nav aria-label="Breadcrumb" data-tour="crm-breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
                 <Link to="/crm" className="text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]">CRM</Link>
                 <span aria-hidden="true" className="text-[var(--crm-text-subtle)]">/</span>
                 <span aria-current="page" className="truncate font-medium">{routeLabel}</span>
@@ -543,6 +556,7 @@ export default function CrmShell() {
           {layout === 'compact' && (
             <nav
               aria-label="CRM navigation"
+              data-tour="crm-tab-bar"
               className="pb-safe flex shrink-0 items-stretch border-t border-[var(--crm-border)] bg-[var(--crm-surface)]"
             >
               {compactNavItems.map((item) => {
@@ -552,6 +566,7 @@ export default function CrmShell() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    data-tour={`crm-tab:${item.to}`}
                     className={({ isActive }) =>
                       cn(
                         'flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium transition-colors',
@@ -569,6 +584,7 @@ export default function CrmShell() {
               <button
                 type="button"
                 aria-label="More CRM sections"
+                data-tour="crm-more"
                 onClick={() => setMoreOpen(true)}
                 className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium text-[var(--crm-text-muted)]"
               >
@@ -578,6 +594,7 @@ export default function CrmShell() {
             </nav>
           )}
           <CommandPalette />
+          <TourHost />
           {moreOpen && (
             <Sheet side="bottom" onClose={() => setMoreOpen(false)} label="More CRM sections">
               <div data-app="crm" className="max-h-[75vh] space-y-1 overflow-y-auto bg-[var(--crm-surface)] p-4 text-[var(--crm-text)]">
@@ -593,6 +610,7 @@ export default function CrmShell() {
                           <Link
                             key={item.to}
                             to={item.to}
+                            data-tour={`crm-more:${item.to}`}
                             onClick={() => setMoreOpen(false)}
                             className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-[var(--crm-surface-2)]"
                           >
@@ -604,6 +622,10 @@ export default function CrmShell() {
                     </div>
                   ),
                 )}
+                <Link to="/guide" data-tour="guide-link" onClick={() => setMoreOpen(false)} className="mt-3 flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-[var(--crm-surface-2)]">
+                  <GraduationCap size={16} strokeWidth={1.8} aria-hidden="true" />
+                  <span>Guided course</span>
+                </Link>
               </div>
             </Sheet>
           )}

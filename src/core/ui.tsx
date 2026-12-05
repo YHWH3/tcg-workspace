@@ -34,7 +34,8 @@ function applyInert(): void {
   const top = [...layerStack].reverse().find((l) => l.portal)?.portal;
   if (!top) return;
   for (const child of Array.from(document.body.children)) {
-    if (child !== top && !child.hasAttribute('inert')) {
+    // The guided-course layer must stay usable above sheets the tour itself opens.
+    if (child !== top && !child.hasAttribute('inert') && !child.hasAttribute('data-overlay-exempt')) {
       child.setAttribute('inert', '');
       inerted.push(child);
     }
@@ -349,6 +350,8 @@ function Overlay({
     };
     (surface?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0] ?? surface)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // Keys pressed inside an exempt layer (the guided-course card) belong to it.
+      if ((e.target as Element | null)?.closest?.('[data-overlay-exempt]')) return;
       if (e.key === 'Escape') {
         if (isTopLayer(layer.id)) {
           e.preventDefault();

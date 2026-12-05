@@ -5,7 +5,9 @@ import {WorkspaceDateNotice} from './WorkspaceSettingsPanel';
 import {SpaceSwitcher} from './SpaceHome';
 import { useEffect, useState } from 'react';
 import { matchPath, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { Search, Settings, ShieldCheck, LogOut, Moon, Sun, Monitor, CloudOff, RefreshCw, Check, AlertTriangle, PanelLeft, Plus, Camera, X, Sparkles } from 'lucide-react';
+import { Search, Settings, ShieldCheck, LogOut, Moon, Sun, Monitor, CloudOff, RefreshCw, Check, AlertTriangle, PanelLeft, Plus, Camera, X, Sparkles, GraduationCap } from 'lucide-react';
+import { TourHost } from './tour/TourHost';
+import { registerTourSurface } from './tour/surfaces';
 import { toastStore } from './files';
 import { modules } from '../modules';
 import type { AppModule } from '../modules/types';
@@ -185,6 +187,7 @@ function UserMenu() {
                   ? [{ label: 'Admin Center', icon: ShieldCheck, onClick: () => navigate('/admin') }]
                   : []),
                 { label: 'Settings', icon: Settings, onClick: () => navigate('/settings') },
+                { label: 'Guided course', icon: GraduationCap, onClick: () => navigate('/guide') },
                 'divider',
                 { label: 'Sign out', icon: LogOut, onClick: () => void trySignOut() },
               ]}
@@ -218,6 +221,7 @@ function TabLink({ item }: { item: NonNullable<AppModule['navItem']> }) {
     <NavLink
       to={item.path}
       end={item.path === '/'}
+      data-tour={`tab:${item.path}`}
       className={({ isActive }) =>
         cn('flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] transition-colors', isActive ? 'text-neutral-900 dark:text-white' : 'text-neutral-500 dark:text-neutral-400')
       }
@@ -438,6 +442,7 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
               key={m.id}
               to={nav.path}
               end={nav.path === '/'}
+              data-tour={`nav:${nav.path}`}
               onClick={onNavigate}
               className={({ isActive }) =>
                 cn(
@@ -468,6 +473,7 @@ function AssistantToggle() {
       <button
         type="button"
         data-testid="assistant-toggle"
+        data-tour="ask-ai"
         aria-expanded={mode === 'panel'}
         aria-keyshortcuts="Control+J Meta+J"
         onClick={() => (onChat ? document.querySelector<HTMLElement>('[data-testid="assistant-input"]')?.focus() : toggleAssistant())}
@@ -484,7 +490,7 @@ function AssistantToggle() {
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 px-4 pb-1 pt-4">
+      <div className="flex items-center gap-2 px-4 pb-1 pt-4" data-tour="app-switcher">
         <AppSwitcher
           current="workspace"
           onSelect={onNavigate}
@@ -500,6 +506,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <div className="flex gap-1.5 px-2 py-2">
         <button
+          data-tour="search"
           onClick={() => {
             onNavigate?.();
             paletteStore.set(true);
@@ -513,6 +520,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <NavLink
           to="/capture"
           onClick={onNavigate}
+          data-tour="capture"
+          aria-label="Quick capture"
           title="Quick capture (C)"
           className="flex items-center justify-center rounded-lg border border-neutral-200/80 px-2.5 text-neutral-500 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800/50"
         >
@@ -522,15 +531,26 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       {/* Global assistant entry (the compact header has its own toggle). */}
       {!onNavigate && <AssistantToggle />}
       <NavItems onNavigate={onNavigate} />
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto">
+      <div className="mt-4 min-h-0 flex-1 overflow-y-auto" data-tour="page-tree">
         {modules.map((m) => m.sidebarSection && <m.sidebarSection key={m.id} />)}
       </div>
       <div className="border-t border-neutral-100 p-2 dark:border-neutral-800">
         <InstallButton />
-        <div className="flex items-center justify-between">
+        <NavLink
+          to="/guide"
+          onClick={onNavigate}
+          data-tour="guide-link"
+          className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-blue-700 transition-colors hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+        >
+          <GraduationCap size={16} aria-hidden="true" />
+          <span>Guided course</span>
+        </NavLink>
+        <div className="flex items-center justify-between" data-tour="user-menu">
           <UserMenu />
         </div>
-        <SyncIndicator />
+        <div data-tour="sync-status">
+          <SyncIndicator />
+        </div>
         <ReliabilityChip/>
       </div>
     </div>
@@ -550,6 +570,8 @@ export function Shell() {
   const navigate = useNavigate();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The guided-course card owns its keys (C must not jump to capture mid-step).
+      if ((e.target as Element | null)?.closest?.('[data-tour-layer]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         paletteStore.set(true);
@@ -575,6 +597,10 @@ export function Shell() {
 
   const tabItems = modules.filter((m) => m.navItem && m.navItem.tab !== false).map((m) => m.navItem!);
 
+  // Let the guided course open the phone menu and search when a step needs them.
+  useEffect(() => registerTourSurface('workspace-menu', { open: () => setSheetOpen(true), close: () => setSheetOpen(false) }), []);
+  useEffect(() => registerTourSurface('palette', { open: () => paletteStore.set(true), close: () => paletteStore.set(false) }), []);
+
   return (
     <div className="vv-fit px-safe flex">
       {/* Desktop sidebar */}
@@ -588,16 +614,17 @@ export function Shell() {
         {/* Mobile top bar */}
         {mobile && (
           <header className="pt-safe flex h-13 shrink-0 items-center gap-2 border-b border-neutral-200/70 px-3 dark:border-neutral-800/70" style={{ height: 'calc(3.25rem + env(safe-area-inset-top))' }}>
-            <button onClick={() => setSheetOpen(true)} className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-500" aria-label="Menu">
+            <button onClick={() => setSheetOpen(true)} data-tour="menu-button" className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-500" aria-label="Menu">
               <PanelLeft size={20} strokeWidth={1.8} />
             </button>
             <span className="flex-1 text-sm font-semibold tracking-tight">{APP_NAME}</span>
-            <button onClick={() => paletteStore.set(true)} className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-500" aria-label="Search">
+            <button onClick={() => paletteStore.set(true)} data-tour="search" className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-500" aria-label="Search">
               <Search size={19} strokeWidth={1.8} />
             </button>
             <button
               type="button"
               data-testid="assistant-toggle"
+              data-tour="ask-ai"
               onClick={() => toggleAssistant()}
               className="flex h-11 w-11 items-center justify-center rounded-lg text-violet-600 dark:text-violet-400"
               aria-label="Ask AI"
@@ -626,11 +653,11 @@ export function Shell() {
 
         {/* Mobile bottom tabs with a prominent center capture button */}
         {mobile && (
-          <nav className="pb-safe flex shrink-0 items-stretch border-t border-neutral-200/80 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+          <nav data-tour="tab-bar" className="pb-safe flex shrink-0 items-stretch border-t border-neutral-200/80 bg-white dark:border-neutral-800 dark:bg-neutral-950">
             {tabItems.slice(0, Math.ceil(tabItems.length / 2)).map((item) => (
               <TabLink key={item.path} item={item} />
             ))}
-            <NavLink to="/capture" aria-label="Quick capture" className="flex min-h-11 w-[56px] shrink-0 items-center justify-center">
+            <NavLink to="/capture" aria-label="Quick capture" data-tour="capture" className="flex min-h-11 w-[56px] shrink-0 items-center justify-center">
               <span className="-mt-[16px] flex h-[48px] w-[48px] items-center justify-center rounded-full bg-neutral-900 text-white shadow-lg ring-[4px] ring-white active:scale-95 dark:bg-white dark:text-neutral-900 dark:ring-neutral-950">
                 <Plus size={22} strokeWidth={2.2} />
               </span>
@@ -640,6 +667,7 @@ export function Shell() {
             ))}
             <NavLink
               to="/settings"
+              data-tour="tab:/settings"
               className={({ isActive }) =>
                 cn('flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px]', isActive ? 'text-neutral-900 dark:text-white' : 'text-neutral-500 dark:text-neutral-400')
               }
@@ -662,6 +690,7 @@ export function Shell() {
       <Toaster />
       <DurableError />
       <CommandPalette />
+      <TourHost />
     </div>
   );
 }

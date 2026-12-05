@@ -20,6 +20,8 @@ import {
   Waypoints,
 } from 'lucide-react';
 import { AppSwitcher } from '../../core/AppSwitcher';
+import { TourHost } from '../../core/tour/TourHost';
+import { registerTourSurface } from '../../core/tour/surfaces';
 import { authStore } from '../../core/auth';
 import { toast } from '../../core/files';
 import { useIsMobile } from '../../core/mobile';
@@ -60,6 +62,7 @@ export default function AdminShell() {
   const currentNav =
     NAV_ITEMS.find((item) => item.path !== '' && location.pathname.startsWith(`/admin/${item.path}`)) ?? NAV_ITEMS[0];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => registerTourSurface('admin-drawer', { open: () => setDrawerOpen(true), close: () => setDrawerOpen(false) }), []);
 
   const isAuthorized = Boolean(
     user && (user.workspaceRole === 'owner' || user.workspaceRole === 'admin' || user.role === 'admin'),
@@ -176,6 +179,7 @@ export default function AdminShell() {
               key={item.path || 'overview'}
               to={target}
               end={item.end}
+              data-tour={`admin-nav:${target}`}
               onClick={onNavigate}
               className={({ isActive }) =>
                 cn(
@@ -202,6 +206,7 @@ export default function AdminShell() {
         <button
           type="button"
           onClick={() => openReauthModal()}
+          data-tour="admin-verify"
           className="mt-2 flex min-h-9 w-full items-center justify-between rounded-lg border border-neutral-200 bg-white px-2.5 text-xs text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
         >
           <span className="flex items-center gap-1.5">
@@ -210,6 +215,9 @@ export default function AdminShell() {
           </span>
           <span className={cn('h-2 w-2 rounded-full', reauthValid ? 'bg-emerald-500' : 'bg-amber-500')} />
         </button>
+        <Link to="/guide" onClick={onNavigate} data-tour="guide-link" className="mt-2 flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40 pointer-coarse:min-h-11">
+          Guided course
+        </Link>
       </div>
     </div>
   );
@@ -238,6 +246,7 @@ export default function AdminShell() {
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
+                data-tour="admin-menu-button"
                 aria-label="Open Admin Center navigation"
                 className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300"
               >
@@ -293,6 +302,7 @@ export default function AdminShell() {
           </main>
         </div>
 
+        <TourHost />
         {drawerOpen && (
           <Sheet side="left" onClose={() => setDrawerOpen(false)}>
             {navContent(() => setDrawerOpen(false))}

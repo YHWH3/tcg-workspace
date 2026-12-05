@@ -20,6 +20,7 @@ import { PublicView } from './public/PublicView';
 
 const CrmShell = lazy(() => import('./apps/crm/CrmShell'));
 const AdminShell = lazy(() => import('./apps/admin/AdminShell'));
+const GuideHub = lazy(() => import('./core/tour/GuideHub'));
 
 function Loading() {
   return (
@@ -67,6 +68,7 @@ export const routes: RouteObject[] = [
       { path: 'ai/review/:previewId', element: <AiReview /> },
       { path: 'ai/undo/:changesetId', element: <AiUndo /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'guide', element: <Suspense fallback={<Loading />}><GuideHub /></Suspense> },
       { path: 'spaces/:spaceId', element: <SpaceHome /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
