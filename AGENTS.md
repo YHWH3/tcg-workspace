@@ -102,6 +102,7 @@ Block type `embed` + `parseLinkUrl` in `shared/drive.ts` renders Google Drive fi
 - Activity attribution: MCP writes log `meta.via = clientName` and `meta.changesetId` — the Activity UI renders "via <client>", the "AI changes" filter chip selects them, and `meta.changesetId` rows offer Undo.
 - Grants: `GET/DELETE /api/oauth/grants[/:id]` (session auth) back the Settings → AI connectors list + Revoke.
 - Tool returns concise JSON text including the app URL of what was created (`/pages/:id`, `/boards/:id[/tasks/:id]`, `/moodboards/:id`, `/s/:token`).
+- Coverage and limits: `docs/architecture/mcp-coverage.md` (journey test `tests/mcp-coverage-journey-d1.test.ts`). `move_item` positions pages/blocks/records with `orderBetween` and rejects page cycles (so does `edit_page`). `read_attachment_text` (`worker/attachmentText.ts`) decodes text formats directly; PDF/Office only via Workers AI `toMarkdown` when `DOCUMENT_TEXT=on` (default off, release preflight requires off, embedded-image conversion always off, extracted text never stored). `attach_file` (≤3 MB: the MCP SDK refuses request bodies over 4 MiB) stages bytes first (`stageAttachmentBytes`), so it is in reg()'s auxiliary set and embedded-deny; it discards staged bytes when the record write is refused. `save_automation_draft` always saves disabled; switching on stays human. Record reads return stored ids plus readable `stageName`/`display`; relation values resolve record titles in both directions of two-way fields.
 
 ### Add an MCP tool
 
@@ -377,6 +378,16 @@ no file outside the CRM app names its folder (`tests/crm-isolation.test.ts`).
   every step per browser/layout and fails on unexpected missing highlights.
 - Teaching text states only verified facts (what is on/off) and must match
   `docs/guide` and the Handbook; no internal ids, addresses or secrets.
+
+## Route-transition QA and screen sweep
+
+`node scripts/verify-transitions.mjs` (seeded demo `--serve`) samples every frame after each click and reports blank time, spinner/skeleton time, flips (content vanishing after it appeared), stale headings, layout shift, long tasks and a reply-leak check. Run it for chromium desktop and phone before shipping any shell, route, loading-state or data-hook change; add `--cpu=4 --net=4g` for degraded conditions and `--browsers=webkit`. `node scripts/audit-screens.mjs --out=<dir>` sweeps every primary screen at desktop/tablet/phone x light/dark (axe WCAG 2.2 AA, overflow, titles, unnamed controls, jargon, content hidden behind the mobile bottom bar) and exits 2 if pages did not render at the requested width. Neither replaces human testing (`docs/testing/USABILITY-PROTOCOL.md`); neither is real-device evidence. Do not edit the tree while `preview.mjs --serve` is building (its source fingerprint aborts the run). Findings and open items: `docs/reviews/usability-acceptance-audit.md`.
+
+- A Dexie `useLiveQuery` is `undefined` until it resolves. Never default it to `[]` for a decision ("empty", "not installed", "No pages yet"); use the `{ ready }` variants (`usePagesState`, `useBoardsState`, `useTasksState`, `useDbRecordsState`) and show a skeleton until ready. `useCachedLiveQuery` (`src/core/liveCache.ts`) remembers last results per account and clears on account/session/access-epoch change; it is presentation only and never feeds a write.
+- `/crm` and `/admin` shells load through `preloadable()` (`src/core/appWarmup.ts`): the old screen stays until the target chunk is ready, because a not-yet-rendered `lazy()` always suspends and React holds a fallback for at least 300 ms. `tests/crm-isolation.test.ts` still pins that only `src/routes.tsx` names `apps/crm`.
+- Loading UI keeps the page heading (`SectionLoading`, `CrmViewLoading`). Anything below the fold that arriving content would push away stays `invisible` until loaded (CRM Home aside, Admin invitations card).
+- Every route needs a distinct document title (`useDocumentTitle`, `src/core/documentTitle.ts`; WCAG 2.4.2).
+- AI-composed or template draft replies carry scaffolding markers; `findDraftScaffolding` (`shared/crm/conversations.ts`) blocks sending them until staff remove them. A reply draft belongs to one conversation: never let composer text survive a conversation change.
 
 ## Phase 13 history
 

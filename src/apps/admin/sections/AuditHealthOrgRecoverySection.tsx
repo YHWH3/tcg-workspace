@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Download, RefreshCw, Search } from 'lucide-react';
 import { toast } from '../../../core/files';
 import { Button, Field, Input, Spinner } from '../../../core/ui';
 import { adminApi } from '../api';
-import { Card, EmptyNotice, fmtBytes, fmtDateTime, PageHeader, StatTile, StatusBadge, useAdminCenter } from '../ui';
+import { Card, EmptyNotice, fmtBytes, fmtDateTime, PageHeader, StatTile, StatusBadge, useAdminCenter, SectionLoading } from '../ui';
 
 export function AuditSection() {
   const [entries, setEntries] = useState<Awaited<ReturnType<typeof adminApi.audit>>['entries']>([]);
@@ -22,7 +22,15 @@ export function AuditSection() {
     }
   }, [q]);
 
+  // Debounce typing in the filters, but never delay the first load: waiting 150 ms before even
+  // requesting data only prolonged the skeleton on every visit.
+  const loadedOnce = useRef(false);
   useEffect(() => {
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      void load();
+      return;
+    }
     const t = setTimeout(() => void load(), 150);
     return () => clearTimeout(t);
   }, [load]);
@@ -118,13 +126,7 @@ export function HealthSection() {
     void load();
   }, [load]);
 
-  if (loading && !data) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !data) return <SectionLoading title="System health" description="Runtime configuration flags, D1 database migrations, record volumes, CRM telemetry, and file storage usage." />;
 
   return (
     <div className="space-y-5">
@@ -236,13 +238,7 @@ export function OrgSettingsSection() {
     }
   };
 
-  if (loading && !retention) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !retention) return <SectionLoading title="Organisation settings" description="Regional defaults, notification privacy, and accepted A-32 data retention baseline for The Common Ground." />;
 
   return (
     <div className="space-y-5">
@@ -350,13 +346,7 @@ export function BackupRecoverySection() {
     }
   };
 
-  if (loading && !data) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !data) return <SectionLoading title="Backup and recovery" description="Owner recovery readiness, Cloudflare D1 Time Travel checkpoints, and secret-free configuration export." />;
 
   return (
     <div className="space-y-5">

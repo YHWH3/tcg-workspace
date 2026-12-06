@@ -5,7 +5,7 @@ import type { CrmCapability } from '../../../../shared/crm/capabilities';
 import { toast } from '../../../core/files';
 import { Button, Dialog, Field, Input, Spinner } from '../../../core/ui';
 import { adminApi } from '../api';
-import { Card, EmptyNotice, PageHeader, RoleBadge, StatusBadge, useAdminCenter } from '../ui';
+import { Card, EmptyNotice, PageHeader, RoleBadge, StatusBadge, useAdminCenter, SectionLoading } from '../ui';
 
 export function RolesSection() {
   const { actorRole, runProtected } = useAdminCenter();
@@ -63,13 +63,7 @@ export function RolesSection() {
     }
   };
 
-  if (loading && !rolesData) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !rolesData) return <SectionLoading title="Roles and permissions" description="Workspace role boundaries and explicit CRM capabilities. Administrator roles never auto-grant finance or restricted capabilities." />;
 
   const selectedUser = users.find((u) => u.id === selectedUserId) ?? null;
   const explicitSet = new Set(
@@ -449,13 +443,7 @@ export function AccessSection() {
     }
   };
 
-  if (loading && !data) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !data) return <SectionLoading title="Workspace and programme access" description="Inspect and manage space-level roles and view registered TCG programmes." />;
 
   return (
     <div className="space-y-5">

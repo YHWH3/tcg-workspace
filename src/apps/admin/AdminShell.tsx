@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../../core/documentTitle';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router';
 import {
@@ -61,6 +62,7 @@ export default function AdminShell() {
   const location = useLocation();
   const currentNav =
     NAV_ITEMS.find((item) => item.path !== '' && location.pathname.startsWith(`/admin/${item.path}`)) ?? NAV_ITEMS[0];
+  useDocumentTitle(currentNav.path === '' ? 'Overview' : currentNav.label, 'Admin Center');
   const [drawerOpen, setDrawerOpen] = useState(false);
   useEffect(() => registerTourSurface('admin-drawer', { open: () => setDrawerOpen(true), close: () => setDrawerOpen(false) }), []);
 

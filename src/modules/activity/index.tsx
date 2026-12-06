@@ -55,7 +55,7 @@ function verbText(a: ActivityRow): string {
     case 'completed':
       return 'completed task';
     case 'moved':
-      return 'moved task';
+      return a.targetType === 'page' ? 'moved page' : 'moved task';
     case 'assigned':
       return 'assigned task';
     case 'commented':

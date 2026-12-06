@@ -55,6 +55,7 @@ export const CAPABILITIES: readonly Capability[] = [
   W('link_items', 'databases'), W('unlink_items', 'databases'), W('add_dependency', 'tasks'), W('remove_dependency', 'tasks'),
   W('create_project', 'projects'), W('convert_idea_to_project', 'projects'),
   W('archive_item', 'workspace'), W('unarchive_item', 'workspace'), W('delete_item', 'workspace'), W('restore_item', 'workspace'),
+  W('move_item', 'workspace'),
   // Dashboards
   W('append_dashboard_widgets', 'dashboards'), R('dashboard_snapshot', 'dashboards'), R('operating_review_context', 'dashboards'), R('attention_queue','dashboards'),
   // Form configuration. Publishing stays in the authenticated editor.
@@ -64,8 +65,10 @@ export const CAPABILITIES: readonly Capability[] = [
   W('update_mood_items', 'moodboards'), W('connect_items', 'moodboards'), W('add_frame', 'moodboards'),
   W('layout_moodboard', 'moodboards'), W('add_svg', 'moodboards'), W('add_diagram', 'moodboards'),
   W('update_diagram', 'moodboards'), W('board_to_canvas', 'moodboards'), H('share_moodboard', 'moodboards'),
-  // Files
-  R('list_attachments', 'files'),
+  // Files. attach_file stores caller-held bytes before its record, so it cannot
+  // become a frozen preview: external connectors only, never the embedded assistant.
+  R('list_attachments', 'files'), R('read_attachment_text', 'files'),
+  { id: 'attach_file', module: 'files', kind: 'write', embedded: 'deny', approval: 'none', idempotent: true },
   // Comments
   W('add_comment', 'comments'), W('resolve_comments', 'comments'), R('list_comments', 'comments'),
   // Approvals (human decisions only)
@@ -75,8 +78,8 @@ export const CAPABILITIES: readonly Capability[] = [
   // Inbox / suggestions
   P('propose_suggestion', 'inbox'),
   R('website_query','inbox'), R('website_digest','inbox'), R('website_read_answers','inbox'), P('propose_website_triage','inbox'),
-  // Automations
-  R('list_automations', 'automations'), R('automation_health','automations'),
+  // Automations. Drafts are saved disabled; switching one on stays in the editor.
+  R('list_automations', 'automations'), R('automation_health','automations'), W('save_automation_draft', 'automations'),
   // History, activity, changesets
   R('get_record_history', 'history'), W('restore_record_fields', 'history'), R('recent_activity', 'history'), R('activity_for', 'history'),
   R('list_changes', 'changesets'), R('get_change', 'changesets'), H('undo_change', 'changesets'),

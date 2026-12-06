@@ -10,6 +10,7 @@ import { TourHost } from './tour/TourHost';
 import { registerTourSurface } from './tour/surfaces';
 import { toastStore } from './files';
 import { modules } from '../modules';
+import { useDocumentTitle, workspaceRouteTitle } from './documentTitle';
 import type { AppModule } from '../modules/types';
 import { authStore, resolveAccountSwitch, signOut } from './auth';
 import { accountSwitchStore } from './accountSwitch';
@@ -566,6 +567,7 @@ export function Shell() {
 
   // Report our route to the presence socket on every navigation.
   useEffect(() => sendHere(location.pathname), [location.pathname]);
+  useDocumentTitle(workspaceRouteTitle(location.pathname, modules.map((m) => m.navItem).filter((n): n is NonNullable<typeof n> => Boolean(n))));
 
   const navigate = useNavigate();
   useEffect(() => {

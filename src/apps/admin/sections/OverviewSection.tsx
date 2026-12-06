@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
-import { Button, Spinner } from '../../../core/ui';
+import { Button } from '../../../core/ui';
 import { adminApi, type AdminOverviewData } from '../api';
-import { Card, EmptyNotice, fmtBytes, fmtDateTime, PageHeader, StatTile, StatusBadge } from '../ui';
+import { Card, EmptyNotice, fmtBytes, fmtDateTime, PageHeader, StatTile, StatusBadge, SectionLoading } from '../ui';
 
 export function OverviewSection() {
   const [data, setData] = useState<AdminOverviewData | null>(null);
@@ -26,13 +26,7 @@ export function OverviewSection() {
     void load();
   }, []);
 
-  if (loading && !data) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !data) return <SectionLoading title="Overview" description="Centralised status across users, roles, sessions, connected services, storage, and administrative audit." />;
 
   if (error || !data) {
     return (
@@ -202,7 +196,7 @@ export function OverviewSection() {
         {data.recentAudit.length === 0 ? (
           <EmptyNotice>No recent audit events recorded.</EmptyNotice>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" role="region" aria-label="Recent audit events" tabIndex={0}>
             <table className="w-full min-w-[560px] text-left text-xs">
               <thead>
                 <tr className="border-b border-neutral-200 text-neutral-500 dark:border-neutral-800">

@@ -62,6 +62,8 @@ export interface CrmGridProps {
   defaultGroupBy?: FieldKey | null;
   emptyTitle?: string;
   emptyBody?: string;
+  /** The caller's records have not finished their first local read: show a placeholder, never the empty state. */
+  loading?: boolean;
   headerActions?: React.ReactNode;
   rowActionSlot?: (rec: TaskRow) => React.ReactNode;
 }
@@ -159,12 +161,13 @@ export function CrmGrid({
   defaultGroupBy = null,
   emptyTitle,
   emptyBody,
+  loading = false,
   headerActions,
   rowActionSlot,
 }: CrmGridProps) {
   const layout = useLayoutMode();
   const isCompact = layout === 'compact';
-  const { views, tasks, links } = useCrmDatabases();
+  const { views, tasks, links, recordsReady, viewsReady } = useCrmDatabases();
   const noun = recordNoun(board);
   const cols = stagesOf(board);
   const boardViews = useMemo(
@@ -358,6 +361,25 @@ export function CrmGrid({
   const ceilingReached = records.length >= MAX_EVALUATED_RECORDS;
 
   let runningRowIdx = 0;
+
+  if (!viewsReady) {
+    // Saved views are not known yet. Drawing now would show the implicit "Table" view
+    // (every column, its own tab) and swap to the saved view a moment later.
+    return (
+      <div aria-busy="true" className="flex min-w-0 flex-col gap-4">
+        <p role="status" className="sr-only">
+          Loading {noun.toLowerCase()}s…
+        </p>
+        <div className="crm-skeleton h-10 w-full" />
+        <div className="crm-skeleton h-11 w-full" />
+        <div className="space-y-2 py-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="crm-skeleton h-11 w-full" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -577,12 +599,36 @@ export function CrmGrid({
         </div>
       )}
 
-      {evaluated.rows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[var(--crm-border-strong)] px-6 py-10 text-center">
-          <p className="text-sm font-semibold">{emptyTitle ?? `No ${noun.toLowerCase()}s match this view`}</p>
-          <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
-            {emptyBody ?? `Create a new ${noun.toLowerCase()} or clear filters to see records.`}
+      {evaluated.rows.length === 0 && (loading || !recordsReady) ? (
+        <div aria-busy="true" className="space-y-2 py-2">
+          <p role="status" className="sr-only">
+            Loading {noun.toLowerCase()}s…
           </p>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="crm-skeleton h-11 w-full" />
+          ))}
+        </div>
+      ) : evaluated.rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--crm-border-strong)] px-6 py-10 text-center">
+          {records.length > 0 ? (
+            // The database has records; this view or the search hides them. Saying
+            // "No people recorded yet" here told staff their directory was empty.
+            <>
+              <p className="text-sm font-semibold">{`No ${noun.toLowerCase()}s match this view`}</p>
+              <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
+                {searchText.trim()
+                  ? `Nothing in this view matches “${searchText.trim()}”.`
+                  : `This view’s filters hide all ${records.length} ${noun.toLowerCase()}${records.length === 1 ? '' : 's'}. Open another view to see them.`}
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm font-semibold">{emptyTitle ?? `No ${noun.toLowerCase()}s match this view`}</p>
+              <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
+                {emptyBody ?? `Create a new ${noun.toLowerCase()} or clear filters to see records.`}
+              </p>
+            </>
+          )}
           <div className="mt-4">
             <button
               type="button"
@@ -942,6 +988,7 @@ export function CrmGrid({
                                   <button
                                     type="button"
                                     onClick={() => onSelectRecord(rec.id)}
+                                    aria-label={`Open ${recordTitle(rec)}`}
                                     className="crm-btn-ghost !text-xs"
                                   >
                                     Open

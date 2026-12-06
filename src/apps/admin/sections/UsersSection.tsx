@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { Copy, Check, KeyRound, Plus, Search, Shield, Trash2, UserCheck, UserMinus, UserPlus, UserX } from 'lucide-react';
 import type { AdminEffectiveAccess, AdminUserSummary, WorkspaceCanonicalRole } from '../../../../shared/adminCenter';
 import { authStore } from '../../../core/auth';
@@ -61,7 +62,15 @@ export function UsersSection() {
     }
   }, [q, roleFilter, statusFilter]);
 
+  // Debounce typing in the filters, but never delay the first load: waiting 120 ms before even
+  // requesting data only prolonged the skeleton on every visit.
+  const loadedOnce = useRef(false);
   useEffect(() => {
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      void load();
+      return;
+    }
     const t = setTimeout(() => void load(), 120);
     return () => clearTimeout(t);
   }, [load]);
@@ -289,48 +298,52 @@ export function UsersSection() {
         )}
       </Card>
 
-      <Card title="Workspace invitations" subtitle="Single-use invite codes for onboarding additional team members.">
-        {invites.length === 0 ? (
-          <EmptyNotice>No invitation codes issued yet.</EmptyNotice>
-        ) : (
-          <div className="divide-y divide-neutral-100 text-sm dark:divide-neutral-800">
-            {invites.map((inv) => (
-              <div key={inv.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <code className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs font-semibold dark:bg-neutral-800">
-                    {inv.code}
-                  </code>
-                  {inv.used_by ? (
-                    <StatusBadge tone="neutral">
-                      Used by @{inv.used_by_username ?? inv.used_by} ({fmtDateTime(inv.used_at)})
-                    </StatusBadge>
-                  ) : (
-                    <StatusBadge tone="ok">Active</StatusBadge>
-                  )}
-                  <span className="text-xs text-neutral-500">Created {fmtDateTime(inv.created_at)}</span>
-                </div>
-                {!inv.used_by && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(inv.code);
-                        toast(`Copied invite ${inv.code}`);
-                      }}
-                    >
-                      <Copy size={13} /> Copy
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void handleRevokeInvite(inv.code)}>
-                      <Trash2 size={13} /> Revoke
-                    </Button>
+      {/* Hidden until the first load settles: before it, "No invitation codes issued yet" was false, and the
+          card sat above the fold only to be pushed away when the user list arrived (layout shift on phones). */}
+      <div className={loading && users.length === 0 ? 'invisible' : undefined}>
+        <Card title="Workspace invitations" subtitle="Single-use invite codes for onboarding additional team members.">
+          {invites.length === 0 ? (
+            <EmptyNotice>No invitation codes issued yet.</EmptyNotice>
+          ) : (
+            <div className="divide-y divide-neutral-100 text-sm dark:divide-neutral-800">
+              {invites.map((inv) => (
+                <div key={inv.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs font-semibold dark:bg-neutral-800">
+                      {inv.code}
+                    </code>
+                    {inv.used_by ? (
+                      <StatusBadge tone="neutral">
+                        Used by @{inv.used_by_username ?? inv.used_by} ({fmtDateTime(inv.used_at)})
+                      </StatusBadge>
+                    ) : (
+                      <StatusBadge tone="ok">Active</StatusBadge>
+                    )}
+                    <span className="text-xs text-neutral-500">Created {fmtDateTime(inv.created_at)}</span>
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+                  {!inv.used_by && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(inv.code);
+                          toast(`Copied invite ${inv.code}`);
+                        }}
+                      >
+                        <Copy size={13} /> Copy
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => void handleRevokeInvite(inv.code)}>
+                        <Trash2 size={13} /> Revoke
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
 
       {createOpen && (
         <CreateUserDialog
@@ -401,6 +414,13 @@ export function UsersSection() {
                     ))}
                 </div>
               )}
+              <p className="mt-1.5 text-xs text-neutral-500">
+                What this person can do in the CRM is granted in{' '}
+                <Link to="/crm/settings/access" className="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-white">
+                  CRM → Settings → Access
+                </Link>
+                , not on this page.
+              </p>
             </div>
             <div>
               <h3 className="text-xs font-semibold text-neutral-500">Spaces ({inspectTarget.spaces.length})</h3>

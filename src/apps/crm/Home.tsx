@@ -330,7 +330,9 @@ export function CrmHome({ status }: { status: CrmStatus }) {
           )}
         </div>
 
-        <aside className="min-w-0 space-y-8" aria-label="Summary">
+        {/* While the work list loads, keep the column's slot but hide it: on a phone this aside sits under
+            a placeholder far shorter than the real list, so showing it made it jump off-screen on arrival. */}
+        <aside className={`min-w-0 space-y-8${!home && !loadFailed && !isOffline ? ' invisible' : ''}`} aria-label="Summary" aria-busy={!home && !loadFailed && !isOffline ? true : undefined}>
           {home && (
             <section aria-labelledby="home-glance">
               <h2 id="home-glance" className="crm-label mb-1.5 px-2">

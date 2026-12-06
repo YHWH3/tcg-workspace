@@ -61,15 +61,9 @@ export async function importFileFromUrl(
     bytes.set(part, off);
     off += part.byteLength;
   }
-  // SVG is active markup: a remote document is held to the same sanitizer as a
-  // client upload and only the canonical output is stored.
-  if (mime === 'image/svg+xml') {
-    const svg = sanitizeSvg(new TextDecoder().decode(bytes));
-    if (!svg.ok) throw new RemoteFileError(400, `svg failed sanitization: ${svg.reasons.join(', ')}`);
-    bytes = new TextEncoder().encode(svg.svg);
-  }
-  const fileId = uuid();
-  if(!await stageBytes(env,fileId,mime,bytes,opts.userId))throw new RemoteFileError(507,'storage quota exceeded');
+  const staged = await stageAttachmentBytes(env, bytes, mime, opts.userId);
+  const fileId = staged.fileId;
+  bytes = staged.bytes;
 
   const name = opts.name ?? decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() ?? 'file').slice(0, 120);
   const r = await applyChanges(env, opts.userId, [
@@ -89,7 +83,28 @@ export async function importFileFromUrl(
       ts: Date.now(),
     },
   ]);
-  if (r.conflict||r.rejected||r.partialError){await env.DB.batch([deleteChunkStatement(env.DB,fileId),env.DB.prepare('DELETE FROM files WHERE id=?').bind(fileId)]);throw new RemoteFileError(409,'attachment authorization or state changed');}
+  if (r.conflict||r.rejected||r.partialError){await discardStagedBytes(env,fileId);throw new RemoteFileError(409,'attachment authorization or state changed');}
   await finalize(env,fileId);
   return { fileId, mime, size: bytes.length };
+}
+
+/** Stage attachment bytes like a client upload (D1 chunks, complete file row,
+ * workspace quota). SVG is active markup: only the sanitizer's canonical output
+ * is stored. The caller then writes the synced `files` record and calls
+ * finalize(), or discardStagedBytes() when that write is refused. */
+export async function stageAttachmentBytes(env: Env, input: Uint8Array<ArrayBuffer>, mime: string, userId: string): Promise<{ fileId: string; bytes: Uint8Array<ArrayBuffer> }> {
+  if (input.byteLength > MAX_FILE_SIZE) throw new RemoteFileError(413, 'file too large (max 20 MB)');
+  let bytes = input;
+  if (mime === 'image/svg+xml') {
+    const svg = sanitizeSvg(new TextDecoder().decode(bytes));
+    if (!svg.ok) throw new RemoteFileError(400, `svg failed sanitization: ${svg.reasons.join(', ')}`);
+    bytes = new TextEncoder().encode(svg.svg);
+  }
+  const fileId = uuid();
+  if (!await stageBytes(env, fileId, mime, bytes, userId)) throw new RemoteFileError(507, 'storage quota exceeded');
+  return { fileId, bytes };
+}
+
+export async function discardStagedBytes(env: Env, fileId: string): Promise<void> {
+  await env.DB.batch([deleteChunkStatement(env.DB, fileId), env.DB.prepare('DELETE FROM files WHERE id=?').bind(fileId)]);
 }

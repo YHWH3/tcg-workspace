@@ -357,6 +357,10 @@ export function MoneyView({ status }: { status: CrmStatus }) {
     }
   };
 
+  // Until the first answer arrives, the header buttons and the section below are unknown.
+  // Drawing them as they arrive made the buttons pop in and the tab row jump down.
+  const firstLoad = !data && !error && !isOffline;
+
   return (
     <div className="crm-page crm-page-wide flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -376,8 +380,9 @@ export function MoneyView({ status }: { status: CrmStatus }) {
           >
             <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
           </button>
-          {data?.canRecordFinance && (
-            <>
+          {(data?.canRecordFinance || firstLoad) && (
+            // While loading the buttons hold their place invisibly (not focusable, not announced).
+            <div className={firstLoad ? 'invisible contents' : 'contents'}>
               <button
                 type="button"
                 disabled={isOffline}
@@ -396,7 +401,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
                 <IndianRupee size={14} aria-hidden="true" />
                 <span>Record manual receipt</span>
               </button>
-            </>
+            </div>
           )}
         </div>
       </header>
@@ -435,6 +440,11 @@ export function MoneyView({ status }: { status: CrmStatus }) {
           {notice}
         </div>
       )}
+
+      {/* Everything below waits, invisibly, for the first answer: it appears in place
+          instead of arriving piece by piece and pushing the tabs down. */}
+      <div className={firstLoad ? 'invisible contents' : 'contents'} aria-busy={firstLoad || undefined}>
+      {firstLoad && <div className="text-xs">No ledger entries recorded yet.</div>}
 
       {/* Per-currency isolated totals */}
       {data && (
@@ -798,6 +808,7 @@ export function MoneyView({ status }: { status: CrmStatus }) {
           </form>
         </section>
       )}
+      </div>
 
       {/* Payment Request Modal */}
       {reqModalOpen && (

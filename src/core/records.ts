@@ -7,13 +7,15 @@ import {workspaceCurrency, workspaceTimeZone} from './workspaceLocale';
  * Pure logic (filters/sorts/grouping, tree checks, link ids, deps) is shared
  * with the worker via shared/{views,tree,deps,linkid}.ts.
  */
+import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { authStore } from './auth';
 import { logActivity } from './activity';
 import { db, type LocalRow } from './db';
+import { useCachedLiveQuery } from './liveCache';
 import { mutate } from './sync/engine';
 import { cmpOrder, orderBetween, uuid } from './utils';
-import { columnIdFor, columnsOf, firstColumnId, lastColumnId, taskBoardId, type BoardColumn, type BoardRow, type TaskRow } from '../modules/boards/api';
+import { DEFAULT_BOARD_ID, columnIdFor, columnsOf, firstColumnId, lastColumnId, taskBoardId, type BoardColumn, type BoardRow, type TaskRow } from '../modules/boards/api';
 import { fieldsOf, formatFieldValue, propKey, type FieldDef } from '../../shared/fields';
 import { applyView as applyViewShared, newViewConfig, VIEW_LAYOUTS, type FieldKey, type ViewConfig, type ViewCtx, type ViewRow as SharedViewRow, type ViewType } from '../../shared/views';
 import { checkReparent, descendants, MAX_DEPTH } from '../../shared/tree';
@@ -76,17 +78,38 @@ export function relationFields(board: BoardRow | undefined | null): RelationFiel
 /* ---------- views ---------- */
 
 export function useViews(databaseId: string | undefined): DbViewRow[] {
-  const rows = useLiveQuery(
+  return useViewsState(databaseId).views;
+}
+
+/** One database's saved views, ordered, plus whether they are known yet (see `useAllViewsState`). */
+export function useViewsState(databaseId: string | undefined): { views: DbViewRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery(
+    `views:${databaseId ?? ''}`,
     () => (databaseId ? db.collection('views').where('databaseId').equals(databaseId).toArray() : []),
     [databaseId],
-    [],
   );
-  return ((rows ?? []) as DbViewRow[]).filter((v) => !v.deleted).sort((a, b) => cmpOrder(a.order, b.order));
+  const views = useMemo(
+    () => (data ? (data as DbViewRow[]).filter((v) => !v.deleted).sort((a, b) => cmpOrder(a.order, b.order)) : NO_VIEWS),
+    [data],
+  );
+  return { views, ready };
 }
 
 export function useAllViews(): DbViewRow[] {
-  const rows = useLiveQuery(() => db.collection('views').toArray(), [], []);
-  return ((rows ?? []) as DbViewRow[]).filter((v) => !v.deleted);
+  return useAllViewsState().views;
+}
+
+const NO_VIEWS: DbViewRow[] = [];
+
+/**
+ * All saved views plus whether they are known yet. Until `ready`, a database's
+ * views are unknown, not absent: rendering then would fall back to the implicit
+ * "Table" view with every column and swap to the saved view a moment later.
+ */
+export function useAllViewsState(): { views: DbViewRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery('views', () => db.collection('views').toArray());
+  const views = useMemo(() => (data ? (data as DbViewRow[]).filter((v) => !v.deleted) : NO_VIEWS), [data]);
+  return { views, ready };
 }
 
 const viewPrefKey = (dbId: string) => `ws_view_${dbId}`;
@@ -349,9 +372,37 @@ function dateOnly(value: number, timeZone: string): string {
 
 /* ---------- records ---------- */
 
+const NO_RECORDS: TaskRow[] = [];
+
+/** Live rows of one database. Reads through the `boardId` index so opening a
+ *  CRM list no longer materialises every task in the workspace (that single
+ *  full read was a 470 ms main-thread block, ~2 s on a throttled CPU). Rows with
+ *  no boardId belong to the default board and are not in the index, so only that
+ *  board falls back to a scan. With no board yet (the database is still being
+ *  resolved) the answer is empty, never "everything". */
 export function useDbRecords(boardId: string | undefined): TaskRow[] {
-  const all = useLiveQuery(() => db.tasks.toArray(), [], []);
-  return ((all ?? []) as TaskRow[]).filter((t) => !t.deleted && (boardId ? taskBoardId(t) === boardId : true));
+  return useDbRecordsState(boardId).records;
+}
+
+/** As `useDbRecords`, plus `ready`: false until this board's first local read has
+ *  settled, so a list can show a loading state instead of "No records yet". */
+export function useDbRecordsState(boardId: string | undefined): { records: TaskRow[]; ready: boolean } {
+  const rows = useLiveQuery(
+    async () => {
+      if (!boardId) return NO_RECORDS;
+      const found = boardId === DEFAULT_BOARD_ID
+        ? await db.tasks.toArray()
+        : await db.tasks.where('boardId').equals(boardId).toArray();
+      return found as TaskRow[];
+    },
+    [boardId],
+  );
+  const records = useMemo(
+    () => (rows ?? NO_RECORDS).filter((t) => !t.deleted && (boardId === DEFAULT_BOARD_ID ? taskBoardId(t) === boardId : true)),
+    [rows, boardId],
+  );
+  // With no board there is nothing to wait for: the caller decides what "no database" means.
+  return { records, ready: !boardId || rows !== undefined };
 }
 
 /** Direct children (sub-records) of a record, in order. */

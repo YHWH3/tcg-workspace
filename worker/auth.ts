@@ -38,6 +38,9 @@ export interface Env {
   REMOTE_IMPORT_HOSTS?: string;
   /** Audio transcription is independent of assistant and embedding providers. */
   AUDIO_TRANSCRIPTION?: 'off' | 'on';
+  /** PDF/Office text for MCP read_attachment_text via Workers AI toMarkdown; default off.
+   * Plain-text attachments are read without it. Images are never sent. */
+  DOCUMENT_TEXT?: 'off' | 'on';
   AI_PROVIDER?:'none'|'workers-ai';
   AI_DAILY_UNITS?:string;
   AI_CLASSIFICATION?:string;

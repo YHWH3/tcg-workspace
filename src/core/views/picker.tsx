@@ -12,11 +12,16 @@ import { Popover } from '../ui';
 import { cn } from '../utils';
 import { useTokenResolver } from '../resolveMentions';
 import { renderPlain } from '../mentions';
-import { linkRelation, unlinkRelation, useLinks, relationValues, type LinkRef, type RelationFieldDef } from '../links';
-import { recordNoun, taskBoardIdOf, useBoardsLite } from './shared';
+import { linkRelation, unlinkRelation, relationValues, type DbLinkRow, type LinkRef, type RelationFieldDef } from '../links';
+import { useCachedLiveQuery } from '../liveCache';
+import { recordNoun, taskBoardIdOf } from './shared';
 import { recordTitle } from '../records';
 import type { BoardRow, TaskRow } from '../../modules/boards/api';
 import type { PageRow } from '../../modules/pages/api';
+
+const NO_LINKS: DbLinkRow[] = [];
+const NO_PAGES: PageRow[] = [];
+const NO_TASKS: TaskRow[] = [];
 
 export interface PickItem {
   ref: LinkRef;
@@ -200,18 +205,32 @@ export function LinkedChips({ ids, kind, boards, onRemove }: { ids: string[]; ki
  * the target database (or pages). `single` replaces on pick.
  */
 export function RelationPicker({ record, field }: { record: TaskRow; field: RelationFieldDef }) {
-  const links = useLinks();
-  const boards = useBoardsLite();
-  const pages = useLiveQuery(() => db.pages.toArray(), [], []) as PageRow[] | undefined;
   const targetId = field.relation!.target;
-  const targetBoard = boards.find((b) => b.id === targetId);
   const isPages = targetId === 'pages';
-  const allTasks = useLiveQuery(() => db.tasks.toArray(), [], []);
-  const targetTasks = useMemo(() => (allTasks ?? []).filter((t) => !t.deleted && !t.archived && taskBoardIdOf(t as TaskRow) === targetId), [allTasks, targetId]);
+  // Every query below starts out undefined. An unresolved query is "not known yet", never
+  // "empty": deciding on an empty default painted red "Missing database" and "Link …" in
+  // every cell until the reads landed. Reads are scoped to this record and target database
+  // (one grid renders one picker per row and relation column).
+  const boardsQuery = useCachedLiveQuery('boards', () => db.boards.toArray());
+  const boards = useMemo(() => ((boardsQuery.data ?? []) as BoardRow[]).filter((b) => !b.deleted), [boardsQuery.data]);
+  const linkRows = useLiveQuery(
+    () => db.collection('links').where('fromId').equals(record.id).or('toId').equals(record.id).toArray(),
+    [record.id],
+  );
+  const links = (linkRows ?? NO_LINKS) as DbLinkRow[];
+  const pages = useLiveQuery(() => (isPages ? db.pages.toArray() : NO_PAGES), [isPages]) as PageRow[] | undefined;
+  const targetBoard = boards.find((b) => b.id === targetId);
+  // Records with no boardId belong to the default board, so only that target needs a full scan.
+  const targetRows = useLiveQuery(
+    () => (isPages ? NO_TASKS : targetId === 'board-default' ? db.tasks.toArray() : db.tasks.where('boardId').equals(targetId).toArray()),
+    [isPages, targetId],
+  );
+  const targetTasks = useMemo(() => ((targetRows ?? NO_TASKS) as TaskRow[]).filter((t) => !t.deleted && !t.archived && taskBoardIdOf(t) === targetId), [targetRows, targetId]);
   const resolve = useTokenResolver();
+  const ready = boardsQuery.ready && linkRows !== undefined && (isPages ? pages !== undefined : targetRows !== undefined);
 
   const values = relationValues(links, record.id, field).filter(id=>isPages?pages?.some(page=>page.id===id&&!page.deleted):targetTasks.some(task=>task.id===id));
-  const missingTarget = !isPages && targetBoard === undefined;
+  const missingTarget = ready && !isPages && targetBoard === undefined;
 
   const items: PickItem[] = useMemo(() => {
     if (isPages) {
@@ -249,6 +268,15 @@ export function RelationPicker({ record, field }: { record: TaskRow; field: Rela
   };
 
   const kind: 'record' | 'page' = isPages ? 'page' : 'record';
+
+  if (!ready) {
+    // Same box and height as the loaded cell, so rows do not move when it fills in.
+    return (
+      <div aria-busy="true" className="flex min-h-[34px] w-full flex-wrap items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900">
+        <span className="invisible flex min-h-11 items-center px-2 py-1 text-sm">{field.name}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-[34px] w-full flex-wrap items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900">

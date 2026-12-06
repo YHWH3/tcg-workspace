@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { authStore } from '../../core/auth';
+import { useCachedLiveQuery } from '../../core/liveCache';
 import { logActivity } from '../../core/activity';
 import { db, type LocalRow } from '../../core/db';
 import { mutate } from '../../core/sync/engine';
@@ -53,17 +55,38 @@ export const PRIORITIES: { id: NonNullable<TaskRow['priority']>; label: string; 
 
 /* ---------- queries ---------- */
 
+const NO_BOARDS: BoardRow[] = [];
+
+/** Boards plus whether the first local read has settled (or a remembered answer
+ *  exists). A caller that would otherwise say "not installed" must wait for `ready`. */
+export function useBoardsState(): { boards: BoardRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery('boards', () => db.boards.toArray());
+  const boards = useMemo(
+    () => (data ? (data as BoardRow[]).filter((b) => !b.deleted).sort((a, b) => cmpOrder(a.order, b.order)) : NO_BOARDS),
+    [data],
+  );
+  return { boards, ready };
+}
+
 export function useBoards(): BoardRow[] {
-  const raw = useLiveQuery(() => db.boards.toArray(), [], []);
-  return ((raw ?? []) as BoardRow[]).filter((b) => !b.deleted).sort((a, b) => cmpOrder(a.order, b.order));
+  return useBoardsState().boards;
 }
 
 export function useBoard(boardId: string | undefined): BoardRow | undefined {
   return useLiveQuery(() => (boardId ? db.boards.get(boardId) : Promise.resolve(undefined)), [boardId]) as BoardRow | undefined;
 }
 
+const NO_TASKS: TaskRow[] = [];
+
+/** Every task plus whether the first local read has settled. `ready` separates
+ *  "still loading" from "there are none", which an empty list cannot. */
+export function useTasksState(): { tasks: TaskRow[]; ready: boolean } {
+  const rows = useLiveQuery(() => db.tasks.toArray());
+  return { tasks: (rows as TaskRow[] | undefined) ?? NO_TASKS, ready: rows !== undefined };
+}
+
 export function useTasks(): TaskRow[] {
-  return (useLiveQuery(() => db.tasks.toArray(), [], []) ?? []) as TaskRow[];
+  return useTasksState().tasks;
 }
 
 export function liveTasks(tasks: TaskRow[]): TaskRow[] {

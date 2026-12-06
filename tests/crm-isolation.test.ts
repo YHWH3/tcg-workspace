@@ -48,7 +48,8 @@ describe('CRM isolation & bundle boundaries', () => {
     expect(offenders).toEqual([join(ROOT, 'src/routes.tsx')]);
 
     const routesSource = readFileSync(join(ROOT, 'src/routes.tsx'), 'utf8');
-    expect(routesSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\/apps\/crm\/CrmShell['"]\)\)/);
+    // The shell is still a code-split dynamic import; `preloadable` is `lazy` plus a preload that lets a warmed shell render without a fallback.
+    expect(routesSource).toMatch(/(?:lazy|preloadable)\(\(\)\s*=>\s*import\(['"]\.\/apps\/crm\/CrmShell['"]\)\)/);
     expect(routesSource).not.toMatch(/from\s+['"]\.\/apps\/crm/);
 
     const switcherSource = readFileSync(join(ROOT, 'src/core/AppSwitcher.tsx'), 'utf8');

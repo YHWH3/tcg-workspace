@@ -24,6 +24,7 @@ import { CrmGrid, type CrmProjectionColumn } from '../components/CrmGrid';
 import { RecordPanel } from '../components/RecordPanel';
 import { StatusPill } from '../components/StatusPill';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
+import { CrmViewLoading } from '../components/CrmViewLoading';
 
 const OPP_PROJECTION_COLS: CrmProjectionColumn[] = [
   { key: CRM_PROJECTION.projectId, label: 'Project handoff', format: 'text' },
@@ -37,6 +38,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
     opportunitiesDb,
     projectsDb,
     tasks,
+    ready,
     needsPackInstall,
     installingPack,
     installError,
@@ -82,6 +84,7 @@ export function PipelineView({ status }: { status: CrmStatus }) {
     }
   };
 
+  if (!ready && !opportunitiesDb) return <CrmViewLoading label="Loading pipelines…" />;
   if (!opportunitiesDb) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8 sm:px-6">

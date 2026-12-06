@@ -11,6 +11,7 @@ import { QuickActivityComposer } from '../components/QuickActivityComposer';
 import { RecordPanel } from '../components/RecordPanel';
 import { crmPaletteVar, nearestCrmPalette } from '../components/StatusPill';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
+import { CrmViewLoading } from '../components/CrmViewLoading';
 
 type ActivityBucket = 'overdue' | 'today' | 'upcoming' | 'done';
 
@@ -29,7 +30,7 @@ function bucketForActivity(rec: TaskRow, today: string): ActivityBucket {
 export function ActivitiesView({ status }: { status: CrmStatus }) {
   const { activityId } = useParams();
   const navigate = useNavigate();
-  const { activitiesDb, tasks, needsPackInstall, installingPack, installError, installCrmPack } = useCrmDatabases();
+  const { activitiesDb, ready, recordsReady, tasks, needsPackInstall, installingPack, installError, installCrmPack } = useCrmDatabases();
   const [composerOpen, setComposerOpen] = useState(false);
 
   const today = todayISO();
@@ -76,6 +77,7 @@ export function ActivitiesView({ status }: { status: CrmStatus }) {
     });
   };
 
+  if ((!ready && !activitiesDb) || (activitiesDb && !recordsReady)) return <CrmViewLoading label="Loading activities…" />;
   if (!activitiesDb) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8 sm:px-6">

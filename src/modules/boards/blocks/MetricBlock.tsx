@@ -43,7 +43,9 @@ function MetricBlockInner({ block }: { block: LocalRow }) {
   const board = boards?.find((b) => b.id === databaseId);
 
   if (!databaseId) return <BlockNotice>Pick a database in Configure.</BlockNotice>;
-  if (boards === undefined || tasks === undefined) return <BlockNotice tone="loading">Loading…</BlockNotice>;
+  // Reserve the loaded tile's height (value + label = 62 px) so the blocks below
+  // do not jump 20 px each when the numbers arrive.
+  if (boards === undefined || tasks === undefined) return <div className="min-h-[62px]"><BlockNotice tone="loading">Loading…</BlockNotice></div>;
   if (!board) return <BlockNotice>Database missing — pick another in Configure.</BlockNotice>;
   if (isArchived(board)) return <BlockNotice>Source database is archived.</BlockNotice>;
 

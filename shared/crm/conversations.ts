@@ -51,6 +51,20 @@ export function isFactStale(
   return fact.reviewBy !== null && fact.reviewBy < now;
 }
 
+/**
+ * Machine scaffolding that the reply composer inserts so staff can see what a
+ * draft was built from. It is for the person editing, never for the supporter:
+ * a draft that still contains it must not be sent as it stands.
+ * Returns a plain-language label for each kind still present (empty = clean).
+ */
+export function findDraftScaffolding(bodyText: string): string[] {
+  const found: string[] = [];
+  if (/\[fact:[A-Za-z0-9_-]+\]/.test(bodyText)) found.push('fact reference markers such as [fact:…]');
+  if (/^To be confirmed by staff before sending:/m.test(bodyText)) found.push('the “To be confirmed by staff before sending” list');
+  if (/\[Staff guidance noted:/.test(bodyText)) found.push('the “[Staff guidance noted: …]” note');
+  return found;
+}
+
 export const CrmFactDtoSchema = z.object({
   id: z.string().min(1),
   scope: z.string().min(1),

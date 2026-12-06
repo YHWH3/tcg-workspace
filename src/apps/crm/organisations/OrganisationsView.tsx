@@ -1,21 +1,24 @@
 import { useNavigate, useParams } from 'react-router';
 import { Building2, Database } from 'lucide-react';
 import type { CrmStatus } from '../../../../shared/crm/contracts';
-import { useDbRecords, type FieldKey } from '../../../core/records';
+import { useDbRecordsState, type FieldKey } from '../../../core/records';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { CrmGrid } from '../components/CrmGrid';
 import { RecordPanel } from '../components/RecordPanel';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
+import { CrmViewLoading } from '../components/CrmViewLoading';
 
 export function OrganisationsView({ status: _status }: { status: CrmStatus }) {
   const { orgId } = useParams();
   const navigate = useNavigate();
   const isOffline = !useStore(onlineStore);
-  const { orgsDb, installingPack, installError, installCrmPack } = useCrmDatabases();
-  const records = useDbRecords(orgsDb?.id).filter((r) => !r.parentId);
+  const { orgsDb, ready, installingPack, installError, installCrmPack } = useCrmDatabases();
+  const { records: orgRows, ready: orgRowsReady } = useDbRecordsState(orgsDb?.id);
+  const records = orgRows.filter((r) => !r.parentId);
   const selectedRecord = orgId ? records.find((r) => r.id === orgId) : undefined;
 
+  if (!ready && !orgsDb) return <CrmViewLoading label="Loading organisations…" />;
   if (!orgsDb) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8">
@@ -64,6 +67,7 @@ export function OrganisationsView({ status: _status }: { status: CrmStatus }) {
           selectedRecordId={selectedRecord?.id ?? null}
           onSelectRecord={(id) => navigate(`/crm/organisations/${id}`)}
           defaultGroupBy={'p_f_partnership' as FieldKey}
+          loading={!orgRowsReady}
           emptyTitle="No organisations recorded yet"
           emptyBody="Add your first organisation to track partners, funders, venues and maker collectives."
         />

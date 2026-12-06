@@ -40,6 +40,7 @@ import {
 import { CrmGrid, type CrmProjectionColumn } from '../components/CrmGrid';
 import { RecordPanel } from '../components/RecordPanel';
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
+import { CrmViewLoading } from '../components/CrmViewLoading';
 
 const APP_PROJECTION_COLS: CrmProjectionColumn[] = [
   { key: CRM_PROJECTION.programmeSlug, label: 'Programme', format: 'text' },
@@ -322,6 +323,7 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
     opportunitiesDb,
     eventsDb,
     tasks,
+    ready,
     needsPackInstall,
     installingPack,
     installError,
@@ -431,6 +433,7 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
     }
   };
 
+  if (!ready && !applicationsDb && subTab === 'applications' && enquiries.length === 0) return <CrmViewLoading label="Loading applications…" />;
   if (!applicationsDb && subTab === 'applications' && enquiries.length === 0) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8 sm:px-6">

@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../../core/documentTitle';
 import {DASHBOARD_BLOCK_TYPES} from '../../../shared/templates';
 import {ReliabilityChip} from '../../core/ReliabilityPanel';
 import {MoveSpaceButton} from '../../core/MoveSpace';
@@ -18,7 +19,7 @@ import { Slot } from '../slots';
 import { PresenceStack } from '../../core/presence';
 import { Backlinks } from './Backlinks';
 import { SharePopover } from './Share';
-import { createPage, deletePage, renamePage, usePages, visiblePages, type PageRow } from './api';
+import { createPage, deletePage, renamePage, usePages, usePagesState, visiblePages, type PageRow } from './api';
 import { BlockEditor } from './BlockEditor';
 import { SelectionAskAi } from './SelectionAskAi';
 import { AskAiMenu } from '../../core/assistant/AskAiMenu';
@@ -29,10 +30,13 @@ import { useUsers } from '../../core/users';
 import type { BoardRow, TaskRow } from '../boards/api';
 
 export function PagesHome() {
-  const pages = usePages();
+  const { pages, ready } = usePagesState();
   const visible = useMemo(() => visiblePages(pages), [pages]);
   const navigate = useNavigate();
   const roots = visible.filter((p) => !p.parentId);
+  // Until the first local read settles, "no pages" would be a guess: render an
+  // empty, aria-busy region instead of the "No pages yet" empty state.
+  if (!ready) return <div className="h-full" aria-busy="true" />;
   if (roots.length > 0) {
     const sorted = [...roots].sort((a, b) => cmpOrder(a.order, b.order));
     return <Navigate to={`/pages/${sorted[0].id}`} replace />;
@@ -85,6 +89,7 @@ export function PageView() {
     false,
   );
   useAssistantContext(pageId && page && !page.deleted ? { kind: 'page', id: pageId } : null);
+  useDocumentTitle(page && !page.deleted ? String(page.title ?? '').trim() || 'Untitled page' : null);
 
   useEffect(() => {
     if (page && !focused) setTitle(String(page.title ?? ''));

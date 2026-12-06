@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../../core/documentTitle';
 import {AttentionEditor} from './AttentionEditor';
 import {useWorkspaceLocale} from '../../core/workspaceLocale';
 import {MoveSpaceButton} from '../../core/MoveSpace';
@@ -47,6 +48,7 @@ export function BoardPage() {
   const navigate = useNavigate();
   const board = useBoard(boardId);
   useAssistantContext(board ? { kind: 'database', id: board.id } : null);
+  useDocumentTitle(board ? String(board.name ?? '') || 'Board' : null);
   const tasks = useTasks();
   const users = useUsers();
   const me = useStore(authStore).user?.id;

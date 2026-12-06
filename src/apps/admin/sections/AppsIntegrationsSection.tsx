@@ -5,7 +5,7 @@ import type { AdminIntegrationDto } from '../../../../shared/adminCenter';
 import { toast } from '../../../core/files';
 import { Button, Spinner } from '../../../core/ui';
 import { adminApi } from '../api';
-import { Card, EmptyNotice, fmtDateTime, PageHeader, StatusBadge, useAdminCenter } from '../ui';
+import { Card, EmptyNotice, fmtDateTime, PageHeader, StatusBadge, useAdminCenter, SectionLoading } from '../ui';
 
 export function ConnectedAppsSection() {
   const { runProtected } = useAdminCenter();
@@ -96,13 +96,7 @@ export function AiMcpSection() {
     toast(`${label} copied`);
   };
 
-  if (loading && !data) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !data) return <SectionLoading title="AI and MCP access" description="Unified Model Context Protocol (MCP) connector posture, hosted inference status, and human-approval governance." />;
 
   const ai = data?.aiPolicy;
 
@@ -121,7 +115,7 @@ export function AiMcpSection() {
                 <dt className="font-medium text-neutral-500">MCP Endpoint</dt>
                 <dd className="mt-1 flex items-center justify-between gap-2 rounded-lg bg-neutral-50 px-2.5 py-2 font-mono dark:bg-neutral-800">
                   <span className="truncate">{ai.mcpEndpoint}</span>
-                  <Button variant="ghost" size="sm" onClick={() => copy(ai.mcpEndpoint, 'MCP endpoint')}>
+                  <Button variant="ghost" size="sm" aria-label="Copy connector address" title="Copy connector address" onClick={() => copy(ai.mcpEndpoint, 'MCP endpoint')}>
                     <Copy size={13} />
                   </Button>
                 </dd>

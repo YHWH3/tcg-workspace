@@ -27,7 +27,10 @@ import { withIdempotency } from './idempotency';
 import { beginChangeset, commitChangeset, undoChangeset, type ChangesetCtx } from './changesets';
 import { planDeleteImpact, type ImpactRow } from '../shared/impact';
 import type { AuthUser } from './auth';
-import { importFileFromUrl, RemoteFileError } from './remotefile';
+import { importFileFromUrl, RemoteFileError, stageAttachmentBytes, discardStagedBytes } from './remotefile';
+import { finalize } from './fileStore';
+import { kindOf } from '../shared/filekinds';
+import { validateAutomation, type AutomationConfig } from '../shared/automations';
 import { cmpOrder, orderBetween, uuid } from '../shared/order';
 import { blocksToMarkdown, markdownToBlocks, renderMentionText, resolveMentionText, markdownBlockPatch } from '../shared/markdown';
 import { DASHBOARD_BLOCK_TYPES, planTemplateInstantiation } from '../shared/templates';
@@ -666,7 +669,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       }
       // Auxiliary server-table operations keep their dedicated authorizers. Record
       // plans are evaluated without writes before any significant operation lands.
-      const auxiliary=new Set(['request_approval','decide_approval','undo_change','publish_page','publish_moodboard']);
+      const auxiliary=new Set(['request_approval','decide_approval','undo_change','publish_page','publish_moodboard','attach_file']);
       let captured: {ops:PreviewOp[];result:ToolResult;expected:Map<string,number>}|undefined;
       if(!auxiliary.has(name)&&name!=='share_moodboard') {
         const original=ctx.env,cs=ctx.cs,tool=ctx.toolName,ops:PreviewOp[]=[],plannedRevisions=new Map<string,number>();
@@ -1164,7 +1167,11 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       const pagePatch: Record<string, unknown> = {};
       if (a.title !== undefined) pagePatch.title = a.title;
       if (a.icon !== undefined) pagePatch.icon = a.icon;
-      if (a.parentId !== undefined) pagePatch.parentId = a.parentId;
+      if (a.parentId !== undefined) {
+        const cycle = await pageParentError(a.pageId, a.parentId);
+        if (cycle) return err(cycle);
+        pagePatch.parentId = a.parentId;
+      }
       if (a.isTemplate !== undefined) pagePatch.isTemplate = a.isTemplate;
       if (Object.keys(pagePatch).length) {
         ops.push({ collection: 'pages', id: a.pageId, patch: pagePatch });
@@ -3697,6 +3704,221 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
     return txt({ id, databaseId: a.databaseId, enabled: false, url: `${ctx.origin}/forms/${a.databaseId}/${id}` });
   });
 
+  /* ---------- coverage: positioning, file bytes, automation drafts ---------- */
+
+  /** A page may not become its own ancestor (the tree would detach from the root). */
+  async function pageParentError(pageId: string, parentId: string | null): Promise<string | null> {
+    if (parentId === null) return null;
+    if (parentId === pageId) return 'cycle: a page cannot be its own parent';
+    const parent = await rec(ctx.env, 'pages', parentId);
+    if (!parent || parent.data.deleted) return 'parent page not found';
+    const subtree = await pageClosure(ctx.env, pageId);
+    if (subtree.pages.some((p) => p.id === parentId)) return 'cycle: the new parent is inside this page';
+    return null;
+  }
+
+  /** Order key for a slot among `siblings` (already sorted, mover excluded). */
+  const slotOrder = (siblings: Rec[], beforeId?: string, afterId?: string): string | { error: string } => {
+    const key = (r: Rec | undefined) => (r ? String(r.data.order ?? '') || null : null);
+    if (beforeId) {
+      const i = siblings.findIndex((s) => s.id === beforeId);
+      if (i < 0) return { error: 'beforeId is not a sibling at the destination' };
+      return orderBetween(key(siblings[i - 1]), key(siblings[i]));
+    }
+    if (afterId) {
+      const i = siblings.findIndex((s) => s.id === afterId);
+      if (i < 0) return { error: 'afterId is not a sibling at the destination' };
+      return orderBetween(key(siblings[i]), key(siblings[i + 1]));
+    }
+    return orderBetween(key(siblings[siblings.length - 1]), null);
+  };
+
+  reg('move_item', {
+    description: 'Move or reorder one page, block or record. page: parentId (page id, or null for top level) and/or its position among sibling pages. block: its position on the page, or pageId to move it to another page or record body (attachments follow the block). record: its position within its stage, and optionally stage (column id or name). beforeId/afterId name a sibling at the destination; omit both to place it last. Page cycles are rejected. Use set_parent to nest records and update_records databaseId to change database.',
+    inputSchema: z.object({
+      type: z.enum(['page', 'block', 'record']),
+      id: z.string(),
+      expectedRev: z.number().optional().describe('Rev from your read; guards against moving something that changed since'),
+      parentId: z.string().nullable().optional().describe('page only: destination parent page id, null = top level'),
+      pageId: z.string().optional().describe('block only: destination page or record id'),
+      stage: z.string().optional().describe('record only: destination stage (column id or name)'),
+      beforeId: z.string().optional(),
+      afterId: z.string().optional(),
+    }).strict(),
+    annotations: { idempotentHint: true },
+  }, async (a) => {
+    if (a.beforeId && a.afterId) return err('pass beforeId or afterId, not both');
+    if ((a.beforeId ?? a.afterId) === a.id) return err('an item cannot be positioned relative to itself');
+    if (a.type !== 'page' && a.parentId !== undefined) return err('parentId applies to pages; use set_parent for records');
+    if (a.type !== 'block' && a.pageId !== undefined) return err('pageId applies to blocks');
+    if (a.type !== 'record' && a.stage !== undefined) return err('stage applies to records');
+    let op: WriteOp; let title = ''; let url: string;
+    if (a.type === 'page') {
+      const p = await rec(ctx.env, 'pages', a.id);
+      if (!p || p.data.deleted) return err('page not found');
+      const parentId = a.parentId !== undefined ? a.parentId : ((p.data.parentId as string | null) ?? null);
+      if (a.parentId !== undefined) { const cycle = await pageParentError(a.id, a.parentId); if (cycle) return err(cycle); }
+      const siblings = live((parentId ? await listBy(ctx.env, 'pages', 'parentId', parentId) : await listRootPages(ctx.env)).map(toRec))
+        .filter((s) => s.id !== a.id && ((s.data.parentId as string | null) ?? null) === parentId).sort(byOrder);
+      const order = slotOrder(siblings, a.beforeId, a.afterId);
+      if (typeof order !== 'string') return err(order.error);
+      op = { collection: 'pages', id: a.id, patch: { parentId, order } };
+      title = titleOf(p, 'Untitled'); url = pageUrl(ctx, a.id);
+    } else if (a.type === 'block') {
+      const b = await rec(ctx.env, 'blocks', a.id);
+      if (!b || b.data.deleted) return err('block not found');
+      const pageId = a.pageId ?? String(b.data.pageId ?? '');
+      if (a.pageId !== undefined && a.pageId !== b.data.pageId) {
+        const dest = await getRec(ctx.env, a.pageId);
+        if (!dest || dest.data.deleted || (dest.collection !== 'pages' && dest.collection !== 'tasks')) return err('destination page or record not found');
+      }
+      const siblings = live((await listBy(ctx.env, 'blocks', 'pageId', pageId)).map(toRec)).filter((s) => s.id !== a.id).sort(byOrder);
+      const order = slotOrder(siblings, a.beforeId, a.afterId);
+      if (typeof order !== 'string') return err(order.error);
+      op = { collection: 'blocks', id: a.id, patch: { pageId, order } };
+      url = pageUrl(ctx, pageId);
+    } else {
+      const r = await rec(ctx.env, 'tasks', a.id);
+      if (!r || r.data.deleted) return err('record not found');
+      const boardId = String(r.data.boardId ?? '') || 'board-default';
+      const board = await rec(ctx.env, 'boards', boardId);
+      const cols = board ? boardColumns(board) : [];
+      let status = cols.find((c) => c.id === r.data.status)?.id ?? cols[0]?.id ?? String(r.data.status ?? 'todo');
+      if (a.stage !== undefined) {
+        const lc = a.stage.toLowerCase();
+        const col = cols.find((c) => c.id === a.stage) ?? cols.find((c) => c.name.toLowerCase() === lc);
+        if (!col) return err(`stage ${a.stage} is not a stage of this database`);
+        status = col.id;
+      }
+      const rows = live((boardId === 'board-default' ? await listDefaultBoardTasks(ctx.env) : await listBy(ctx.env, 'tasks', 'boardId', boardId)).map(toRec));
+      const siblings = rows.filter((s) => s.id !== a.id && (cols.find((c) => c.id === s.data.status)?.id ?? cols[0]?.id ?? s.data.status) === status).sort(byOrder);
+      const order = slotOrder(siblings, a.beforeId, a.afterId);
+      if (typeof order !== 'string') return err(order.error);
+      op = { collection: 'tasks', id: a.id, patch: { status, order } };
+      title = titleOf(r, 'Untitled'); url = taskUrl(ctx, r);
+    }
+    const ops = [op];
+    if (a.type !== 'block') ops.push(activityOp(ctx.userId, ctx.clientName, 'moved', a.type === 'page' ? 'page' : 'task', a.id, title, ctx.cs?.id));
+    await write(ctx, ops, { expect: a.expectedRev !== undefined ? new Map([[a.id, a.expectedRev]]) : undefined });
+    return txt({ id: a.id, type: a.type, ...op.patch, url });
+  });
+
+  const ATTACH_PARENT = { record: 'tasks', block: 'blocks', mooditem: 'mooditems' } as const;
+  // The MCP transport refuses request bodies over 4 MiB (SDK default, not raised here);
+  // base64 adds a third, so one call carries at most 3 MB of file data.
+  const ATTACH_MAX_BYTES = 3_000_000;
+  const MIME_BY_EXT: Record<string, string> = { pdf: 'application/pdf', csv: 'text/csv', md: 'text/markdown', txt: 'text/plain', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+  reg('attach_file', {
+    description: 'Attach a file you already hold, as base64 bytes (at most 3 MB decoded: one MCP message is limited to 4 MiB), to a record, a page block or a moodboard item — for example a CSV or Markdown export you generated, a small PDF or an image. It is stored like a browser upload and counts toward the workspace quota. Read it back with read_attachment_text. Web URLs are not fetched here: network imports need separate human consent. Not available to the embedded assistant.',
+    inputSchema: z.object({
+      parentType: z.enum(['record', 'block', 'mooditem']),
+      parentId: z.string(),
+      name: z.string().trim().min(1).max(120),
+      mime: z.string().max(100).optional().describe('MIME type; guessed from the name when omitted'),
+      contentBase64: z.string().min(1).max(Math.ceil(ATTACH_MAX_BYTES / 3) * 4 + 64),
+      caption: z.string().max(2000).optional(),
+    }).strict(),
+    annotations: { idempotentHint: false },
+  }, async (a) => {
+    if (ctx.env.MCP_PLAN) return err('attach_file stores bytes and cannot be previewed');
+    const parent = await rec(ctx.env, ATTACH_PARENT[a.parentType], a.parentId);
+    if (!parent || parent.data.deleted) return err(`${a.parentType} not found`);
+    const b64 = a.contentBase64.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64) || b64.length % 4 === 1) return err('contentBase64 is not valid base64');
+    let bin: string;
+    try { bin = atob(b64); } catch { return err('contentBase64 is not valid base64'); }
+    if (bin.length > ATTACH_MAX_BYTES) return err('file too large for one MCP call (max 3 MB); upload larger files in Workspace');
+    if (bin.length === 0) return err('file is empty');
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const given = (a.mime ?? '').toLowerCase().split(';')[0].trim();
+    const mime = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(given) ? given : (MIME_BY_EXT[a.name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream');
+    let staged: { fileId: string; bytes: Uint8Array<ArrayBuffer> };
+    try { staged = await stageAttachmentBytes(ctx.env, bytes, mime, ctx.userId); }
+    catch (e) { return err(e instanceof RemoteFileError ? e.message : 'file could not be stored'); }
+    const internalParent = a.parentType === 'record' ? 'task' : a.parentType;
+    const patch: Record<string, unknown> = { name: a.name, mime, size: staged.bytes.length, kind: kindOf(mime), parentType: internalParent, parentId: a.parentId, uploadedBy: ctx.userId, createdAt: Date.now(), ...(a.caption ? { caption: a.caption } : {}) };
+    try {
+      await write(ctx, [{ collection: 'files', id: staged.fileId, patch }, activityOp(ctx.userId, ctx.clientName, 'attached', internalParent, a.parentId, a.name, ctx.cs?.id)]);
+    } catch (e) {
+      await discardStagedBytes(ctx.env, staged.fileId).catch(() => {});
+      throw e;
+    }
+    await finalize(ctx.env, staged.fileId);
+    return txt({ id: staged.fileId, name: a.name, mime, size: staged.bytes.length, kind: patch.kind, parentType: a.parentType, parentId: a.parentId, url: `${ctx.origin}/api/files/${encodeURIComponent(staged.fileId)}` });
+  });
+
+  const automationAction = z.object({
+    type: z.enum(['create_record', 'create_from_template', 'set_field', 'notify', 'request_approval', 'add_subrecords', 'ai_classify']),
+    databaseId: z.string().optional(), title: z.string().max(500).optional(), fields: z.record(z.string(), z.unknown()).optional(),
+    link: z.object({ fieldId: z.string().nullable().optional() }).nullable().optional(),
+    templateId: z.string().optional(), vars: z.record(z.string(), z.string()).optional(),
+    fieldKey: z.string().optional(), value: z.unknown().optional(),
+    userField: z.string().optional(), userIds: z.array(z.string()).max(20).optional(), message: z.string().max(2000).optional(),
+    approverField: z.string().optional(), approverId: z.string().optional(), note: z.string().max(2000).optional(),
+    titles: z.array(z.string().max(500)).max(50).optional(), options: z.array(z.string().max(100)).max(30).optional(),
+  }).strict();
+  const automationFilter = z.object({ key: z.string().max(80), op: z.enum(FILTER_OPERATORS), value: z.unknown().optional() }).strict();
+  reg('save_automation_draft', {
+    description: 'Create a disabled automation draft on a database, or replace a disabled draft (pass automationId and expectedRev from list_automations). Triggers: record.created, stage_changed {to}, field_changed {fieldId}, date_offset {dateKey, days}, form.submitted {formId}. Actions: create_record, create_from_template, set_field, notify, request_approval, add_subrecords, ai_classify. Field keys are title, status, assigneeId, dueDate, priority or p_<field id> (get_board lists field ids). Drafts never run: a person reviews and switches it on in the returned Workspace editor, where enabled automations are also edited.',
+    inputSchema: z.object({
+      databaseId: z.string(),
+      automationId: z.string().optional(),
+      expectedRev: z.number().int().nonnegative().optional(),
+      name: z.string().trim().min(1).max(200),
+      trigger: z.object({
+        kind: z.enum(['record.created', 'stage_changed', 'field_changed', 'date_offset', 'form.submitted']),
+        to: z.string().optional(), fieldId: z.string().optional(), dateKey: z.string().optional(),
+        days: z.number().int().min(-3650).max(3650).optional(), formId: z.string().optional(),
+      }).strict(),
+      conditions: z.array(automationFilter).max(20).optional(),
+      actions: z.array(automationAction).max(10).optional(),
+      branches: z.array(z.object({ name: z.string().max(200).optional(), conditions: z.array(automationFilter).max(20), actions: z.array(automationAction).max(10) }).strict()).max(5).optional(),
+      otherwise: z.array(automationAction).max(10).nullable().optional(),
+      dryRun: dryRunInput,
+    }).strict(),
+    annotations: { idempotentHint: true },
+  }, async (a) => {
+    const board = await rec(ctx.env, 'boards', a.databaseId);
+    if (!board || board.data.deleted || board.data.archived) return err('database not available');
+    const existing = a.automationId ? await rec(ctx.env, 'automations', a.automationId) : null;
+    if (a.automationId && (!existing || existing.data.deleted || existing.data.databaseId !== a.databaseId)) return err('automation not found');
+    if (existing && existing.data.enabled !== false) return err('edit enabled automations in the Workspace automation editor');
+    if (existing && a.expectedRev === undefined) return err('expectedRev is required to replace an existing draft');
+    const allActions = [...(a.actions ?? []), ...(a.branches ?? []).flatMap((b) => b.actions), ...(a.otherwise ?? [])];
+    if (!allActions.length) return err('at least one action is required');
+    if (a.trigger.kind === 'stage_changed' && a.trigger.to) {
+      // Accept a stage name as well as its column id (the editor stores the id).
+      const lc = a.trigger.to.toLowerCase();
+      const col = boardColumns(board).find((c) => c.id === a.trigger.to) ?? boardColumns(board).find((c) => c.name.toLowerCase() === lc);
+      if (col) a.trigger.to = col.id;
+    }
+    const config: AutomationConfig = {
+      databaseId: a.databaseId, name: a.name, trigger: a.trigger, conditions: a.conditions ?? [], actions: a.actions ?? [],
+      ...(a.branches ? { branches: a.branches.map((b) => ({ ...b, conditions: b.conditions ?? [] })), otherwise: a.otherwise ?? null } : {}),
+    } as AutomationConfig;
+    const boardIds = [...new Set([a.databaseId, ...allActions.map((x) => x.databaseId).filter((x): x is string => !!x)])];
+    const templateIds = [...new Set(allActions.map((x) => x.templateId).filter((x): x is string => !!x))];
+    const refs = await getRecs(ctx.env, [...boardIds, ...templateIds, ...(a.trigger.formId ? [a.trigger.formId] : [])]);
+    const liveRef = (id: string, collection: string) => { const r = refs.get(id); return r && r.collection === collection && !r.data.deleted ? r : undefined; };
+    const errors = validateAutomation(config, {
+      boardsById: new Map(boardIds.flatMap((id) => { const r = liveRef(id, 'boards'); return r ? [[id, r.data] as [string, Record<string, unknown>]] : []; })),
+      memberIds: new Set((await users(ctx.env)).filter((u) => !u.disabled).map((u) => u.id)),
+      templateIds: new Set(templateIds.filter((id) => liveRef(id, 'pages')?.data.isTemplate === true)),
+      formIds: new Set(a.trigger.formId && liveRef(a.trigger.formId, 'forms') ? [a.trigger.formId] : []),
+    });
+    if (errors.length) return { ...txt({ error: 'automation_validation', details: errors }), isError: true };
+    const id = existing?.id ?? `auto_${uuid().replace(/-/g, '').slice(0, 12)}`;
+    const url = `${ctx.origin}/automations/${encodeURIComponent(a.databaseId)}`;
+    if (a.dryRun) return txt({ dryRun: true, summary: `save_automation_draft ${existing ? 'replace' : 'create'}`, id, enabled: false, config, warnings: [], url });
+    const now = Date.now();
+    await write(ctx, [{ id, collection: 'automations', patch: {
+      ...config, branches: config.branches ?? null, otherwise: config.otherwise ?? null, updatedBy: ctx.userId, updatedAt: now,
+      ...(!existing ? { enabled: false, createdAt: now, createdBy: ctx.userId } : {}),
+    } }], { expect: existing ? new Map([[existing.id, a.expectedRev!]]) : undefined });
+    return txt({ id, databaseId: a.databaseId, enabled: false, url });
+  });
+
   const linkRec = async (kind: 'relation' | 'blocks' | 'related', fieldId: string, fromType: string, fromId: string, toType: string, toId: string): Promise<{ id: string; existed: boolean }> => {
     const { linkId } = await import('../shared/linkid');
     const id = linkId(kind, fieldId, fromId, toId);
@@ -4448,6 +4670,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       catch (error) { return err(error instanceof Error ? error.message : 'Invalid date filter.'); }
       await fillCaches(ctx);
       const include = new Set(a.include ?? ['fields']);
+      const currency = include.has('fields') ? (await readWorkspaceSettings(ctx.env)).currency : 'INR';
       let saved: ViewConfig | undefined;
       let savedType: unknown;
       if (a.viewId) {
@@ -4467,12 +4690,19 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       const relLinks: Rec[] = [];
       const loadRelations = async (rows: Rec[]) => {
         const links = (await listLinksFor(ctx.env, rows.map((r) => r.id), 'relation')).map(toRec).filter((l) => l.data.fieldId);
-        await loadTitleIds(ctx, links.map((l) => String(l.data.toId)));
+        await loadTitleIds(ctx, links.flatMap((l) => [String(l.data.toId), String(l.data.fromId)]));
         relLinks.push(...links);
       };
       const relationTitles = (recordId: string, fieldId: string) => {
-        const toIds = relLinks.filter((l) => l.data.fieldId === fieldId && String(l.data.fromId) === recordId).map((l) => String(l.data.toId));
-        return toIds.map((id) => ctx.pageTitleById.get(id) ?? id);
+        // A two-way relation stores one link under the primary field; the paired
+        // (reverse) field reads the same links from the target side, as get_record does.
+        const def = fmap.get(fieldId);
+        const reverse = !!(def?.relation?.pairedFieldId && def.relation.primary === false);
+        const otherIds = reverse
+          ? relLinks.filter((l) => l.data.fieldId === def!.relation!.pairedFieldId && String(l.data.toId) === recordId).map((l) => String(l.data.fromId))
+          : relLinks.filter((l) => l.data.fieldId === fieldId && String(l.data.fromId) === recordId).map((l) => String(l.data.toId));
+        // Relation targets are records or pages; record titles live in their own map.
+        return [...new Set(otherIds)].map((id) => ctx.recordTitleById.get(id) ?? ctx.pageTitleById.get(id) ?? id);
       };
       const dateContext=await serverDateContext(ctx.env);
       const vctx = { meId: ctx.userId, today:dateContext.today,timeZone:dateContext.timeZone, fieldsById: fmap, relationTitles, columnsById: new Map(boardColumns(board).map((c, i) => [c.id, i])) };
@@ -4521,11 +4751,13 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       const depEdges = include.has('deps') ? (await listLinksFor(ctx.env, ids, 'blocks')).map((l) => [String(l.data.fromId), String(l.data.toId)] as [string, string]) : [];
       const out = page.map((r) => {
         const data = r.data;
-        const row: Record<string, unknown> = { id: r.id, rev: r.rev, title: data.title, status: data.status, archived: data.archived === true, url: recordUrl(a.databaseId, r.id) };
+        const row: Record<string, unknown> = { id: r.id, rev: r.rev, title: data.title, status: data.status, stageName: boardColumns(board).find((c) => c.id === columnIdFor(board, data.status))?.name ?? null, archived: data.archived === true, url: recordUrl(a.databaseId, r.id) };
         if (include.has('fields')) {
           const fields: Record<string, unknown> = {};
           for (const f of fieldsOf(board.data)) fields[f.name] = f.type === 'relation' ? relationTitles(r.id, f.id) : data[propKey(f.id)];
           row.fields = fields;
+          // Stored values keep option/person ids (they round-trip into writes); display is the readable text.
+          row.display = namedFieldValues(board, r, ctx.userNameById, currency);
         }
         if (include.has('subrecords')) row.children = children.filter((t) => String(t.data.parentId ?? '') === r.id).map((t) => ({ id: t.id, title: t.data.title }));
         if (include.has('deps')) {
@@ -4571,7 +4803,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
           const vals = tos.map((l) => {
             const other = fw ? String(l.data.toId) : String(l.data.fromId);
             linkedIds.add(other);
-            return { id: other, title: ctx.pageTitleById.get(other) ?? '' };
+            return { id: other, title: ctx.recordTitleById.get(other) ?? ctx.pageTitleById.get(other) ?? '' };
           });
           relations[f.name] = vals;
         } else {
@@ -4592,6 +4824,8 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       return txt({
         record: {
           id: r.id, rev: r.rev, url: recordUrl(dbId, r.id), databaseId: dbId, title: r.data.title, stage: r.data.status,
+          stageName: board ? boardColumns(board).find((c) => c.id === columnIdFor(board, r.data.status))?.name ?? null : null,
+          display: board ? namedFieldValues(board, r, ctx.userNameById, (await readWorkspaceSettings(ctx.env)).currency) : {},
           assignee: ctx.userNameById.get(String(r.data.assigneeId ?? '')), due: r.data.dueDate, priority: r.data.priority,
           fields, relations,
           parent: parent ? { id: parent.id, title: parent.data.title } : null,

@@ -39,6 +39,24 @@ export function PageHeader({
   );
 }
 
+/** Loading state that keeps the section's heading on screen. Swapping the whole
+ *  page for a bare spinner made the title vanish and reappear on every section
+ *  switch, which read as a flicker. */
+export function SectionLoading({ title, description }: { title: string; description?: string }) {
+  return (
+    <div aria-busy="true">
+      <PageHeader title={title} description={description} />
+      <p role="status" className="sr-only">
+        Loading {title.toLowerCase()}…
+      </p>
+      <div className="space-y-3" aria-hidden="true">
+        <div className="h-24 animate-pulse rounded-lg bg-neutral-200/70 dark:bg-neutral-800/60" />
+        <div className="h-40 animate-pulse rounded-lg bg-neutral-200/70 dark:bg-neutral-800/60" />
+      </div>
+    </div>
+  );
+}
+
 export function Card({
   title,
   subtitle,

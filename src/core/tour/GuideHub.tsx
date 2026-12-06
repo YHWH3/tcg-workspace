@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Circle, CircleDot, GraduationCap, Play, RotateCcw, SkipForward } from 'lucide-react';
+import { useDocumentTitle } from '../documentTitle';
 import { useIsMobile } from '../mobile';
 import { Button, Dialog, Spinner } from '../ui';
 import { chapterSummary, resetAllProgress, restartChapter, type ChapterStatus } from '../../../shared/guide';
@@ -28,7 +29,7 @@ export function GuideHub() {
   const compact = useIsMobile();
   const [confirm, setConfirm] = useState<null | { kind: 'all' } | { kind: 'one'; chapter: TourChapter }>(null);
   useEffect(() => { void loadCourse(); }, []);
-  useEffect(() => { document.title = 'Guided course'; }, []);
+  useDocumentTitle('Guided course');
 
   const list = useMemo(() => (chapters ? visibleChapters(chapters) : []), [chapters]);
   const rows = useMemo(() => list.map((c) => {

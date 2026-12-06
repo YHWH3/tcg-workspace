@@ -4,7 +4,7 @@ import type { AuthPolicyDto } from '../../../../shared/adminCenter';
 import { toast } from '../../../core/files';
 import { Button, Field, Input, Spinner } from '../../../core/ui';
 import { adminApi } from '../api';
-import { Card, EmptyNotice, fmtDateTime, PageHeader, RoleBadge, StatusBadge, useAdminCenter } from '../ui';
+import { Card, EmptyNotice, fmtDateTime, PageHeader, RoleBadge, StatusBadge, useAdminCenter, SectionLoading } from '../ui';
 
 export function SecuritySection() {
   const { runProtected } = useAdminCenter();
@@ -129,13 +129,7 @@ export function SecuritySection() {
     }
   };
 
-  if (loading && !policy) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size={20} />
-      </div>
-    );
-  }
+  if (loading && !policy) return <SectionLoading title="Authentication and security" description="Password policy, session lifetime, login protection, personal password update, and optional TOTP authenticator MFA." />;
 
   return (
     <div className="space-y-5">

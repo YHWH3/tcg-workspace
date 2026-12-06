@@ -10,7 +10,7 @@ import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
 import { AdaptiveDialog } from '../../../core/ui';
 import { ExternalBookingsPersonTab } from '../bookings/ExternalBookingsView';
-import { recordTitle, useDbRecords, type FieldKey } from '../../../core/records';
+import { recordTitle, useDbRecordsState, type FieldKey } from '../../../core/records';
 import type { CrmProjectionColumn } from '../components/CrmGrid';
 import { CrmGrid } from '../components/CrmGrid';
 import { RecordPanel } from '../components/RecordPanel';
@@ -24,6 +24,7 @@ import {
 } from '../api';
 import { MergeCompareDialog } from './MergeCompareDialog';
 import { MergeHistoryTab } from './MergeHistoryTab';
+import { CrmViewLoading } from '../components/CrmViewLoading';
 
 // Preserves transient confirmation banners across fail-closed access revalidation remounts for the same user.
 let pendingPeopleBanner: { userId: string; text: string } | null = null;
@@ -48,8 +49,9 @@ export function PeopleView({ status }: { status: CrmStatus }) {
     (!user?.workspaceRole && user?.role === 'admin');
   const canUnmerge = canMerge && isAdminOrOwner;
 
-  const { peopleDb, needsPackInstall, installingPack, installError, installCrmPack } = useCrmDatabases();
-  const allRecords = useDbRecords(peopleDb?.id).filter((r) => !r.parentId);
+  const { peopleDb, ready, needsPackInstall, installingPack, installError, installCrmPack } = useCrmDatabases();
+  const { records: peopleRows, ready: peopleRowsReady } = useDbRecordsState(peopleDb?.id);
+  const allRecords = peopleRows.filter((r) => !r.parentId);
   const records = allRecords.filter((r) => r.archived !== true && !r[CRM_PROJECTION.mergedInto]);
   const selectedRecord = personId ? allRecords.find((r) => r.id === personId) : undefined;
   const isSelectedMerged = Boolean(
@@ -192,6 +194,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
     }
   };
 
+  if (!ready && !peopleDb) return <CrmViewLoading label="Loading people…" />;
   if (!peopleDb) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8">
@@ -336,6 +339,7 @@ export function PeopleView({ status }: { status: CrmStatus }) {
             selectedRecordId={selectedRecord?.id ?? null}
             onSelectRecord={(id) => navigate(`/crm/people/${id}`)}
             defaultGroupBy={'p_f_source' as FieldKey}
+            loading={!peopleRowsReady}
             emptyTitle="No people recorded yet"
             emptyBody="Add your first contact or import submissions from the Website inbox."
           />

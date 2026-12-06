@@ -1,5 +1,5 @@
 import { channelLabel } from '../../../../shared/crm/channelLabel';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   BellOff,
@@ -31,8 +31,7 @@ import {
   type ConversationFilter,
   type ConversationState,
   type ConversationsPageResponse,
-  type CrmFactDto,
-} from '../../../../shared/crm/conversations';
+  type CrmFactDto, findDraftScaffolding } from '../../../../shared/crm/conversations';
 import { CRM_PROGRAMMES } from '../../../../shared/crm/programmes';
 import { useLayoutMode } from '../../../core/mobile';
 import { recordTitle } from '../../../core/records';
@@ -73,14 +72,19 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   const [channelFilter, setChannelFilter] = useState<string>('');
   const [listData, setListData] = useState<ConversationsPageResponse | null>(null);
   const [listLoading, setListLoading] = useState(false);
-  const [detail, setDetail] = useState<ConversationDetailResponse | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [loadedDetail, setDetail] = useState<ConversationDetailResponse | null>(null);
+  // Only ever show the thread the URL names. While another thread is loading, the previous
+  // one must not stay on screen under the new address (it showed the wrong person's header,
+  // messages and reply box for ~100-300 ms, and its typed reply stayed in the box).
+  const detail = loadedDetail && loadedDetail.conversation.id === conversationId ? loadedDetail : null;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Composer state
   const [composerMode, setComposerMode] = useState<'reply' | 'note'>('reply');
   const [draftText, setDraftText] = useState('');
+  // Internal markers a draft is built with. Sending a reply that still carries them would show them to the supporter.
+  const draftScaffolding = useMemo(() => (composerMode === 'reply' ? findDraftScaffolding(draftText) : []), [composerMode, draftText]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [editingDraftId, setEditingDraftId] = useState<string | undefined>(undefined);
   const [aiMetaPreview, setAiMetaPreview] = useState<{
@@ -90,6 +94,29 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   } | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+
+  // A reply belongs to one conversation. When the address changes, park what was typed under the
+  // old conversation and load the new one's own text (or nothing) in the same render, so no frame
+  // ever shows one person's reply in front of another person's name with Send enabled.
+  const unsavedReplies = useRef(new Map<string, string>());
+  const draftTextRef = useRef(draftText);
+  draftTextRef.current = draftText;
+  const latestConversationId = useRef(conversationId);
+  latestConversationId.current = conversationId;
+  const [composerFor, setComposerFor] = useState(conversationId);
+  if (composerFor !== conversationId) {
+    if (composerFor) {
+      if (draftText.trim()) unsavedReplies.current.set(composerFor, draftText);
+      else unsavedReplies.current.delete(composerFor);
+    }
+    setComposerFor(conversationId);
+    setDraftText(conversationId ? (unsavedReplies.current.get(conversationId) ?? '') : '');
+    setEditingDraftId(undefined);
+    setAiMetaPreview(null);
+    setSelectedTemplateId('');
+    setError(null);
+    setNotice(null);
+  }
 
   // Manual log & simulate inbound dialogs
   const [logOpen, setLogOpen] = useState(false);
@@ -124,14 +151,17 @@ export function ConversationsView(_props: { status: CrmStatus }) {
       setDetail(null);
       return;
     }
-    setDetailLoading(true);
+    const requested = conversationId;
     try {
       const res = await fetchConversationDetail(conversationId);
+      // The person moved on to another thread while this one loaded: do not apply it.
+      if (latestConversationId.current !== requested) return;
       setDetail(res);
       setLinkPersonId(res.conversation.personId ?? '');
       const lastDraft = [...res.messages].reverse().find((m) => m.status === 'draft');
       if (lastDraft) {
-        setDraftText(lastDraft.bodyText);
+        // Keep what the person is typing; only fill an empty box from the saved draft.
+        if (!draftTextRef.current.trim()) setDraftText(lastDraft.bodyText);
         setEditingDraftId(lastDraft.id);
         setAiMetaPreview(lastDraft.aiMetadata);
       } else {
@@ -139,9 +169,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
         setAiMetaPreview(null);
       }
     } catch (err) {
-      setError(describeCommandError(err));
-    } finally {
-      setDetailLoading(false);
+      if (latestConversationId.current === requested) setError(describeCommandError(err));
     }
   }, [conversationId, isOffline]);
 
@@ -175,6 +203,10 @@ export function ConversationsView(_props: { status: CrmStatus }) {
           setError(describeCommandError(res));
         }
       } else {
+        if (draftScaffolding.length > 0) {
+          setError(`This reply still contains ${draftScaffolding.join(', ')}. Edit or remove ${draftScaffolding.length === 1 ? 'it' : 'them'} before sending.`);
+          return;
+        }
         const res = await sendConversationMessage(
           {
             conversationId: detail.conversation.id,
@@ -492,7 +524,9 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 Automated mail (sign-in alerts, receipts, provider notices). Still open, never hidden; reassign or close as usual.
               </p>
             )}
-            {listLoading && !listData ? (
+            {/* `listLoading` starts false, so the first paint used to claim "Nothing here" before
+                the first fetch had even begun. No data and no verdict yet means loading. */}
+            {!listData && !isOffline && !error ? (
               <div className="space-y-px p-2" aria-hidden="true">
                 {[0, 1, 2, 3].map((i) => (
                   <div key={i} className="crm-skeleton h-16 w-full" />
@@ -580,8 +614,8 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 Inbound messages are data from external contacts. Only humans can click Send in the CRM UI.
               </p>
             </div>
-          ) : detailLoading && !detail ? (
-            <div className="p-6 text-xs text-[var(--crm-text-muted)]">Loading thread…</div>
+          ) : !detail && !error && !isOffline ? (
+            <div role="status" aria-busy="true" className="p-6 text-xs text-[var(--crm-text-muted)]">Loading thread…</div>
           ) : detail ? (
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col">
@@ -850,10 +884,18 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                     </button>
                   </div>
 
-                  {aiMetaPreview && aiMetaPreview.unconfirmedItems.length > 0 && (
+                  {/* While the draft still carries its own "To be confirmed" list, the warning below already says so;
+                      showing this box as well only made the composer taller (on a phone it pushed Save and Send under the bottom bar). */}
+                  {aiMetaPreview && aiMetaPreview.unconfirmedItems.length > 0 && !draftScaffolding.some((label) => label.includes('To be confirmed')) && (
                     <div className="rounded border border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--crm-warn-text)]">
                       To be confirmed: {aiMetaPreview.unconfirmedItems.join('; ')}
                     </div>
+                  )}
+
+                  {draftScaffolding.length > 0 && (
+                    <p id="draft-scaffolding-note" role="status" className="rounded border border-[var(--crm-warn-border)] bg-[var(--crm-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--crm-warn-text)]">
+                      Not ready to send: this draft still contains {draftScaffolding.join(', ')}. These are notes for you, not for the supporter. Edit or remove {draftScaffolding.length === 1 ? 'it' : 'them'} to enable Send.
+                    </p>
                   )}
 
                   {composerMode === 'reply' && detail.consentStatus === 'withdrawn' && (
@@ -944,9 +986,11 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                           busyAction ||
                           !draftText.trim() ||
                           !detail.canSend ||
+                          draftScaffolding.length > 0 ||
                           detail.consentStatus === 'withdrawn' ||
                           (!detail.conversation.windowOpen && !selectedTemplateId)
                         }
+                        aria-describedby={draftScaffolding.length > 0 ? 'draft-scaffolding-note' : undefined}
                         className="crm-btn-primary !min-h-10 !text-xs"
                       >
                         <Send size={14} aria-hidden="true" />

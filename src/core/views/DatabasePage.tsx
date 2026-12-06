@@ -17,6 +17,7 @@ import { useId, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowUpDown, BarChart3, Calendar, ClipboardList, Copy, Download, Filter, Image as ImageIcon, KanbanSquare, LayoutDashboard, List, MoreHorizontal, Newspaper, Pencil, Plus, ShieldCheck, Table2, GanttChartSquare, Trash2, Upload, Users, Zap } from 'lucide-react';
 import { authStore } from '../auth';
+import { useDocumentTitle } from '../documentTitle';
 import { useIsMobile } from '../mobile';
 import { PresenceStack } from '../presence';
 import { AskAiMenu } from '../assistant/AskAiMenu';
@@ -47,7 +48,7 @@ import {
   stagesOf,
   updateView,
   useDbRecords,
-  useViews,
+  useViewsState,
   viewCtx,
   type FieldKey,
   type ViewConfig,
@@ -83,8 +84,10 @@ const VIEW_ICONS: Record<ViewType, typeof Table2> = { board: KanbanSquare, table
 export function BoardOrDb({ savedViews = false }: { savedViews?: boolean }) {
   const { boardId = '', taskId } = useParams();
   const board = useBoard(boardId);
-  const views = useViews(boardId);
-  if (board === undefined) return null;
+  useDocumentTitle(board && !board.deleted ? String(board.name ?? '').trim() || (isRecordsDb(board) ? 'Database' : 'Board') : null);
+  const { views, ready: viewsReady } = useViewsState(boardId);
+  // Unknown views are not "no views": deciding early drew the plain board, then swapped it for the database view.
+  if (board === undefined || !viewsReady) return null;
   if (!board) return <Navigate to="/boards" replace />;
   // Records databases and tasks boards that already have views use the shell.
   if (savedViews || isRecordsDb(board) || views.length > 0) return <DatabasePage recordId={taskId} />;
@@ -99,7 +102,7 @@ export function DatabasePage({ recordId: propRecordId }: { recordId?: string }) 
   const openRecordId = propRecordId ?? recordId ?? taskId;
   const navigate = useNavigate();
   const board = useBoard(boardId);
-  const views = useViews(boardId);
+  const { views, ready: viewsReady } = useViewsState(boardId);
   const tasks = useTasks();
   const links = useLinks();
   const me = useStore(authStore).user?.id;
@@ -122,7 +125,8 @@ export function DatabasePage({ recordId: propRecordId }: { recordId?: string }) 
     return applyView(records, view.config, ctx).rows;
   }, [board, links, me, records, tasks, view]);
 
-  if (board === undefined) return null;
+  // Until saved views are known, resolveView would pick the implicit default view and then jump.
+  if (board === undefined || !viewsReady) return null;
   if (!board) return <Navigate to="/boards" replace />;
 
   const noun = recordNoun(board);

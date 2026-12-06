@@ -2,9 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { findReusableBoards, type AuthorTemplate } from '../../../../shared/bundled';
 import { BUNDLED_TEMPLATES } from '../../../core/bundledTemplates';
 import { useLinks, type DbLinkRow } from '../../../core/links';
-import { useAllViews, type DbViewRow } from '../../../core/records';
+import { useAllViewsState, type DbViewRow } from '../../../core/records';
 import { WEBSITE_INBOX_ID, WEBSITE_PEOPLE_ID } from '../../../../shared/websiteInbox';
-import { useBoards, useTasks, type BoardRow, type TaskRow } from '../../../modules/boards/api';
+import { useBoardsState, useTasksState, type BoardRow, type TaskRow } from '../../../modules/boards/api';
 import { instantiateTemplate } from '../../../modules/pages/api';
 
 export interface CrmDatabasesState {
@@ -23,6 +23,14 @@ export interface CrmDatabasesState {
   eventsDb: BoardRow | undefined;
   placesDb: BoardRow | undefined;
   websiteInboxDb: BoardRow | undefined;
+  /** False until the first local read of the boards has settled. Until then
+   *  `needsPackInstall` and every `...Db` are unknown, not "missing": views must
+   *  show a loading state, never "not installed". */
+  ready: boolean;
+  /** False until the first local read of the records has settled; lists must not claim "none yet" before then. */
+  recordsReady: boolean;
+  /** False until saved views are known; grids must not draw the implicit "Table" view meanwhile. */
+  viewsReady: boolean;
   needsPackInstall: boolean;
   installingPack: boolean;
   installError: string | null;
@@ -38,9 +46,9 @@ function findBoardByKey(boards: readonly BoardRow[], key: string, fallbackIds: s
 }
 
 export function useCrmDatabases(): CrmDatabasesState {
-  const boards = useBoards();
-  const tasks = useTasks();
-  const views = useAllViews();
+  const { boards, ready } = useBoardsState();
+  const { tasks, ready: recordsReady } = useTasksState();
+  const { views, ready: viewsReady } = useAllViewsState();
   const links = useLinks();
   const [installingPack, setInstallingPack] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
@@ -62,12 +70,13 @@ export function useCrmDatabases(): CrmDatabasesState {
     const placesDb = findBoardByKey(boards, 'places');
     const websiteInboxDb = boards.find((b) => !b.deleted && b.id === WEBSITE_INBOX_ID);
     const needsPackInstall =
+      ready && (
       !peopleDb ||
       !orgsDb ||
       !programsDb ||
       !applicationsDb ||
       !activitiesDb ||
-      !opportunitiesDb;
+      !opportunitiesDb);
     return {
       peopleDb,
       orgsDb,
@@ -82,11 +91,13 @@ export function useCrmDatabases(): CrmDatabasesState {
       websiteInboxDb,
       needsPackInstall,
     };
-  }, [boards]);
+  }, [boards, ready]);
 
   const installCrmPack = useCallback(async () => {
     const bundle = BUNDLED_TEMPLATES.find((t) => t.key === 'tcg-pack');
-    if (!bundle || installingPack) return;
+    // Installing against a not-yet-loaded board list would reuse nothing and
+    // create duplicate databases.
+    if (!bundle || installingPack || !ready) return;
     setInstallingPack(true);
     setInstallError(null);
     try {
@@ -115,7 +126,7 @@ export function useCrmDatabases(): CrmDatabasesState {
     } finally {
       setInstallingPack(false);
     }
-  }, [boards, installingPack]);
+  }, [boards, installingPack, ready]);
 
   return {
     boards,
@@ -123,6 +134,9 @@ export function useCrmDatabases(): CrmDatabasesState {
     views,
     links,
     ...resolved,
+    ready,
+    recordsReady,
+    viewsReady,
     installingPack,
     installError,
     installCrmPack,

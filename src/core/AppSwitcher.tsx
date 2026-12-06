@@ -1,3 +1,4 @@
+import { loadApp, warmApps } from './appWarmup';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
@@ -164,8 +165,15 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
         /* preference only */
       }
     }
-    onSelect?.();
-    navigate(app.path);
+    const go = () => {
+      onSelect?.();
+      navigate(app.path);
+    };
+    // Switching apps swaps a whole shell. Fetch the target's code first so the
+    // current screen stays up until the new one can paint, instead of going
+    // blank and then showing a spinner.
+    if (app.id === 'workspace') go();
+    else void loadApp(app.id).then(go);
   };
 
   const currentLabel = current === 'crm' ? 'CRM' : current === 'admin' ? 'Admin Center' : 'Workspace';
@@ -180,6 +188,9 @@ export function AppSwitcher({ current, fallback, compact = false, onSelect, clas
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        // Intent to switch apps: start loading their chunks before the click lands.
+        onPointerEnter={warmApps}
+        onFocus={warmApps}
         onClick={() => (open ? setOpen(false) : openWithFocus(currentIdx))}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {

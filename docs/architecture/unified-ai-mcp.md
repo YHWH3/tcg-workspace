@@ -101,17 +101,17 @@ Images and files are never uploaded implicitly; no provider in this branch claim
 
 | Module | MCP tools (read / write→preview / proposal) | Resources and prompts | Embedded contextual actions |
 |---|---|---|---|
-| Pages and editor | get_page; create_page, edit_page, find_or_create_page | workspace://pages/{id}; action_page_* | Selection: rewrite, summarize, expand, shorten, tone, translate, extract actions, ask. Page: summarize, outline, structure notes. |
+| Pages and editor | get_page; create_page, edit_page, find_or_create_page, move_item (pages, blocks) | workspace://pages/{id}; action_page_* | Selection: rewrite, summarize, expand, shorten, tone, translate, extract actions, ask. Page: summarize, outline, structure notes. |
 | Tasks and projects | get_task, get_record, neighbors; create_tasks, update_tasks, add_dependency, set_parent, create_project, convert_idea_to_project | workspace://records/{id}; project_review, action_task_* | Explain and dependencies, breakdown, progress and blockers, project plan |
-| Databases, properties, views | query_records, get_board; create/update_records, add/update/remove field/stage/view, link/unlink | workspace://databases/{id} | Analyze records, categories and views, duplicates |
+| Databases, properties, views | query_records, get_board; create/update_records, add/update/remove field/stage/view, link/unlink, move_item (records) | workspace://databases/{id} | Analyze records, categories and views, duplicates |
 | Dashboards | dashboard_snapshot, operating_review_context | weekly_operating_review | Explain dashboard, operating review |
 | Moodboards | get_moodboard; add/update_mood_items, connect_items, layout_moodboard, add_frame… | workspace://moodboards/{id} | Visual direction (text metadata only), organize |
-| Files | list_attachments | — | via notes actions |
+| Files | list_attachments, read_attachment_text; attach_file (external connectors only, embedded deny) | — | via notes actions |
 | Comments | list_comments; add_comment | — | — |
 | Approvals | list_approvals; request/decide_approval (human-only) | — | — |
 | People | find_collaborators | who_can_help | Who can help |
 | Forms and Inbox | query_records, get_record; propose_suggestion (proposal) | triage_inbox | Classify and destination, draft reply |
-| Automations | list_automations | action_automation_explain | Explain automations (read-only) |
+| Automations | list_automations, automation_health; save_automation_draft (saved disabled; switching on stays in the editor) | action_automation_explain | Explain automations (read-only) |
 | Search | search, fetch, workspace_overview | workspace://overview | Ask the workspace |
 | History and changesets | get_record_history, recent_activity, activity_for, list/get_change; restore_record_fields; undo_change (human-only) | — | — |
 | Workflows | propose_workflow (proposal); execute_preview (human-only) | 7 workflow prompts | Meeting → actions, field notes, case study |
