@@ -44,6 +44,7 @@ async function onChanged(): Promise<void> {
   syncDebounce = setTimeout(async () => {
     const { syncNow } = await import('./sync/engine');
     void syncNow();
+    void import('./workspaceSettings').then(m=>m.refreshWorkspaceSettings()).catch(()=>{});
   }, 300);
 }
 
@@ -71,6 +72,7 @@ function connect(): void {
       else if (m.t === 'changed') {
         console.debug('[live] changed — instant-sync poke received');
         void onChanged();
+        window.dispatchEvent(new Event('ws-records-changed'));
         void import('../modules/inbox')
           .then((mod) => mod.fetchUnreadBadge())
           .then((n) => window.dispatchEvent(new CustomEvent('ws-inbox-unread', { detail: n })))

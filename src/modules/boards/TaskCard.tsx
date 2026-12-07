@@ -1,3 +1,4 @@
+import {useWorkspaceLocale} from '../../core/workspaceLocale';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -14,7 +15,8 @@ import { noteGatedMove } from './GateMove';
 import { columnsOf } from './model';
 import { FieldChips } from './FieldValue';
 
-export function TaskCard({ task, board, overlay }: { task: TaskRow; board: BoardRow | undefined; overlay?: boolean }) {
+export function TaskCard({ task, board, overlay, hasMenu }: { task: TaskRow; board: BoardRow | undefined; overlay?: boolean; hasMenu?: boolean }) {
+  useWorkspaceLocale();
   const navigate = useNavigate();
   const users = useUsers();
   const me = authStore.get().user;
@@ -31,6 +33,7 @@ export function TaskCard({ task, board, overlay }: { task: TaskRow; board: Board
 
   return (
     <div
+      data-tour="record-card"
       onClick={open}
       className={cn(
         'group cursor-pointer overflow-hidden rounded-xl border border-neutral-200/80 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900',
@@ -44,7 +47,7 @@ export function TaskCard({ task, board, overlay }: { task: TaskRow; board: Board
         </div>
       )}
       <div className="px-2.5 pb-2 pt-2">
-        <p className={cn('text-[13px] font-medium leading-5', isDone(task, board) && 'text-neutral-400 line-through')}>{String(task.title ?? '') || 'Untitled task'}</p>
+        <button type="button" className={cn('block w-full break-words text-left text-[13px] font-medium leading-5 [overflow-wrap:anywhere]', hasMenu && 'min-h-8 pe-10', isDone(task, board) && 'text-neutral-600 line-through dark:text-neutral-400')}>{String(task.title ?? '') || 'Untitled task'}</button>
         <CardFooter audios={audios} fileCount={files.length} commentCount={commentCount} assignee={assignee} dueDate={task.dueDate} overdue={!!overdue} fieldChips={<FieldChips board={board} task={task} />} task={task} board={board} />
       </div>
     </div>

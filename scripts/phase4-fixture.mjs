@@ -65,16 +65,17 @@ export async function command(args,{cwd=PROJECT,log,timeout=180_000,detached=tru
   if(code!==0)throw new Error(`${args[0]} exited ${code}, signal ${signal??'none'}; ${output.slice(-1500)}`);
   return {code,signal,output,durationMs:Date.now()-started};
 }
-function fixtureSettings(directory) {
+function fixtureSettings(directory,vars={},r2=false) {
   return {name:'tcg-phase4-local',main:join(directory,'workspace/index.js'),no_bundle:true,
     compatibility_date:'2026-09-25',compatibility_flags:['nodejs_compat'],rules:[{type:'ESModule',globs:['**/*.js','**/*.mjs']}],
     assets:{directory:join(directory,'client'),not_found_handling:'single-page-application',run_worker_first:['/api/*','/mcp','/mcp/*','/oauth/*','/token','/register','/.well-known/*']},
     d1_databases:[{binding:'DB',database_name:'workspace-db',database_id:'00000000-0000-0000-0000-000000000004',migrations_dir:resolve(PROJECT,'migrations')}],
+    ...(r2 ? {r2_buckets:[{binding:'FILES',bucket_name:'tcg-local-disposable-files'}]} : {}),
     kv_namespaces:[{binding:'OAUTH_KV',id:'00000000000000000000000000000004'}],
     durable_objects:{bindings:[{name:'LIVE',class_name:'LiveRoom'}]},migrations:[{tag:'v1',new_sqlite_classes:['LiveRoom']}],
-    vars:{WORKSPACE_ENV:'local-test',TURNSTILE_LOCAL_TEST:'1'},triggers:{crons:['*/15 * * * *']}};
+    vars:{WORKSPACE_ENV:'local-test',TURNSTILE_LOCAL_TEST:'1',...vars},triggers:{crons:['*/15 * * * *']}};
 }
-export async function startFixture({port=8799,build=true,artifactDirectory,startupTimeout=60_000,commandTimeout=180_000}={}) {
+export async function startFixture({port=8799,build=true,artifactDirectory,startupTimeout=60_000,commandTimeout=180_000,tls,vars={},r2=false}={}) {
   await assertPortAvailable(port);
   if(build) await command(['npm','run','build'],{timeout:commandTimeout});
   if(!existsSync(join(PROJECT,'dist/workspace/index.js')))throw new Error('Built Worker missing; run certification build stage first');
@@ -87,7 +88,7 @@ export async function startFixture({port=8799,build=true,artifactDirectory,start
   cpSync(join(PROJECT,'dist/client'),join(directory,'client'),{recursive:true});
   cpSync(join(PROJECT,'dist/workspace/assets'),join(directory,'assets'),{recursive:true});
   const config=join(directory,'wrangler.json');
-  const settings=fixtureSettings(directory);
+  const settings=fixtureSettings(directory,r2?{...vars,FILE_STORAGE:'r2'}:vars,r2);
   writeFileSync(config,JSON.stringify(settings));
   const state=join(directory,'state');
   const migrationFiles=readdirSync(join(PROJECT,'migrations')).filter(file=>file.endsWith('.sql')).sort();
@@ -96,10 +97,21 @@ export async function startFixture({port=8799,build=true,artifactDirectory,start
   writeFileSync(join(evidence,'migration-evidence.json'),JSON.stringify({fixtureId,state,config,local:true,exitCode:migration.code,durationMs:migration.durationMs,files:migrationFiles.map(file=>({file,sha256:createHash('sha256').update(readFileSync(join(PROJECT,'migrations',file))).digest('hex')}))},null,2));
   // Check again after migration setup; never adopt the process that won a race.
   await assertPortAvailable(port);
-  const server=spawn(wrangler,['dev','--local','--ip','127.0.0.1','--config',config,'--port',String(port),'--persist-to',state,'--test-scheduled'],{cwd:PROJECT,env:fixtureEnvironment(),stdio:['ignore','pipe','pipe'],detached:true});
+  const inspectorPort=await new Promise((resolvePort,rejectPort)=>{
+    const probe=createServer();
+    probe.once('error',rejectPort);
+    probe.listen({host:'127.0.0.1',port:0,exclusive:true},()=>{
+      const assigned=probe.address().port;
+      probe.close(err=>(err?rejectPort(err):resolvePort(assigned)));
+    });
+  });
+  // Optional, fixture-owned TLS. Existing certification continues to use the
+  // strict HTTP managed-fixture contract; no remote resources are introduced.
+  if(tls&&(!existsSync(tls.key)||!existsSync(tls.cert)))throw new Error('Fixture TLS key/certificate missing');
+  const server=spawn(wrangler,['dev','--local','--ip','127.0.0.1','--config',config,'--port',String(port),'--inspector-port',String(inspectorPort),'--persist-to',state,'--test-scheduled',...(tls?['--local-protocol','https','--https-key-path',resolve(tls.key),'--https-cert-path',resolve(tls.cert)]:[])],{cwd:PROJECT,env:fixtureEnvironment(),stdio:['ignore','pipe','pipe'],detached:true});
   let logs='',closed=false,launchError;server.once('error',error=>{launchError=error;});server.once('exit',()=>{closed=true;});
   for(const stream of [server.stdout,server.stderr]) stream.on('data',chunk=>{const clean=redactFixtureLog(chunk);logs=(logs+clean).slice(-100_000);writeFileSync(join(evidence,'worker.log'),clean,{flag:'a'});});
-  const base=`http://127.0.0.1:${port}`;
+  const base=`${tls?'https':'http'}://127.0.0.1:${port}`;
   let stopping;
   const exitCleanup=()=>signalOwned(server,'SIGTERM');
   const stop=()=>stopping??=(async()=>{

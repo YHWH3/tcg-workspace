@@ -3,12 +3,25 @@
  * rows; custom-field values live at top-level `p_<fieldId>`; relation values
  * are never stored on the record — resolved on demand via ctx.relationTitles. */
 
+import { columnIdFor, columnsOf } from './boardModel';
 import { cmpOrder } from './order';
 import { isSelectType, optionByName, type FieldDef } from './fields';
+import { isDateBound, parseDateOnly, relativeDateError, resolveDateBound, resolveRelativeDate, toDateOnlyInZone } from './dates';
 
-export type ViewType = 'board' | 'table' | 'list' | 'gallery' | 'calendar' | 'timeline';
+export const VIEW_TYPES = ['board', 'table', 'list', 'gallery', 'calendar', 'timeline', 'chart', 'feed', 'dashboard'] as const;
+export type ViewType = typeof VIEW_TYPES[number];
 
-export const VIEW_TYPES: readonly ViewType[] = ['board', 'table', 'list', 'gallery', 'calendar', 'timeline'];
+export const VIEW_LAYOUTS: Record<ViewType, { label: string; description: string }> = {
+  table: { label: 'Table', description: 'Edit properties in a grid of rows and columns.' },
+  board: { label: 'Board', description: 'Organize records into columns by stage or another property.' },
+  calendar: { label: 'Calendar', description: 'See records on the dates that matter.' },
+  timeline: { label: 'Timeline', description: 'Plan work across start and end dates.' },
+  dashboard: { label: 'Dashboard', description: 'See totals, dates and stage breakdowns together.' },
+  chart: { label: 'Chart', description: 'Compare counts, totals, or trends.' },
+  list: { label: 'List', description: 'Scan a compact list of records.' },
+  gallery: { label: 'Gallery', description: 'Browse a grid of visual cards.' },
+  feed: { label: 'Feed', description: 'Read record updates as a stack of cards.' },
+};
 
 /** Date-capable field key: the built-in due date or a custom `date` field. */
 export type DateFieldKey = 'dueDate' | `p_${string}`;
@@ -24,20 +37,8 @@ export type FieldKey =
   | `p_${string}`
   | `rel_${string}`;
 
-export type FilterOp =
-  | 'is'
-  | 'is_not'
-  | 'contains'
-  | 'not_contains'
-  | 'empty'
-  | 'not_empty'
-  | 'before'
-  | 'after'
-  | 'on_or_before'
-  | 'on_or_after'
-  | 'checked'
-  | 'unchecked'
-  | 'me';
+export const FILTER_OPERATORS = ['is','is_not','contains','not_contains','empty','not_empty','before','after','on_or_before','on_or_after','within','checked','unchecked','me'] as const;
+export type FilterOp = typeof FILTER_OPERATORS[number];
 
 export interface Filter {
   key: FieldKey;
@@ -50,11 +51,22 @@ export interface SortSpec {
   dir: 'asc' | 'desc';
 }
 
+export interface ChartConfig {
+  chartType: 'bar' | 'stacked_bar' | 'line';
+  xKey: FieldKey;
+  xBucket?: 'day' | 'week' | 'month';
+  yAgg: 'count' | 'sum' | 'avg';
+  yKey?: FieldKey;
+  seriesKey?: FieldKey;
+}
+
 export interface ViewConfig {
   filters?: Filter[];            // AND-combined
   sorts?: SortSpec[];
   groupBy?: FieldKey | null;     // board view: 'status' (default) or a select/person field
   visible?: FieldKey[];          // table/list/gallery columns & card props, in order
+  columnWidths?: Record<string, number>; // persisted per saved view (CRM Grid)
+  collapsedGroups?: string[];    // persisted collapsed group keys per saved view
   cover?: 'cover' | `p_${string}` | null;  // gallery/board card image source
   showSubrecords?: boolean;      // default false on board/gallery, true (nested) on table
   mine?: boolean;                // shortcut filter: assignee = current user
@@ -63,6 +75,12 @@ export interface ViewConfig {
   dateKey?: DateFieldKey;        // primary date field (default 'dueDate')
   endDateKey?: DateFieldKey | null; // timeline bar end; null/absent → 1-day bars
   timelineScale?: 'week' | 'month' | 'quarter';
+  chart?: ChartConfig;
+}
+
+/** Defaults for a new presentation of an existing database. */
+export function newViewConfig(type: ViewType): ViewConfig {
+  return type === 'feed' ? { sorts: [{ key: 'createdAt', dir: 'desc' }] } : {};
 }
 
 /** The record field calendar/timeline views bucket by — defaults to 'dueDate'. */
@@ -88,8 +106,10 @@ export type ViewRecord = { id?: unknown; deleted?: unknown } & Record<string, un
 export interface ViewCtx {
   /** Current user id — the `me` filter op and `mine` view shortcut. */
   meId?: string | null;
-  /** ISO 'yyyy-mm-dd'; a filter value of 'today' resolves against this. */
+  /** ISO 'yyyy-mm-dd'; today and today±N resolve against this explicit context. */
   today?: string;
+  /** Calendar zone for createdAt date comparisons; date-only fields never shift. */
+  timeZone?: string;
   /** Field defs by field id for `p_<id>` keys (option order, coercions). */
   fieldsById?: Map<string, FieldDef> | Record<string, FieldDef>;
   /** Relation display titles for a `rel_<fieldId>` key on a record. */
@@ -117,6 +137,39 @@ function fieldDef(ctx: ViewCtx, key: FieldKey): FieldDef | undefined {
   const src = ctx.fieldsById;
   if (!src) return undefined;
   return src instanceof Map ? src.get(id) : (src as Record<string, FieldDef>)[id];
+}
+
+export function isDateFilterKey(key: string, fields: readonly FieldDef[] = []): boolean {
+  return key === 'dueDate' || key === 'createdAt' || fields.some(f => f.type === 'date' && `p_${f.id}` === key);
+}
+
+export function dateFilterError(filter: Pick<Filter,'key'|'op'|'value'>, fields: readonly FieldDef[] = []): string | null {
+  const dateKey = isDateFilterKey(filter.key, fields);
+  if (filter.op === 'within') {
+    if (!dateKey) return 'Within requires a date or created-date field.';
+    const range = filter.value as {from?:unknown;to?:unknown} | null;
+    if (!range || typeof range !== 'object' || Array.isArray(range) || !isDateBound(range.from) || !isDateBound(range.to))
+      return 'Choose valid from and to dates: yyyy-mm-dd, today or today±N (0 to 3650 days).';
+    if (parseDateOnly(range.from) && parseDateOnly(range.to) && range.from > range.to) return 'The from date must be on or before the to date.';
+    return null;
+  }
+  const temporal = ['before','after','on_or_before','on_or_after'].includes(filter.op);
+  if (dateKey && ['is','is_not','before','after','on_or_before','on_or_after'].includes(filter.op)) {
+    // Numeric createdAt predicates from existing callers retain their ms contract.
+    if (filter.key === 'createdAt' && typeof filter.value === 'number' && Number.isFinite(filter.value)) return null;
+    return isDateBound(filter.value) ? null : 'Choose a date or a relative day (0 to 3650 days).';
+  }
+  return temporal ? relativeDateError(filter.value) : null;
+}
+
+/** Keep operator changes from leaking a range object into a scalar input. */
+export function changeFilterOperator(filter: Filter, op: FilterOp): Filter {
+  if (op === 'within' && filter.op !== 'within') return {...filter,op,value:{from:'today',to:'today+30'}};
+  if (filter.op === 'within' && op !== 'within') {
+    const from = (filter.value as {from?:unknown}|null)?.from;
+    return {...filter,op,value:isDateBound(from) ? from : 'today'};
+  }
+  return {...filter,op};
 }
 
 function recordId(record: ViewRecord): string {
@@ -195,9 +248,25 @@ function matchesMe(v: unknown, meId: string | null | undefined): boolean {
 
 /** Evaluate one filter against a record. Unknown/missing values never match value ops. */
 export function evalFilter(record: ViewRecord, filter: Filter, ctx: ViewCtx = {}): boolean {
-  const v = fieldValue(record, filter.key, ctx);
-  let want = filter.value;
-  if (want === 'today' && ctx.today) want = ctx.today;
+  let v = fieldValue(record, filter.key, ctx);
+  let comparisonRecord = record;
+  const want = resolveRelativeDate(filter.value, ctx.today);
+  const dateOps = ['is','is_not','before','after','on_or_before','on_or_after'];
+  if (filter.key === 'createdAt' && (filter.op === 'within' || dateOps.includes(filter.op) && typeof filter.value === 'string')) {
+    v = toDateOnlyInZone(v as number, ctx.timeZone ?? 'UTC');
+    if (v === null) return false;
+    comparisonRecord = {...record,createdAt:v};
+  }
+  if (filter.op === 'within') {
+    const range = filter.value as {from?:unknown;to?:unknown} | null;
+    if (!range || typeof range !== 'object' || Array.isArray(range)) return false;
+    const from = resolveDateBound(range.from,ctx.today), to = resolveDateBound(range.to,ctx.today);
+    return !!from && !!to && from <= to && !!parseDateOnly(v) && String(v) >= from && String(v) <= to;
+  }
+  if ((filter.key === 'dueDate' || filter.key === 'createdAt' || fieldDef(ctx,filter.key)?.type === 'date')
+    && dateOps.includes(filter.op) && typeof filter.value !== 'number' && !resolveDateBound(filter.value,ctx.today)) return false;
+  if (typeof want === 'string' && /^today(?:[+-]\d+)?$/.test(want)
+    && ['before', 'after', 'on_or_before', 'on_or_after'].includes(filter.op)) return false;
   switch (filter.op) {
     case 'empty':
       return isEmptyValue(v);
@@ -210,9 +279,9 @@ export function evalFilter(record: ViewRecord, filter: Filter, ctx: ViewCtx = {}
     case 'me':
       return matchesMe(v, ctx.meId);
     case 'is':
-      return valueIs(record, { ...filter, value: want }, ctx);
+      return valueIs(comparisonRecord, { ...filter, value: want }, ctx);
     case 'is_not':
-      return !valueIs(record, { ...filter, value: want }, ctx);
+      return !valueIs(comparisonRecord, { ...filter, value: want }, ctx);
     case 'contains':
       return valueContains(record, { ...filter, value: want }, ctx);
     case 'not_contains':
@@ -326,6 +395,23 @@ export function applyView(records: readonly ViewRecord[], config: ViewConfig = {
   return { rows: sorted };
 }
 
+/** Summarize rows already evaluated by the dashboard's saved view filters. */
+export function summarizeDashboard(rows: readonly ViewRecord[], board: { id?: string; columns?: unknown }, config?: ViewConfig) {
+  const columns = Array.isArray(board.columns) && board.columns.length ? columnsOf(board) : [];
+  const counts = new Map<string, number>();
+  let scheduled = 0;
+  const dateKey = resolveDateKey(config);
+  for (const row of rows) {
+    if (parseDateOnly(row[dateKey])) scheduled++;
+    if (columns.length) {
+      const stage = columnIdFor({ status: row.status }, board);
+      counts.set(stage, (counts.get(stage) ?? 0) + 1);
+    }
+  }
+  const stages = columns.map(column => ({ ...column, count: counts.get(column.id) ?? 0 }));
+  return { total: rows.length, scheduled, dateKey, stages };
+}
+
 /**
  * Phase 3 §3 — metric aggregation over a filtered record set. Rows are the
  * same set `applyView` returns for `spec.filters`, so metric totals always
@@ -338,10 +424,10 @@ export function applyView(records: readonly ViewRecord[], config: ViewConfig = {
  */
 export function aggregate(
   records: readonly ViewRecord[],
-  spec: { filters?: Filter[]; agg: 'count' | 'sum' | 'avg'; fieldKey?: FieldKey },
+  spec: { filters?: Filter[]; agg: 'count' | 'sum' | 'avg'; fieldKey?: FieldKey; includeArchived?: boolean },
   ctx: ViewCtx = {},
 ): { value: number | null; count: number; numericCount: number; ids: string[] } {
-  const { rows } = applyView(records, { filters: spec.filters }, ctx);
+  const { rows } = applyView(records, { filters: spec.filters, includeArchived: spec.includeArchived }, ctx);
   const ids = rows.map((r) => recordId(r)).filter((id) => id !== '');
   const count = rows.length;
   if (spec.agg === 'count') return { value: count, count, numericCount: count, ids };

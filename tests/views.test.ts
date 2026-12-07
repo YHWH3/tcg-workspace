@@ -1,6 +1,8 @@
+import {chartSeries} from '../shared/charts';
 import { describe, expect, it } from 'vitest';
 import { aggregate, applyView, evalFilter, fieldValue, resolveDateKey, sortRecords, VIEW_TYPES, type Filter, type ViewConfig, type ViewCtx, type ViewRecord, type ViewRow, type ViewType } from '../shared/views';
 import type { FieldDef } from '../shared/fields';
+import pack from '../templates/tcg-pack.json';
 
 const tags: FieldDef = { id: 'ftags', name: 'Tags', type: 'multi_select', options: [
   { id: 'o1', name: 'Video', color: '#0091ff' },
@@ -26,6 +28,41 @@ const ctx: ViewCtx = {
 
 const rec = (id: string, data: Record<string, unknown>): ViewRecord => ({ id, ...data });
 const evalOn = (r: ViewRecord) => (f: Filter) => evalFilter(r, f, ctx);
+
+describe('R1 relative deadline windows', () => {
+  const today = '2026-10-24';
+  const records = [
+    rec('near', { p_f_deadline: '2026-10-30', status: 'open' }),
+    rec('next-year', { p_f_deadline: '2027-12-31', status: 'open' }),
+    rec('distant', { p_f_deadline: '2099-01-01', status: 'open' }),
+    rec('past', { p_f_deadline: '2026-10-23', status: 'open' }),
+    rec('won', { p_f_deadline: '2026-10-30', status: 'won' }),
+  ];
+  it('N01 excludes dates beyond the thirty-day window', () => {
+    const filter: Filter = { key: 'p_f_deadline', op: 'on_or_before', value: 'today+30' };
+    expect(records.slice(0, 3).map(r => evalFilter(r, filter, { today }))).toEqual([true, false, false]);
+  });
+  it('evaluates the actual installed pack metric filters', () => {
+    const metrics: { key:string; filters: Filter[] }[] = [];
+    const visit = (value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      const object = value as Record<string, unknown>;
+      if (object.type === 'metric' && object.label === 'Deadlines in the next 30 days') metrics.push(object as unknown as { key:string; filters: Filter[] });
+      Object.values(value).forEach(visit);
+    };
+    visit(pack);
+    expect(metrics.map(metric=>metric.key).sort()).toEqual(['tpl_6','tpl_1f','tpl_4m','command_tpl_6'].sort());
+    for (const metric of metrics) expect(aggregate(records, { agg: 'count', filters: metric.filters }, { today })).toMatchObject({ value: 1, ids: ['near'] });
+  });
+  it('fails closed for unresolved relative temporal operands', () => {
+    for (const op of ['before', 'after', 'on_or_before', 'on_or_after'] as const) {
+      for (const today of [undefined, 'invalid', '2026-02-30']) {
+        expect(evalFilter(records[0], { key: 'p_f_deadline', op, value: 'today+30' }, { today })).toBe(false);
+      }
+      expect(evalFilter(records[0], { key: 'p_f_deadline', op, value: 'today+3651' }, { today })).toBe(false);
+    }
+  });
+});
 
 describe('evalFilter — equality ops', () => {
   const r = rec('r1', { title: 'Launch', status: 'c-doing', assigneeId: 'u-me', p_ftags: ['o1', 'o3'], p_fstage: 's2', rel: undefined });
@@ -341,5 +378,45 @@ describe('Phase 2 — calendar/timeline view config', () => {
     );
     expect(rows.map((r) => r.id)).toEqual(['a', 'b']); // sorts still apply; date fields don't break eval
     expect(cfg.timelineScale).toBe('quarter');
+  });
+});
+
+describe('chart series', () => {
+  const rows = [
+    {id:'a', createdAt:Date.parse('2026-11-01T20:00:00Z'), p_kind:'A', p_score:8},
+    {id:'b', createdAt:Date.parse('2026-11-02T02:00:00Z'), p_kind:'A', p_score:4},
+    {id:'c', createdAt:Date.parse('2026-11-05T02:00:00Z'), p_kind:'B', p_score:3},
+    {id:'d', createdAt:Date.parse('2026-11-02T02:00:00Z'), p_kind:'B', p_score:2, archived:true},
+    {id:'e', createdAt:Date.parse('2026-11-02T02:00:00Z'), p_kind:'A', p_score:100, deleted:true},
+  ];
+  const chart = {chartType:'stacked_bar', xKey:'createdAt', xBucket:'week', yAgg:'sum', yKey:'p_score', seriesKey:'p_kind'} as const;
+
+  it('shares the view filters, timezone and archive policy with the record list', () => {
+    const result = chartSeries(rows, {
+      chart, includeArchived:true, filters:[{key:'p_kind', op:'is', value:'A'}],
+    }, {timeZone:'Asia/Kolkata'});
+    expect(result).toEqual({
+      buckets:['2026-11-02'],
+      series:[{key:'A', points:[{x:'2026-11-02', value:12, records:['a','b'], count:2, numericCount:2}]}],
+      matched:2, skipped:0, partial:false,
+    });
+    const archived = chartSeries(rows, {chart, includeArchived:true}, {timeZone:'Asia/Kolkata'});
+    expect(archived.series[1].points[0]).toMatchObject({value:5, records:['c','d']});
+  });
+
+  it('keeps a missing numeric average distinct from zero', () => {
+    const result = chartSeries([{id:'n', status:'open'}, {id:'z', status:'done', p_score:0}], {
+      chart:{chartType:'line', xKey:'status', yAgg:'avg', yKey:'p_score'},
+    });
+    expect(result.series[0].points.map(point => point.value)).toEqual([null, 0]);
+    expect(result.series[0].points[0]).toMatchObject({records:['n'], count:1, numericCount:0});
+  });
+
+  it('makes chart limits explicit while retaining the matched record count', () => {
+    const many = Array.from({length:61}, (_, index) => ({id:'r'+index, p_category:'C'+index}));
+    const result = chartSeries(many, {chart:{chartType:'bar', xKey:'p_category', yAgg:'count'}});
+    expect(result.buckets).toHaveLength(60);
+    expect(result.matched).toBe(61);
+    expect(result.partial).toBe(true);
   });
 });

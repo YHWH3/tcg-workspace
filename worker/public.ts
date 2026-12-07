@@ -1,6 +1,7 @@
+import {readBytes} from './fileStore';
 import { Hono } from 'hono';
 import type { Env } from './auth';
-import { ID_RE, concatRows, servedFile, type FileRow } from './files';
+import { ID_RE, servedFile, type FileRow } from './files';
 import {
   allowedCanvasFiles,
   allowedFileIds,
@@ -27,6 +28,8 @@ interface ShareRow {
   page_id: string;
   target_type: string;
   space_id: string | null;
+  expires_at: number | null;
+  rotated_at: number | null;
 }
 
 interface PageRec extends PubPage {
@@ -35,7 +38,7 @@ interface PageRec extends PubPage {
 }
 
 async function shareFor(db: D1Database, token: string, targetType: 'page' | 'moodboard'): Promise<ShareRow | null> {
-  return db.prepare('SELECT token, page_id, target_type, space_id FROM shares WHERE token = ? AND target_type = ?').bind(token, targetType).first<ShareRow>();
+  return db.prepare('SELECT token, page_id, target_type, space_id, expires_at, rotated_at FROM shares WHERE token = ? AND target_type = ? AND (expires_at IS NULL OR expires_at > ?)').bind(token, targetType, Date.now()).first<ShareRow>();
 }
 
 /** The share row AND its public capability (null: inactive, indistinguishable from unknown). */
@@ -179,7 +182,8 @@ publicApi.get('/:token/pages/:pageId', async (c) => {
     return {
       id: b.id,
       type: data.type ?? 'p',
-      text: data.text ?? '',
+      // Public capabilities never disclose private Space identity or names.
+      text: String(data.text ?? '').replace(/@\[group:[A-Za-z0-9_-]{1,64}\]/g, '@space'),
       checked: data.checked ?? false,
       fileId: data.fileId ?? null,
       caption: data.caption ?? '',
@@ -246,10 +250,18 @@ publicApi.get('/:token/files/:fileId', async (c) => {
   const { tree } = await pageTree(c.env.DB, share.page_id);
   const { allowed, files } = await allowedFiles(c.env.DB, tree, scope);
   if (!canServeFile(fileId, allowed, files)) return c.json({ error: 'not found' }, 404);
-  const meta = await c.env.DB.prepare('SELECT mime, complete FROM files WHERE id = ?').bind(fileId).first<FileRow>();
+  const meta = await c.env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(fileId).first<FileRow>();
   if (!meta || !meta.complete) return c.json({ error: 'not found' }, 404);
-  const { results } = await c.env.DB.prepare('SELECT data FROM file_chunks WHERE file_id = ? ORDER BY idx').bind(fileId).all<{ data: unknown }>();
-  const served = servedFile(meta.mime, concatRows(results));
+  const bytes=await readBytes(c.env,meta);
+  if(!bytes)return c.json({error:'not found'},404);
+  if(c.env.FILES){
+    const current=await activeShare(c.env.DB,c.req.param('token'),'page');
+    if(!current)return c.json({error:'inactive'},404);
+    const latest=await pageTree(c.env.DB,current.share.page_id);
+    const access=await allowedFiles(c.env.DB,latest.tree,current.scope);
+    if(!canServeFile(fileId,access.allowed,access.files))return c.json({error:'not found'},404);
+  }
+  const served=servedFile(meta.mime,bytes);
   return new Response(served.body, {
     headers: {
       'Content-Length': String(served.body.byteLength),
@@ -374,10 +386,21 @@ publicApi.get('/canvas/:token/files/:fileId', async (c) => {
   const pubItems = items.map((i) => ({ id: i.row.id, ...i.data } as PubMoodItem));
   const allowed = await pinnedFiles(c.env.DB, scope, allowedCanvasFiles(pubItems, share.page_id, files), files);
   if (!canServeFile(fileId, allowed, files)) return c.json({ error: 'not found' }, 404);
-  const meta = await c.env.DB.prepare('SELECT mime, complete FROM files WHERE id = ?').bind(fileId).first<FileRow>();
+  const meta = await c.env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(fileId).first<FileRow>();
   if (!meta || !meta.complete) return c.json({ error: 'not found' }, 404);
-  const { results } = await c.env.DB.prepare('SELECT data FROM file_chunks WHERE file_id = ? ORDER BY idx').bind(fileId).all<{ data: unknown }>();
-  const served = servedFile(meta.mime, concatRows(results));
+  const bytes=await readBytes(c.env,meta);
+  if(!bytes)return c.json({error:'not found'},404);
+  if(c.env.FILES){
+    const current=await activeShare(c.env.DB,c.req.param('token'),'moodboard');
+    if(!current||!canServeBoardShare(current.share,current.share.page_id))return c.json({error:'inactive'},404);
+    const activeBoard=await c.env.DB.prepare("SELECT 1 FROM records WHERE id=? AND collection='moodboards' AND COALESCE(json_extract(data,'$.deleted'),0)=0").bind(current.share.page_id).first();
+    if(!activeBoard)return c.json({error:'inactive'},404);
+    const latest=await canvasItems(c.env.DB,current.share.page_id);
+    const peers=await c.env.DB.prepare("SELECT id,json_extract(data,'$.thumbId') AS thumbId FROM records WHERE collection='files'").all<PubFileMeta>();
+    const access=await pinnedFiles(c.env.DB,current.scope,allowedCanvasFiles(latest.map(i=>({id:i.row.id,...i.data} as PubMoodItem)),current.share.page_id,peers.results),peers.results);
+    if(!canServeFile(fileId,access,peers.results))return c.json({error:'not found'},404);
+  }
+  const served=servedFile(meta.mime,bytes);
   return new Response(served.body, {
     headers: {
       'Content-Length': String(served.body.byteLength),

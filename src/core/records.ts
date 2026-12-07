@@ -1,3 +1,4 @@
+import {workspaceCurrency, workspaceTimeZone} from './workspaceLocale';
 /**
  * Records + views client helpers. A "record" is a `tasks` row inside a
  * `boards` row acting as a database (`board.kind`). Views live in the
@@ -6,17 +7,21 @@
  * Pure logic (filters/sorts/grouping, tree checks, link ids, deps) is shared
  * with the worker via shared/{views,tree,deps,linkid}.ts.
  */
+import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { authStore } from './auth';
 import { logActivity } from './activity';
 import { db, type LocalRow } from './db';
+import { useCachedLiveQuery } from './liveCache';
 import { mutate } from './sync/engine';
 import { cmpOrder, orderBetween, uuid } from './utils';
-import { columnIdFor, columnsOf, firstColumnId, lastColumnId, taskBoardId, type BoardColumn, type BoardRow, type TaskRow } from '../modules/boards/api';
-import { fieldsOf, propKey, type FieldDef } from '../../shared/fields';
-import { applyView as applyViewShared, type FieldKey, type ViewConfig, type ViewCtx, type ViewRow as SharedViewRow, type ViewType } from '../../shared/views';
+import { DEFAULT_BOARD_ID, columnIdFor, columnsOf, firstColumnId, lastColumnId, taskBoardId, type BoardColumn, type BoardRow, type TaskRow } from '../modules/boards/api';
+import { fieldsOf, formatFieldValue, propKey, type FieldDef } from '../../shared/fields';
+import { applyView as applyViewShared, newViewConfig, VIEW_LAYOUTS, type FieldKey, type ViewConfig, type ViewCtx, type ViewRow as SharedViewRow, type ViewType } from '../../shared/views';
 import { checkReparent, descendants, MAX_DEPTH } from '../../shared/tree';
 import { isRelationField, type RelationFieldDef } from './links';
+import { toCsv } from '../../shared/csv';
+import { WEBSITE_INBOX_ID, WI_FIELD } from '../../shared/websiteInbox';
 
 export { isRelationField, type RelationFieldDef } from './links';
 export { evalFilter, fieldValue, sortRecords } from '../../shared/views';
@@ -72,27 +77,39 @@ export function relationFields(board: BoardRow | undefined | null): RelationFiel
 
 /* ---------- views ---------- */
 
-export const VIEW_TYPE_LABELS: Record<ViewType, string> = {
-  board: 'Board',
-  table: 'Table',
-  list: 'List',
-  gallery: 'Gallery',
-  calendar: 'Calendar',
-  timeline: 'Timeline',
-};
-
 export function useViews(databaseId: string | undefined): DbViewRow[] {
-  const rows = useLiveQuery(
+  return useViewsState(databaseId).views;
+}
+
+/** One database's saved views, ordered, plus whether they are known yet (see `useAllViewsState`). */
+export function useViewsState(databaseId: string | undefined): { views: DbViewRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery(
+    `views:${databaseId ?? ''}`,
     () => (databaseId ? db.collection('views').where('databaseId').equals(databaseId).toArray() : []),
     [databaseId],
-    [],
   );
-  return ((rows ?? []) as DbViewRow[]).filter((v) => !v.deleted).sort((a, b) => cmpOrder(a.order, b.order));
+  const views = useMemo(
+    () => (data ? (data as DbViewRow[]).filter((v) => !v.deleted).sort((a, b) => cmpOrder(a.order, b.order)) : NO_VIEWS),
+    [data],
+  );
+  return { views, ready };
 }
 
 export function useAllViews(): DbViewRow[] {
-  const rows = useLiveQuery(() => db.collection('views').toArray(), [], []);
-  return ((rows ?? []) as DbViewRow[]).filter((v) => !v.deleted);
+  return useAllViewsState().views;
+}
+
+const NO_VIEWS: DbViewRow[] = [];
+
+/**
+ * All saved views plus whether they are known yet. Until `ready`, a database's
+ * views are unknown, not absent: rendering then would fall back to the implicit
+ * "Table" view with every column and swap to the saved view a moment later.
+ */
+export function useAllViewsState(): { views: DbViewRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery('views', () => db.collection('views').toArray());
+  const views = useMemo(() => (data ? (data as DbViewRow[]).filter((v) => !v.deleted) : NO_VIEWS), [data]);
+  return { views, ready };
 }
 
 const viewPrefKey = (dbId: string) => `ws_view_${dbId}`;
@@ -103,7 +120,7 @@ export function implicitView(board: BoardRow): DbViewRow {
   return {
     id: '',
     databaseId: board.id,
-    name: VIEW_TYPE_LABELS[type],
+    name: VIEW_LAYOUTS[type].label,
     type,
     order: '',
     config: { showSubrecords: type === 'table' },
@@ -149,10 +166,10 @@ export async function createView(databaseId: string, type: ViewType, name?: stri
   const me = authStore.get().user;
   await mutate('views', id, {
     databaseId,
-    name: name?.trim() || VIEW_TYPE_LABELS[type],
+    name: name?.trim() || VIEW_LAYOUTS[type].label,
     type,
     order: orderBetween(views.length ? String(views[views.length - 1].order ?? '') || null : null, null),
-    config: config ?? {},
+    config: config ?? newViewConfig(type),
     createdBy: me?.id ?? null,
     createdAt: Date.now(),
   });
@@ -254,13 +271,18 @@ export function viewCtx(board: BoardRow | undefined | null, tasks: readonly Task
   for (const f of fieldsOf(board)) fieldsById[f.id] = f;
   return {
     meId,
-    today,
+    today,timeZone:workspaceTimeZone(),
     fieldsById,
     columnsById: stagesOf(board).map((c) => c.id),
     relationTitles: (recordId, fieldId) => {
       const f = fieldsById[fieldId];
       if (!f || !isRelationField(f)) return [];
-      return relationValues(links, recordId, f).map((id) => String(tasks.find((x) => x.id === id)?.title ?? 'Untitled'));
+      const values=relationValues(links, recordId, f);
+      if(f.relation.target==='pages')return values.map(()=>'Untitled');
+      return values.flatMap((id) => {
+        const target=tasks.find((row)=>row.id===id&&!row.deleted&&!row.archived&&(!f.relation.target||taskBoardId(row)===f.relation.target));
+        return target?[String(target.title??'Untitled')]:[];
+      });
     },
   };
 }
@@ -270,11 +292,117 @@ export function applyView(records: readonly TaskRow[], config: ViewConfig | unde
   return { rows: r.rows as TaskRow[], groups: r.groups?.map((g) => ({ key: g.key, rows: g.rows as TaskRow[] })) };
 }
 
+export interface ExportViewOptions {
+  includeId?: boolean;
+  includePaymentReferences?: boolean;
+  userName?: (id: string) => string | undefined;
+}
+
+export interface ExportViewResult {
+  csv: string;
+  rows: number;
+  columns: number;
+  headers: string[];
+}
+
+/** Serialize exactly the rows and columns represented by a database view. */
+export function exportView(
+  board: BoardRow,
+  config: ViewConfig | undefined,
+  records: readonly TaskRow[],
+  ctx: ViewCtx,
+  options: ExportViewOptions = {},
+): ExportViewResult {
+  const visible = config?.visible?.length ? config.visible : defaultVisibleKeys(board);
+  const keys = board.id === WEBSITE_INBOX_ID && !options.includePaymentReferences
+    ? visible.filter(key => key !== `p_${WI_FIELD.token}` && key !== `p_${WI_FIELD.paid}`)
+    : visible;
+  const columns = keys.flatMap(key => {
+    const field = key.startsWith('p_') ? fieldsOf(board).find(f => f.id === key.slice(2)) : undefined;
+    return field?.format === 'currency' ? [key, `${key}:currency`] : [key];
+  });
+  if (options.includeId !== false) columns.push('id');
+  const { rows } = applyView(records, config, ctx);
+  const headers = columns.map(key => key === 'id' ? 'id' : key.endsWith(':currency') ? `${fieldKeyLabel(board, key.slice(0, -9) as FieldKey)} currency` : fieldKeyLabel(board, key as FieldKey));
+  const data = rows.map(record => columns.map(key => {
+    if (key === 'id') return record.id;
+    if (key.endsWith(':currency')) {
+      const field = fieldsOf(board).find(f => `p_${f.id}` === key.slice(0, -9));
+      return field?.currency ?? workspaceCurrency();
+    }
+    return exportValue(board, record, key as FieldKey, ctx, options.userName);
+  }));
+  return { csv: toCsv([headers, ...data]), rows: data.length, columns: headers.length, headers };
+}
+
+function exportValue(board: BoardRow, record: TaskRow, key: FieldKey, ctx: ViewCtx, userName?: (id: string) => string | undefined): string | number | boolean {
+  if (key === 'title') return recordTitle(record);
+  if (key === 'status') return stagesOf(board).find(column => column.id === columnIdFor(record, board))?.name ?? '';
+  if (key === 'assigneeId' || key === 'createdBy') {
+    const id = String(record[key] ?? '');
+    return id ? userName?.(id) ?? id : '';
+  }
+  if (key === 'dueDate') return String(record.dueDate ?? '');
+  if (key === 'createdAt') return record.createdAt ? dateOnly(Number(record.createdAt), ctx.timeZone ?? workspaceTimeZone()) : '';
+  if (key === 'priority') return PRIORITY_LABELS[String(record.priority ?? 'none')] ?? '';
+  if (key.startsWith('rel_')) return (ctx.relationTitles?.(record.id, key.slice(4)) ?? []).join('; ');
+  if (!key.startsWith('p_')) return '';
+  const field = fieldsOf(board).find(f => f.id === key.slice(2));
+  if (!field) return '';
+  const raw = record[key];
+  if (field.type === 'checkbox') return raw === true ? 'TRUE' : 'FALSE';
+  if (field.type === 'number') return typeof raw === 'number' && Number.isFinite(raw) ? raw : '';
+  if (field.type === 'date' || field.type === 'text' || field.type === 'url') return raw == null ? '' : String(raw);
+  if (field.type === 'select') return formatFieldValue(field, raw) ?? '';
+  if (field.type === 'multi_select') return formatFieldValue(field, raw)?.replaceAll(', ', '; ') ?? '';
+  if (field.type === 'person') {
+    const id = typeof raw === 'string' ? raw : '';
+    return id ? userName?.(id) ?? id : '';
+  }
+  return formatFieldValue(field, raw) ?? '';
+}
+
+const PRIORITY_LABELS: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' };
+
+function dateOnly(value: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(value);
+  const byType = new Map(parts.map(part => [part.type, part.value]));
+  return `${byType.get('year')}-${byType.get('month')}-${byType.get('day')}`;
+}
+
 /* ---------- records ---------- */
 
+const NO_RECORDS: TaskRow[] = [];
+
+/** Live rows of one database. Reads through the `boardId` index so opening a
+ *  CRM list no longer materialises every task in the workspace (that single
+ *  full read was a 470 ms main-thread block, ~2 s on a throttled CPU). Rows with
+ *  no boardId belong to the default board and are not in the index, so only that
+ *  board falls back to a scan. With no board yet (the database is still being
+ *  resolved) the answer is empty, never "everything". */
 export function useDbRecords(boardId: string | undefined): TaskRow[] {
-  const all = useLiveQuery(() => db.tasks.toArray(), [], []);
-  return ((all ?? []) as TaskRow[]).filter((t) => !t.deleted && (boardId ? taskBoardId(t) === boardId : true));
+  return useDbRecordsState(boardId).records;
+}
+
+/** As `useDbRecords`, plus `ready`: false until this board's first local read has
+ *  settled, so a list can show a loading state instead of "No records yet". */
+export function useDbRecordsState(boardId: string | undefined): { records: TaskRow[]; ready: boolean } {
+  const rows = useLiveQuery(
+    async () => {
+      if (!boardId) return NO_RECORDS;
+      const found = boardId === DEFAULT_BOARD_ID
+        ? await db.tasks.toArray()
+        : await db.tasks.where('boardId').equals(boardId).toArray();
+      return found as TaskRow[];
+    },
+    [boardId],
+  );
+  const records = useMemo(
+    () => (rows ?? NO_RECORDS).filter((t) => !t.deleted && (boardId === DEFAULT_BOARD_ID ? taskBoardId(t) === boardId : true)),
+    [rows, boardId],
+  );
+  // With no board there is nothing to wait for: the caller decides what "no database" means.
+  return { records, ready: !boardId || rows !== undefined };
 }
 
 /** Direct children (sub-records) of a record, in order. */

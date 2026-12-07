@@ -1,0 +1,99 @@
+/* The Common Ground theme for the CRM and the Admin Center.
+ *
+ * Loaded only by the CRM and Admin shells, so Workspace keeps its own look.
+ * Brand source: the website's css/site.css tokens (paper, ink, forest, clay,
+ * leaf, the yellow accent) and its type (Source Sans 3 + Source Serif 4).
+ *
+ * Tailwind v4 utilities read palette variables (var(--color-neutral-500) and
+ * color-mix() for opacity modifiers), so re-pointing the neutral, stone and sky
+ * ramps inside these two scopes re-themes every hard-coded utility in one place
+ * without touching component class names. Blue never appears: info tones map
+ * to the brand's leaf greens. */
+@import '@fontsource-variable/source-sans-3';
+@import '@fontsource-variable/source-serif-4/opsz.css';
+
+:is([data-app='crm'], [data-app='admin']) {
+  --color-white: #fdfcf9;
+  --color-neutral-50: #f7f5ef;
+  --color-neutral-100: #efebe2;
+  --color-neutral-200: #e3ded3;
+  --color-neutral-300: #cfc9bc;
+  --color-neutral-400: #a29e92;
+  --color-neutral-500: #6a6b62;
+  --color-neutral-600: #565a51;
+  --color-neutral-700: #3f443d;
+  --color-neutral-800: #262c27;
+  --color-neutral-900: #17211b;
+  --color-neutral-950: #050706;
+  --color-stone-50: var(--color-neutral-50);
+  --color-stone-100: var(--color-neutral-100);
+  --color-stone-200: var(--color-neutral-200);
+  --color-stone-300: var(--color-neutral-300);
+  --color-stone-400: var(--color-neutral-400);
+  --color-stone-500: var(--color-neutral-500);
+  --color-stone-600: var(--color-neutral-600);
+  --color-stone-700: var(--color-neutral-700);
+  --color-stone-800: var(--color-neutral-800);
+  --color-stone-900: var(--color-neutral-900);
+  --color-stone-950: var(--color-neutral-950);
+  --color-sky-50: #eef4ef;
+  --color-sky-100: #dceadf;
+  --color-sky-200: #bfd8c6;
+  --color-sky-300: #9cc6aa;
+  --color-sky-700: #1c6b38;
+  --color-sky-800: #17532c;
+  --color-sky-900: #133f23;
+  --color-sky-950: #0c2416;
+
+  --cg-serif: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, serif;
+  --cg-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  font-family: 'Source Sans 3 Variable', 'Source Sans 3', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  accent-color: var(--color-neutral-900);
+}
+.dark :is([data-app='crm'], [data-app='admin']) {
+  --color-white: #f3eee4;
+  /* Muted text classes on near-black: stock grey-500 reads at 3.7:1, below AA. */
+  --color-neutral-500: #8e8a7e;
+  accent-color: #f3eee4;
+}
+
+:is([data-app='crm'], [data-app='admin']) ::selection {
+  background: color-mix(in srgb, #ffcc00 45%, transparent);
+  color: inherit;
+}
+
+/* Type details: balanced headings, no orphans in prose, digits that do not jump. */
+:is([data-app='crm'], [data-app='admin']) :is(h1, h2, h3) { text-wrap: balance; }
+:is([data-app='crm'], [data-app='admin']) p { text-wrap: pretty; }
+:is([data-app='crm'], [data-app='admin']) :is(td, th, dd, time, .crm-count, .tabular-nums) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one place the brand yellow appears: the application mark. */
+:is([data-app='crm'], [data-app='admin']) .cg-mark {
+  background: #ffcc00 !important;
+  color: #17211b !important;
+}
+
+/* Press feedback: buttons answer the pointer. Transform only, short ease-out. */
+[data-app='crm'] :is(.crm-btn-primary, .crm-btn-secondary, .crm-btn-ghost, .crm-icon-btn) {
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: 140ms;
+  transition-timing-function: var(--cg-ease-out);
+}
+[data-app='crm'] :is(.crm-btn-primary, .crm-btn-secondary, .crm-btn-ghost, .crm-icon-btn):active:not(:disabled) {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-app='crm'] :is(.crm-btn-primary, .crm-btn-secondary, .crm-btn-ghost, .crm-icon-btn):active { transform: none; }
+}
+
+/* Admin page titles share the CRM's serif title. */
+[data-app='admin'] h1.cg-title {
+  font-family: var(--cg-serif);
+  font-weight: 560;
+  letter-spacing: -0.018em;
+  line-height: 1.12;
+}

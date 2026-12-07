@@ -1,3 +1,5 @@
+import {abandonedChunkStatement,recoverFileStorage,orphanFormChunkStatement} from './fileStore';
+import {serverToday,withWorkspaceContext} from './workspaceSettings';
 // Phase 4 — reminders/deadlines/recurrence + cron sweeps (Workstream B).
 // Contract signature is FIXED; the outbox sweep below is the shared
 // reliability floor. Reminder dedupe is the `reminder_sent` table; recurrence
@@ -6,7 +8,7 @@
 import { pruneSpaceEvents } from './spaceEvents';
 import { processOutbox } from './events';
 import { notify, reminderKind, type EventCtx } from './notifications';
-import { addDays, isDone, nextDate, todayUtc, type Recurrence } from '../shared/recurrence';
+import { addDays, isDone, nextDate, type Recurrence } from '../shared/recurrence';
 import { linkId } from '../shared/linkid';
 import { applyChanges } from './sync';
 import { kindAllowed, loadPrefs, type Env, type UserPrefs } from './auth';
@@ -16,9 +18,10 @@ import { beginChangeset } from './changesets';
 import { UNFINISHED_UPLOAD_WINDOW_MS } from './files';
 import { fnv1a64hex } from '../shared/linkid';
 import {hasD1Budget,d1BudgetRemaining,D1BudgetExhausted} from './d1budget';
+import { purgeResolvedRebirthQuarantine } from './crm/quarantineRetention';
 
 /** Keep the rotation-bound regression synchronized with the phase inventory below. */
-export const SCHEDULED_PHASE_COUNT=9;
+export const SCHEDULED_PHASE_COUNT=11;
 const OUTBOX_BATCH = 20;
 const OUTBOX_STALE_MS = 60_000;
 
@@ -138,7 +141,8 @@ async function unsentDateHits(env: { DB: D1Database }, today: string, after: Swe
  */
 export const REMINDER_BEHIND_CAP = 40;
 
-export async function runDueReminders(env: { DB: D1Database }, today: string): Promise<number> {
+export async function runDueReminders(env: { DB: D1Database }, today?: string): Promise<number> {
+  today??=await serverToday(env);
   const cursor=await env.DB.prepare("SELECT date,record_id,field_key FROM rhythm_sweep_cursors WHERE name='reminders'").first<SweepCursor>();
   const behindCursor=await env.DB.prepare("SELECT date,record_id,field_key FROM rhythm_sweep_cursors WHERE name='reminders-behind'").first<SweepCursor>();
   const dueCursor=await env.DB.prepare("SELECT date,record_id,field_key FROM rhythm_sweep_cursors WHERE name='reminders-due'").first<SweepCursor>();
@@ -244,6 +248,8 @@ function titleOf(data: Record<string, unknown>): string {
 async function runRetention(env: { DB: D1Database }, now: number): Promise<void> {
   const db = env.DB;
   const stmts = [
+    db.prepare('DELETE FROM email_verifications WHERE expires_at<=?').bind(now),
+    db.prepare('DELETE FROM email_outbox WHERE sent_at<? OR terminal_at<?').bind(now - 30 * DAY, now - 90 * DAY),
     db.prepare("DELETE FROM form_submissions WHERE state IN ('accepted','rejected') AND created_at < ?").bind(now - RETENTION.formSubmissionMs),
     db.prepare('DELETE FROM notifications WHERE read_at IS NOT NULL AND read_at < ?').bind(now - RETENTION.readNotificationMs),
     db.prepare('DELETE FROM reminder_sent WHERE created_at < ?').bind(now - RETENTION.reminderSentMs),
@@ -254,6 +260,10 @@ async function runRetention(env: { DB: D1Database }, now: number): Promise<void>
     ),
   ];
   await db.batch(stmts).catch(() => {});
+  await purgeResolvedRebirthQuarantine(db, now);
+  // Embedded assistant conversations past their user-selected retention (bounded).
+  const { retentionStatements } = await import('./assistant/store');
+  await db.batch(retentionStatements(db, now)).catch(() => {});
   // Per-space eviction facts past the retention window; their space's floor is raised in the same batch.
   await pruneSpaceEvents(env, now).catch(() => {});
 
@@ -262,27 +272,18 @@ async function runRetention(env: { DB: D1Database }, now: number): Promise<void>
   // by its record before its first chunk, and may resume for as long as that
   // record exists). Without this, unfinished uploads are permanent storage.
   await db.batch([
-    db.prepare(`DELETE FROM file_chunks WHERE file_id IN (
-        SELECT f.id FROM files f WHERE f.complete=0 AND f.created_at<?
-          AND NOT EXISTS(SELECT 1 FROM records r WHERE r.id=f.id))`).bind(now - RETENTION.incompleteUploadMs),
+    abandonedChunkStatement(db,now-RETENTION.incompleteUploadMs),
     db.prepare(`DELETE FROM files WHERE complete=0 AND created_at<?
         AND NOT EXISTS(SELECT 1 FROM records r WHERE r.id=files.id)`).bind(now - RETENTION.incompleteUploadMs),
   ]).catch(() => {});
 
-  // Orphan public-form uploads: 'form-pending' file records abandoned >24h.
-  const { results: orphans } = await db
-    .prepare(`SELECT id FROM records WHERE collection = 'files' AND json_extract(data, '$.parentType') = 'form-pending' AND updated_at < ?`)
-    .bind(now - RETENTION.orphanFormFileMs)
-    .all<{ id: string }>();
-  for (const o of orphans) {
-    await db
-      .batch([
-        db.prepare(`DELETE FROM records WHERE id = ?`).bind(o.id),
-        db.prepare(`DELETE FROM files WHERE id = ?`).bind(o.id),
-        db.prepare(`DELETE FROM file_chunks WHERE file_id = ?`).bind(o.id),
-      ])
-      .catch(() => {});
-  }
+  // Bound legacy orphan cleanup; deleting metadata preserves R2 intent through 0042.
+  await db.batch([
+    orphanFormChunkStatement(db,now-RETENTION.orphanFormFileMs),
+    db.prepare(`DELETE FROM files WHERE id IN (SELECT id FROM records WHERE collection='files' AND json_extract(data,'$.parentType')='form-pending' AND updated_at<? ORDER BY id LIMIT 50)`).bind(now-RETENTION.orphanFormFileMs),
+    db.prepare(`DELETE FROM records WHERE id IN (SELECT id FROM records WHERE collection='files' AND json_extract(data,'$.parentType')='form-pending' AND updated_at<? ORDER BY id LIMIT 50)`).bind(now-RETENTION.orphanFormFileMs),
+  ]);
+  await recoverFileStorage(env,now);
 }
 
 /** Called by the cron scheduled() handler every 15 min:
@@ -290,7 +291,10 @@ async function runRetention(env: { DB: D1Database }, now: number): Promise<void>
  * 2) due_soon + overdue reminders via date_index + reminder_sent dedupe,
  * 3) date_offset automation triggers,
  * 4) retention sweeps (rate_limits, stale submissions, old runs/notifs). */
+/** P5B: native payment recovery items per scheduled run (each gated by `hasD1Budget`). */
+const SCHEDULED_PAYMENT_RECOVERY_ITEMS=3;
 export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date.now()): Promise<void> {
+  env=withWorkspaceContext(env);
   const events=async()=>{
     const { results: pending } = await env.DB.prepare(
     'SELECT id FROM event_outbox INDEXED BY idx_outbox_pending WHERE processed_at IS NULL AND terminal_at IS NULL AND created_at < ? AND COALESCE(lease_until,0)<=? ORDER BY created_at LIMIT ?'
@@ -310,19 +314,43 @@ export async function runScheduled(env: { DB: D1Database }, scheduledTime = Date
   await env.DB.prepare('DELETE FROM event_outbox WHERE processed_at IS NOT NULL AND processed_at<?').bind(Date.now()-30*DAY).run();
   await env.DB.prepare('DELETE FROM rate_limits WHERE reset_at < ?').bind(Date.now()).run().catch(() => {});
   };
-  const today = todayUtc();
   const { runDateOffsetAutomations,recoverAutomationRuns } = await import('./automations');
   const {recoverFormSubmissions}=await import('./forms');
   const phases:{minimum:number;run:()=>Promise<unknown>}[]=[
     {minimum:18,run:events},
-    {minimum:18,run:()=>runDueReminders(env,today)},
+    {minimum:18,run:()=>runDueReminders(env)},
     {minimum:24,run:()=>recoverAutomationRuns(env)},
     {minimum:28,run:async()=>{const nested:Promise<unknown>[]=[];await recoverFormSubmissions(env as Env,{waitUntil:p=>nested.push(p)});await Promise.all(nested);}},
-    {minimum:24,run:()=>runDateOffsetAutomations(env as Env,today)},
+    {minimum:24,run:()=>runDateOffsetAutomations(env as Env)},
     {minimum:10,run:()=>runRetention(env,Date.now())},
     {minimum:28,run:async()=>{const {runWeeklyDigests}=await import('./aiDigest');await runWeeklyDigests(env as Env);}},
     {minimum:12,run:async()=>{const {processEmbeddings}=await import('./aiSemantic');await processEmbeddings(env as Env);}},
     {minimum:8,run:async()=>{const {processSearchBacklog}=await import('./search');await processSearchBacklog(env);}},
+    {minimum:12,run:async()=>{
+      if(hasD1Budget(env.DB,28)){
+        const {enqueueEmailDigests}=await import('./emailDigest');
+        await enqueueEmailDigests(env);
+      }
+      // Alternate channel priority so an email backlog cannot starve push.
+      const {sendNotificationEmails}=await import('./notificationEmail');
+      const {sendPushNotifications}=await import('./push');
+      const channels=Math.floor(scheduledTime/(15*60_000))%2
+        ? [()=>sendPushNotifications(env),()=>sendNotificationEmails(env)]
+        : [()=>sendNotificationEmails(env),()=>sendPushNotifications(env)];
+      for(const channel of channels)await channel();
+      const {isCrmEnabled}=await import('./crm/rules');
+      if(isCrmEnabled(env as Env)&&hasD1Budget(env.DB,10)){
+        const {runCrmScheduledSweep}=await import('./crm/channels');
+        await runCrmScheduledSweep(env as Env,Date.now());
+      }
+    }},
+    {minimum:16,run:async()=>{
+      const {isCrmEnabled}=await import('./crm/rules');
+      if(!isCrmEnabled(env as Env))return;
+      const {nativePaymentRecoveryPending,recoverNativePayments}=await import('./crm/payments');
+      const now=Date.now();
+      if(await nativePaymentRecoveryPending(env.DB,now))await recoverNativePayments(env as Env,now,SCHEDULED_PAYMENT_RECOVERY_ITEMS);
+    }},
   ];
   // Each scheduled invocation has its own budget. Rotate the first phase
   // every scheduled 15-minute slot so a sustained event backlog cannot starve receipts,
@@ -362,7 +390,7 @@ export async function recurrencesForEvent(env: { DB: D1Database }, semantic: Sem
       const recurrence = rec.data.recurrence as Recurrence | undefined;
       if (!recurrence || typeof recurrence !== 'object') continue;
       // From the record's own date when present, else today (spec §5.5).
-      const srcDue = typeof rec.data.dueDate === 'string' ? rec.data.dueDate : todayUtc();
+      const srcDue = typeof rec.data.dueDate === 'string' ? rec.data.dueDate : await serverToday(env);
       const next = nextDate(recurrence, srcDue);
       if (!next) continue;
       await spawnNextOccurrence(env, ctx.userId, rec, board ?? null, next);

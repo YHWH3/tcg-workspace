@@ -1,3 +1,4 @@
+import {stageBytes,deleteChunkStatement,finalize} from './fileStore';
 // Phase 4 — public forms platform (Workstream C). Contract mounts are FIXED
 // in worker/index.ts; this file implements the bodies.
 //
@@ -15,8 +16,13 @@
 // Everything testable is a plain exported function (see tests/forms.test.ts).
 
 import { editableBy, withReadGate } from './readAccess';
-import { Hono } from 'hono';
+import { Hono, type Handler } from 'hono';
+import {z} from 'zod';
+import {collectFormOperations,FormOperationsChanged} from './formOperations';
+import {RecordAccessError} from './recordAccess';
+export {collectFormOperations,formOperationsStatements,formOperationsProjection} from './formOperations';
 import { applyChanges, pokeLive } from './sync';
+import { resolveCanonicalPersonId } from './crm/merge';
 import { beginChangeset } from './changesets';
 import { getRec, listBy } from './records';
 import { requireAuth, type Env, type AuthUser } from './auth';
@@ -29,7 +35,6 @@ import { clientAddress, rateLimitHit } from './ratelimit';
 import { completedRecords, executionOptions, EXECUTION_LEASE_MS, EXECUTION_MAX_ATTEMPTS, retryDelay } from './execution';
 import type { ChangesetCtx } from './changesets';
 import {hasD1Budget,D1BudgetExhausted,d1CleanupDatabase} from './d1budget';
-import { D1_MAX_ROW_BYTES, QUOTA_BYTES, fileChunkSlices } from './files';
 import { sanitizeSvg } from '../shared/svgSanitize';
 
 type Bindings = Env;
@@ -101,7 +106,7 @@ const PRIORITY_OPTIONS = [
   { id: 'urgent', name: 'Urgent' },
 ];
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function normalizeEmail(v: unknown): string {
   return typeof v === 'string' ? v.trim().toLowerCase() : '';
@@ -570,6 +575,23 @@ export function planSubmissionChanges(args: {
 export const formsApi = new Hono<{ Bindings: Bindings; Variables: { user: AuthUser } }>();
 formsApi.use('*', requireAuth);
 
+const operationsOptions=z.object({formId:z.string().min(1).max(64).optional(),databaseId:z.string().min(1).max(64).optional(),followupDays:z.coerce.number().int().min(1).max(3650).default(3)});
+const operationsRoute:Handler<{Bindings:Bindings;Variables:{user:AuthUser}}>=async c=>{
+  const options=operationsOptions.safeParse({formId:c.req.param('id'),databaseId:c.req.query('databaseId'),followupDays:c.req.query('followupDays')});
+  if(!options.success)return c.json({error:'invalid_operations_options'},400);
+  try{
+    const report=await collectFormOperations(c.env,c.get('user').id,options.data);
+    if(!report)return c.json({error:'form not found'},404);
+    c.header('Cache-Control','no-store');return c.json(report);
+  }catch(error){
+    if(error instanceof FormOperationsChanged||error instanceof RecordAccessError)return c.json({error:'form_operations_sources_changed',retryable:true},409);
+    throw error;
+  }
+};
+// Fixed operations route must precede the existing GET /:id config route.
+formsApi.get('/operations',operationsRoute);
+formsApi.get('/:id/operations',operationsRoute);
+
 /** Create or update a form config (upsert by body.id; always re-validates). */
 formsApi.post('/', async (c) => {
   const body = await c.req.json<{ id?: string } & Record<string, unknown>>().catch(() => null);
@@ -737,36 +759,19 @@ publicFormsApi.post('/:token/files', async (c) => {
     if (!svg.ok) return c.json({ error: 'unsupported_image' }, 415);
     bytes = new TextEncoder().encode(svg.svg);
   }
-  const parts = fileChunkSlices(bytes);
-  if (parts.some((part) => part.byteLength >= D1_MAX_ROW_BYTES)) return c.json({ error: 'too_large' }, 413);
   const now = Date.now();
   const db = c.env.DB;
   const dropFile = () => db.batch([
-    db.prepare('DELETE FROM file_chunks WHERE file_id=?').bind(id),
+    deleteChunkStatement(db,id),
     db.prepare('DELETE FROM files WHERE id=?').bind(id),
     db.prepare('DELETE FROM records WHERE id=?').bind(id),
   ]);
   try {
-    await db.batch([
-      db.prepare('INSERT INTO files (id, uploaded_by, created_at, complete, mime, size, chunks) SELECT ?, NULL, ?, 0, ?, ?, ? WHERE (SELECT COALESCE(SUM(size),0) FROM files WHERE complete=1)+?<=?')
-        .bind(id, now, file.type, bytes.byteLength, parts.length, bytes.byteLength, QUOTA_BYTES),
-      ...parts.map((part, idx) => db.prepare('INSERT INTO file_chunks (file_id, idx, data) SELECT ?, ?, ? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)').bind(id, idx, part, id)),
-      db.prepare('UPDATE files SET complete=1 WHERE id=? AND (SELECT COUNT(*) FROM file_chunks WHERE file_id=?)=? AND (SELECT COALESCE(SUM(LENGTH(data)),0) FROM file_chunks WHERE file_id=?)=?')
-        .bind(id, id, parts.length, id, bytes.byteLength),
-    ]);
+    if(!await stageBytes(c.env,id,file.type,bytes,null,now)) {
+      await dropFile();
+      return c.json({error:'workspace_full'},507);
+    }
   } catch {
-    await dropFile().catch(() => {});
-    return c.json({ error: 'temporary_failure' }, 503);
-  }
-  const stored = await db.prepare('SELECT complete FROM files WHERE id=? AND complete=1').bind(id).first<{ complete: number }>();
-  if (!stored) {
-    const exists = await db.prepare('SELECT id FROM files WHERE id=?').bind(id).first();
-    await dropFile().catch(() => {});
-    return c.json({ error: exists ? 'temporary_failure' : 'workspace_full' }, exists ? 503 : 507);
-  }
-  const lens = await db.prepare('SELECT idx, LENGTH(data) AS n FROM file_chunks WHERE file_id=? ORDER BY idx').bind(id).all<{ idx: number; n: number }>();
-  const durable = lens.results.length === parts.length && lens.results.every((row, idx) => row.idx === idx && row.n === parts[idx]!.byteLength && row.n < D1_MAX_ROW_BYTES);
-  if (!durable) {
     await dropFile().catch(() => {});
     return c.json({ error: 'temporary_failure' }, 503);
   }
@@ -786,6 +791,7 @@ publicFormsApi.post('/:token/files', async (c) => {
     await dropFile().catch(() => {});
     return c.json({error:'temporary_failure'},503);
   }
+  await finalize(c.env,id);
   pokeLive(c.env, c.executionCtx);
   return c.json({ id,claim });
 });
@@ -891,12 +897,18 @@ export async function resumeSubmission(env:Bindings,submissionId:string,ctx:{wai
         const emailKey=peopleEmailKey(form.peopleMatch.emailField),email=normalizeEmail(res.coerced[emailKey]);
         if(email) {
           match=findPersonMatch(emailKey,email,res.coerced.title,existing.map(r=>({id:r.id,data:r.data,title:r.data.title})));
-          const candidate=match.kind==='email'?match.personId:`person_${(await sha256Hex(form.databaseId+'|'+emailKey+'|'+email)).slice(0,48)}`;
-          await env.DB.prepare('INSERT OR IGNORE INTO form_people_keys(database_id,field_key,email,record_id) VALUES(?,?,?,?)').bind(form.databaseId,emailKey,email,candidate).run();
-          const reserved=await env.DB.prepare('SELECT record_id FROM form_people_keys WHERE database_id=? AND field_key=? AND email=?').bind(form.databaseId,emailKey,email).first<{record_id:string}>();
+          let initialCandidate = match.kind==='email'?match.personId:`person_${(await sha256Hex(form.databaseId+'|'+emailKey+'|'+email)).slice(0,48)}`;
+          if (match.kind === 'email') {
+            initialCandidate = (await resolveCanonicalPersonId(env.DB, initialCandidate)).canonicalId;
+          } else {
+            const epMatch = await env.DB.prepare(`SELECT COALESCE(a.survivor_id, e.person_id) AS id FROM crm_endpoints e LEFT JOIN crm_person_aliases a ON a.alias_id = e.person_id WHERE e.kind = 'email' AND e.value_norm = ? AND e.retired_at IS NULL LIMIT 1`).bind(email).first<{ id: string }>();
+            if (epMatch?.id) initialCandidate = epMatch.id;
+          }
+          await env.DB.prepare('INSERT OR IGNORE INTO form_people_keys(database_id,field_key,email,record_id) VALUES(?,?,?,?)').bind(form.databaseId,emailKey,email,initialCandidate).run();
+          const reserved=await env.DB.prepare('SELECT COALESCE(a.survivor_id, k.record_id) AS record_id FROM form_people_keys k LEFT JOIN crm_person_aliases a ON a.alias_id = k.record_id WHERE k.database_id=? AND k.field_key=? AND k.email=?').bind(form.databaseId,emailKey,email).first<{record_id:string}>();
           recordId=reserved!.record_id;
           const person=await getRec(env,recordId);
-          if(person&&!person.data.deleted) match={kind:'email',personId:recordId,personTitle:String(person.data.title??'')};
+          if(person&&!person.data.deleted&&person.data.archived!==true) match={kind:'email',personId:recordId,personTitle:String(person.data.title??'')};
           res.coerced[emailKey]=email;
         }
       }
@@ -1011,7 +1023,7 @@ export async function sweepFormFileOrphans(env: Bindings, ectx: { waitUntil(p: P
   );
   await env.DB.batch(
     stale.flatMap((r) => [
-      env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(r.id),
+      deleteChunkStatement(env.DB,r.id),
       env.DB.prepare('DELETE FROM files WHERE id = ?').bind(r.id),
     ]),
   );

@@ -1,3 +1,5 @@
+import { isCrmEnabled } from './crm/rules';
+import {ideaConversionApi} from './ideaConversion';
 import {aiConfigApi} from './aiConfig';
 import {aiSuggestionsApi} from './aiSuggestions';
 import {aiDigestApi} from './aiDigest';
@@ -5,13 +7,19 @@ import {aiPreviewApi} from './aiPreviews';
 import {catalogApi} from './catalog';
 import {usageApi} from './usage';
 import {historyApi} from './history';
+import {assistantApi} from './assistant/api';
 import { Hono } from 'hono';
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { auth, me, sessionsApi, userByToken } from './auth';
+import { emailApi } from './email';
+import { unsubscribeApi } from './notificationEmail';
+import { emailDigestApi } from './emailDigest';
+import {pushApi} from './push';
 import { sync } from './sync';
 import { accessApi } from './syncAccess';
 import { spacesApi } from './spacesApi';
 import { admin } from './admin';
+import { adminCenterApi } from './adminCenter';
 import { files } from './files';
 import { shares } from './shares';
 import { publicApi } from './public';
@@ -21,13 +29,27 @@ import { mcpApiHandler } from './mcp';
 import { notificationsApi } from './notifications';
 import { approvalsApi } from './approvals';
 import { formsApi, publicFormsApi } from './forms';
+import { websiteIngestApi } from './websiteIngest';
 import { automationsApi } from './automations';
 import { searchApi } from './searchApi';
 import { runScheduled } from './reminders';
+import {workspaceSettingsApi,withWorkspaceContext} from './workspaceSettings';
+import {guideApi} from './guide';
 import {withD1Budget,D1BudgetExhausted} from './d1budget';
 import { browserHardening } from './headers';
 import type { Env, AuthUser } from './auth';
 import { accessEnabled } from './readAccess';
+import {attentionApi} from './attention';
+import {projectHealthApi} from './projectHealth';
+import {financeApi} from './finance';
+import {fieldEvidenceApi} from './fieldEvidence';
+import {commitmentsApi} from './commitments';
+import {eventOpsApi} from './eventOps';
+import { crmApi } from './crm';
+import { crmWebhooksApi } from './crm/webhooks';
+import { crmPaymentWebhooksApi } from './crm/paymentWebhooks';
+import { crmMerchantWebhooksApi } from './crm/merchantWebhooks';
+import { extBookingsIngestApi } from './crm/externalBookings';
 
 const app = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>();
 // API state must not survive account switches or public-form disable/re-enable
@@ -68,11 +90,17 @@ app.get('/api/live', async (c) => {
   });
 });
 
+app.route('/api/assistant',assistantApi);
 app.route('/api/ai/config',aiConfigApi);
 app.route('/api/ai/previews',aiPreviewApi);
+app.route('/api/ideas',ideaConversionApi);
 app.route('/api/ai/suggestions',aiSuggestionsApi);
 app.route('/api/ai/digest',aiDigestApi);
 app.route('/api/auth', auth);
+app.route('/api/me/email', emailApi);
+app.route('/api/email', unsubscribeApi);
+app.route('/api/email/digest', emailDigestApi);
+app.route('/api/push',pushApi);
 app.route('/api/me', me);
 app.route('/api/sessions', sessionsApi);
 app.route('/api/sync', sync);
@@ -92,6 +120,21 @@ app.route('/api/forms', formsApi);
 app.route('/api/automations', automationsApi);
 app.route('/api/search', searchApi);
 app.route('/api/public/forms', publicFormsApi);
+app.route('/api/ingest/website', websiteIngestApi);
+app.route('/api/integrations/bookings', extBookingsIngestApi);
+app.route('/api/workspace',workspaceSettingsApi);
+app.route('/api/guide',guideApi);
+app.route('/api/attention',attentionApi);
+app.route('/api/project-health',projectHealthApi);
+app.route('/api/finance',financeApi);
+app.route('/api/field-evidence',fieldEvidenceApi);
+app.route('/api/event-ops',eventOpsApi);
+app.route('/api/commitments',commitmentsApi);
+app.route('/api/crm/webhooks', crmWebhooksApi);
+app.route('/api/crm/payment-webhooks', crmPaymentWebhooksApi);
+app.route('/api/crm/merchant-webhooks', crmMerchantWebhooksApi);
+app.route('/api/crm', crmApi);
+app.route('/api/admin-center', adminCenterApi);
 app.route('/api', admin);
 
 app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));
@@ -107,7 +150,7 @@ registerAuthorize(app);
  */
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    env=withD1Budget(env);
+    env=withWorkspaceContext(withD1Budget(env));
     // The protected-resource URL must equal this request's origin or token
     // audience validation fails — derive it per request (no var needed).
     const base = new URL(request.url).origin;
@@ -130,7 +173,22 @@ export default {
    * `wrangler dev --test-scheduled` then POST /cdn-cgi/handler/scheduled.
    */
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): void {
-    ctx.waitUntil(runScheduled(withD1Budget(env), event.scheduledTime));
+    const budgeted = withD1Budget(env);
+    if (event.cron === '*/3 * * * *') {
+      if (isCrmEnabled(env)) {
+        ctx.waitUntil(import('./crm/merchantSources').then(({ runMerchantSourceSweep }) =>
+          runMerchantSourceSweep(budgeted, event.scheduledTime)));
+      }
+      return;
+    }
+    if (event.cron === '2,17,32,47 * * * *') {
+      if (isCrmEnabled(env)) {
+        ctx.waitUntil(import('./crm/merchantEvidence').then(({ runMerchantEvidenceSweep }) =>
+          runMerchantEvidenceSweep(budgeted)));
+      }
+      return;
+    }
+    ctx.waitUntil(runScheduled(budgeted, event.scheduledTime));
   },
 } satisfies ExportedHandler<Env>;
 

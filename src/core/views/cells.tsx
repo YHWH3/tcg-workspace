@@ -1,3 +1,4 @@
+import {useWorkspaceLocale,workspaceCurrency,workspaceTimeZone} from '../workspaceLocale';
 /**
  * Field-key → compact cell editors/renderers shared by TableView, ListView
  * and GalleryView. Builtin keys render read/write controls; p_* keys reuse
@@ -6,6 +7,7 @@
 import { Check } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { authStore } from '../auth';
+import { fieldOptionStyle } from '../fieldColors';
 import { db } from '../db';
 import { mutate } from '../sync/engine';
 import { Avatar, Popover, Select } from '../ui';
@@ -14,13 +16,13 @@ import { cn, formatDate } from '../utils';
 import { useTokenResolver } from '../resolveMentions';
 import { renderPlain } from '../mentions';
 import { columnIdFor, lastColumnId, PRIORITIES, type BoardRow, type TaskRow } from '../../modules/boards/api';
-import { fieldsOf, propKey, type FieldDef } from '../../../shared/fields';
+import { fieldsOf, propKey,formatNumber, type FieldDef } from '../../../shared/fields';
 import { isRelationField, useLinks, type RelationFieldDef } from '../links';
 import { stagesOf, showBuiltinsOf } from '../records';
 import { RelationPicker } from './picker';
 
 const cellInput =
-  'w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] focus:border-neutral-200 focus:bg-white focus:outline-none dark:focus:border-neutral-700 dark:focus:bg-neutral-900';
+  'w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-base text-ellipsis sm:text-[13px] focus:border-neutral-200 focus:bg-white focus:outline-none dark:focus:border-neutral-700 dark:focus:bg-neutral-900';
 
 export async function setRecordProp(recordId: string, key: string, value: unknown): Promise<void> {
   await mutate('tasks', recordId, { [key]: value ?? null });
@@ -30,6 +32,7 @@ export async function setRecordProp(recordId: string, key: string, value: unknow
 
 /** Compact display value for chips/cards (no editing). */
 export function CellValue({ board, rec, keyName }: { board: BoardRow | undefined; rec: TaskRow; keyName: string }) {
+  useWorkspaceLocale();
   const users = useUsers();
   const me = authStore.get().user;
   const links = useLinks();
@@ -48,7 +51,7 @@ export function CellValue({ board, rec, keyName }: { board: BoardRow | undefined
     const u = resolveUser(rec.assigneeId ? String(rec.assigneeId) : null, users, me);
     return u ? (
       <span className="inline-flex items-center gap-1 truncate text-neutral-500 dark:text-neutral-400">
-        <Avatar name={u.name} color={u.color} size={16} /> {u.name}
+        <Avatar name={u.name} color={u.color} size={16} /> {u.name}{u.disabled?' (disabled)':''}
       </span>
     ) : null;
   }
@@ -57,7 +60,7 @@ export function CellValue({ board, rec, keyName }: { board: BoardRow | undefined
     const p = PRIORITIES.find((x) => x.id === rec.priority);
     return p && p.id !== 'none' ? <span className={p.cls}>{p.label}</span> : null;
   }
-  if (keyName === 'createdAt') return rec.createdAt ? <span className="text-neutral-500 dark:text-neutral-400">{new Date(Number(rec.createdAt)).toLocaleDateString()}</span> : null;
+  if (keyName === 'createdAt') return rec.createdAt ? <span className="text-neutral-500 dark:text-neutral-400">{new Date(Number(rec.createdAt)).toLocaleDateString(undefined,{timeZone:workspaceTimeZone()})}</span> : null;
   if (keyName === 'createdBy') {
     const u = resolveUser(rec.createdBy ? String(rec.createdBy) : null, users, me);
     return u ? <span className="truncate text-neutral-500 dark:text-neutral-400">{u.name}</span> : null;
@@ -113,13 +116,14 @@ function RelChipTitles({ ids }: { ids: string[] }) {
 }
 
 function PropValue({ field, raw }: { field: FieldDef; raw: unknown }) {
+  useWorkspaceLocale();
   const users = useUsers();
   const me = authStore.get().user;
   if (raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && !raw.length)) return null;
   if (field.type === 'select') {
     const o = (field.options ?? []).find((x) => x.id === raw);
     return o ? (
-      <span className="inline-flex max-w-32 items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={{ background: `${o.color}22`, color: o.color }}>
+      <span className="inline-flex max-w-32 items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
         {o.name}
       </span>
     ) : null;
@@ -129,7 +133,7 @@ function PropValue({ field, raw }: { field: FieldDef; raw: unknown }) {
     return (
       <span className="inline-flex items-center gap-0.5">
         {opts.slice(0, 2).map((o) => (
-          <span key={o!.id} className="inline-flex max-w-28 truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={{ background: `${o!.color}22`, color: o!.color }}>
+          <span key={o!.id} className="inline-flex max-w-28 truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o!.color)}>
             {o!.name}
           </span>
         ))}
@@ -142,11 +146,11 @@ function PropValue({ field, raw }: { field: FieldDef; raw: unknown }) {
     const u = resolveUser(typeof raw === 'string' ? raw : null, users, me);
     return u ? (
       <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
-        <Avatar name={u.name} color={u.color} size={15} /> {u.name}
+        <Avatar name={u.name} color={u.color} size={15} /> {u.name}{u.disabled?' (disabled)':''}
       </span>
     ) : null;
   }
-  return <span className="truncate text-neutral-500 dark:text-neutral-400">{String(raw)}</span>;
+  return <span className="truncate text-neutral-500 dark:text-neutral-400">{field.type==='number'?formatNumber(Number(raw),field,workspaceCurrency()):String(raw)}</span>;
 }
 
 /* ---------- editable cells (table) ---------- */
@@ -165,6 +169,7 @@ export function CellEditor({ board, rec, keyName, onCommit }: { board: BoardRow 
         className={cn(cellInput, 'font-medium')}
         placeholder="Untitled"
         aria-label="Title"
+        title={String(rec.title ?? 'Untitled')}
         onBlur={(e) => {
           const v = e.target.value;
           if (v !== String(rec.title ?? '')) void mutate('tasks', rec.id, { title: v });
@@ -178,7 +183,7 @@ export function CellEditor({ board, rec, keyName, onCommit }: { board: BoardRow 
   }
   if (keyName === 'status' && cols.length) {
     return (
-      <Select value={columnIdFor(rec, board)} onChange={(e) => void mutate('tasks', rec.id, { status: e.target.value })} className="h-7 py-0.5 text-xs" aria-label="Stage">
+      <Select density="compact" value={columnIdFor(rec, board)} onChange={(e) => void mutate('tasks', rec.id, { status: e.target.value })} className="py-0.5" aria-label="Stage">
         {cols.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
@@ -189,11 +194,11 @@ export function CellEditor({ board, rec, keyName, onCommit }: { board: BoardRow 
   }
   if (keyName === 'assigneeId') {
     return (
-      <Select value={String(rec.assigneeId ?? '')} onChange={(e) => void mutate('tasks', rec.id, { assigneeId: e.target.value || null })} className="h-7 py-0.5 text-xs" aria-label="Assignee">
+      <Select density="compact" value={String(rec.assigneeId ?? '')} onChange={(e) => void mutate('tasks', rec.id, { assigneeId: e.target.value || null })} className="py-0.5" aria-label="Assignee">
         <option value="">—</option>
         {users.map((u) => (
-          <option key={u.id} value={u.id}>
-            {u.name}
+          <option key={u.id} value={u.id} disabled={u.disabled} className={u.disabled?'text-neutral-500':undefined}>
+            {u.name}{u.disabled?' (disabled)':''}
           </option>
         ))}
       </Select>
@@ -204,7 +209,7 @@ export function CellEditor({ board, rec, keyName, onCommit }: { board: BoardRow 
   }
   if (keyName === 'priority') {
     return (
-      <Select value={rec.priority ?? 'none'} onChange={(e) => void mutate('tasks', rec.id, { priority: e.target.value })} className="h-7 py-0.5 text-xs" aria-label="Priority">
+      <Select density="compact" value={rec.priority ?? 'none'} onChange={(e) => void mutate('tasks', rec.id, { priority: e.target.value })} className="py-0.5" aria-label="Priority">
         {PRIORITIES.map((p) => (
           <option key={p.id} value={p.id}>
             {p.label}
@@ -237,7 +242,7 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
       return <input type="checkbox" checked={raw === true} onChange={(e) => set(e.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-200" aria-label={field.name} />;
     case 'select':
       return (
-        <Select value={typeof raw === 'string' ? raw : ''} onChange={(e) => set(e.target.value || null)} className="h-7 py-0.5 text-xs" aria-label={field.name}>
+        <Select density="compact" value={typeof raw === 'string' ? raw : ''} onChange={(e) => set(e.target.value || null)} className="py-0.5" aria-label={field.name}>
           <option value="">—</option>
           {(field.options ?? []).map((o) => (
             <option key={o.id} value={o.id}>
@@ -251,8 +256,9 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
       return (
         <Popover
           trigger={
-            <button className="flex min-h-[28px] w-full flex-wrap items-center gap-0.5 rounded-md px-1 text-left text-[13px]" aria-label={field.name}>
-              {values.length === 0 ? <span className="text-neutral-400">—</span> : <PropValue field={field} raw={values} />}
+            <button className="flex min-h-[28px] w-full flex-wrap items-center gap-0.5 rounded-md px-1 text-left text-[13px]">
+              <span className="sr-only">{field.name}: </span>
+              {values.length === 0 ? <span className="text-neutral-600 dark:text-neutral-400">—</span> : <PropValue field={field} raw={values} />}
             </button>
           }
         >
@@ -276,11 +282,11 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
     }
     case 'person':
       return (
-        <Select value={typeof raw === 'string' ? raw : ''} onChange={(e) => set(e.target.value || null)} className="h-7 py-0.5 text-xs" aria-label={field.name}>
+        <Select density="compact" value={typeof raw === 'string' ? raw : ''} onChange={(e) => set(e.target.value || null)} className="py-0.5" aria-label={field.name}>
           <option value="">—</option>
           {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name}
+            <option key={u.id} value={u.id} disabled={u.disabled} className={u.disabled?'text-neutral-500':undefined}>
+              {u.name}{u.disabled?' (disabled)':''}
             </option>
           ))}
         </Select>
@@ -288,16 +294,7 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
     case 'date':
       return <input type="date" value={typeof raw === 'string' ? raw : ''} onChange={(e) => set(e.target.value || null)} className={cellInput} aria-label={field.name} />;
     case 'number':
-      return (
-        <input
-          type="number"
-          key={rec.id + field.id + String(raw ?? '')}
-          defaultValue={typeof raw === 'number' ? raw : ((raw ?? '') as string | number)}
-          onBlur={(e) => set(e.target.value === '' ? null : Number(e.target.value))}
-          className={cellInput}
-          aria-label={field.name}
-        />
-      );
+      return <NumberCell field={field} raw={raw} recordId={rec.id} onCommit={set}/>;
     case 'url':
     case 'text':
     default:
@@ -314,6 +311,7 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
           }}
           className={cellInput}
           aria-label={field.name}
+          title={String(raw ?? '')}
         />
       );
   }
@@ -325,4 +323,12 @@ function PropCell({ field, rec }: { field: FieldDef; rec: TaskRow }) {
 export function subProgress(rec: TaskRow, allTasks: TaskRow[], board: BoardRow | undefined): { done: number; total: number } {
   const kids = allTasks.filter((t) => !t.deleted && String(t.parentId ?? '') === rec.id);
   return { done: kids.filter((k) => columnIdFor(k, board) === lastColumnId(board) && stagesOf(board).length > 0).length, total: kids.length };
+}
+
+function NumberCell({field,raw,recordId,onCommit}:{field:FieldDef;raw:unknown;recordId:string;onCommit:(value:unknown)=>void}){
+ useWorkspaceLocale();const currency=field.currency??workspaceCurrency(),formatted=field.format&&field.format!=='plain',empty=raw===null||raw===undefined||raw==='';
+ return <div className="relative w-full" title={field.format==='currency'?currency+(field.currency?', field currency':', workspace default'):undefined}>
+  <input type="number" key={recordId+field.id+String(raw??'')} defaultValue={typeof raw==='number'?raw:((raw??'') as string|number)} onBlur={e=>onCommit(e.target.value===''?null:Number(e.target.value))} className={cn(cellInput,formatted&&'peer text-transparent focus:text-neutral-900 dark:focus:text-white')} aria-label={field.name+(field.format==='currency'?' ('+currency+')':'')}/>
+  {formatted&&<span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center truncate px-1.5 text-[13px] peer-focus:hidden">{empty?'':formatNumber(Number(raw),field,workspaceCurrency())}</span>}
+ </div>;
 }

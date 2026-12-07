@@ -43,8 +43,8 @@ export function GateMoveHost() {
   return <GateMoveDialog attempt={attempt} />;
 }
 
-function GateMoveDialog({ attempt }: { attempt: GateAttempt }) {
-  const close = () => gateAttemptStore.set(null);
+export function GateMoveDialog({ attempt, onClose }: { attempt: GateAttempt; onClose?: () => void }) {
+  const close = onClose ?? (() => gateAttemptStore.set(null));
   const users = useUsers();
   const [board, setBoard] = useState<BoardRow | undefined>();
   const [task, setTask] = useState<TaskRow | undefined>();
@@ -104,8 +104,8 @@ function GateMoveDialog({ attempt }: { attempt: GateAttempt }) {
           <Select value={approverId} onChange={(e) => setApproverId(e.target.value)} autoFocus>
             <option value="">Pick a member…</option>
             {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
+              <option key={u.id} value={u.id} disabled={u.disabled} className={u.disabled?'text-neutral-500':undefined}>
+                {u.name}{u.disabled?' (disabled)':''}
               </option>
             ))}
           </Select>

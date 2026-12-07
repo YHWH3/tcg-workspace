@@ -1,5 +1,6 @@
 /** Central write authorization. Never uses source labels, client identity,
  * execution checkpoints or a changeset as a grant. */
+import { automationActions } from '../shared/automations';
 import { canComment, canEdit, canEditComment, canRead, isActivePrincipal } from '../shared/access';
 import { scopeParentIds, scopeResolver, ScopeError, type RecordScope, type ScopeRecord } from '../shared/recordScope';
 import type { Mutation } from '../shared/types';
@@ -8,6 +9,7 @@ import { CORE_SPACE_ID, loadAccessContext, MAX_ACCESS_SPACES, spaceAccess, type 
 import { capabilityFence, LEVEL_READ, minLevel, need, type Needs } from './capability';
 import { loadScopeGraph, MAX_SCOPE_GRAPH_RECORDS, RecordAccessError, type ScopeGraphRecord } from './recordAccess';
 import { ownsThumbnail, thumbnailParentId } from '../shared/fileOwnership';
+import { isCrmProjectionKey } from '../shared/crm/projection';
 
 export interface AuthorityRow { id: string; collection: string; data: string; field_ts: string; seq: number }
 export interface AccessRejection { id: string; collection: string; reason: string }
@@ -37,14 +39,14 @@ const isRoot = (record: ScopeRecord) => record.collection === 'boards' || record
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function configurationReferences(record: ScopeRecord): { id: string; edit: boolean }[] {
-  if (record.collection !== 'automations' || !Array.isArray(record.data.actions)) return [];
-  return record.data.actions.filter(plain).flatMap(action => [
+  if (record.collection !== 'automations') return [];
+  return automationActions(record.data).filter(plain).flatMap(action => [
     ...(typeof action.databaseId === 'string' ? [{ id: action.databaseId, edit: true }] : []),
     ...(typeof action.templateId === 'string' ? [{ id: action.templateId, edit: false }] : []),
   ]);
 }
 
-export async function authorizeMutations(db: D1Database, userId: string, incoming: Mutation[], existing: ReadonlyMap<string, AuthorityRow>, expected: ReadonlyMap<string, number> | undefined, session?: string, connector?: import('./connectorAccess').ConnectorAuthority): Promise<MutationAuthorization> {
+export async function authorizeMutations(db: D1Database, userId: string, incoming: Mutation[], existing: ReadonlyMap<string, AuthorityRow>, expected: ReadonlyMap<string, number> | undefined, session?: string, connector?: import('./connectorAccess').ConnectorAuthority, projection?: import('../shared/crm/projection').ProjectionGrant): Promise<MutationAuthorization> {
   const changes = incoming.map(ch => ({ ...ch, patch: { ...ch.patch } }));
   const candidates = new Map<string, ScopeRecord>();
   const before = new Map<string, { data: Record<string, unknown>; field_ts: Record<string, number> }>();
@@ -62,7 +64,9 @@ export async function authorizeMutations(db: D1Database, userId: string, incomin
     // is resolved through the graph, including roots created in this call.
     if (!['pages', 'boards', 'moodboards'].includes(ch.collection)) delete ch.patch.spaceId;
     for (const field of Object.keys(ch.patch)) {
-      if (field.startsWith('_') || ['space_id', 'collection', 'uploadClaimHash', 'uploadClaim', 'uploadSubmission'].includes(field)
+      const allowedProjection =
+        !!projection && ch.collection === 'tasks' && isCrmProjectionKey(field) && projection.keys.has(field);
+      if ((field.startsWith('_') && !allowedProjection) || ['space_id', 'collection', 'uploadClaimHash', 'uploadClaim', 'uploadSubmission'].includes(field)
           || (field === 'id' && ch.patch.id !== ch.id)) reject(ch.id, ch.collection, 'protected_field');
     }
     delete ch.patch.id;
@@ -159,9 +163,11 @@ export async function authorizeMutations(db: D1Database, userId: string, incomin
     const commentCascade=record.collection==='comments'&&!!old&&tombstoneOnly(id)
       &&cascadeVia===initial.targetId&&!!cascadeTarget&&touched.get(cascadeTarget.id)?.has('deleted')===true
       &&typeof after.deleted==='boolean'&&cascadeTarget.data.deleted===after.deleted;
+    const commentResolution=record.collection==='comments'&&!!old&&fields.has('resolvedAt')&&fields.has('resolvedBy')
+      &&[...fields].every(field=>field==='resolvedAt'||field==='resolvedBy');
     required.set(id, record.collection === 'comments'
-      ? (commentCascade ? minLevel(context.principal,canEdit) : old ? minLevel(context.principal, a => canEditComment(a, String(initial.authorId ?? ''))) : minLevel(context.principal, canComment))
-      : record.collection === 'activity' && !old && after.verb === 'commented' ? minLevel(context.principal, canComment)
+      ? (commentCascade ? minLevel(context.principal,canEdit) : commentResolution ? minLevel(context.principal, canComment) : old ? minLevel(context.principal, a => canEditComment(a, String(initial.authorId ?? ''))) : minLevel(context.principal, canComment))
+      : record.collection === 'activity' && !old && (after.verb === 'commented' || after.verb === 'resolved') ? minLevel(context.principal, canComment)
         : minLevel(context.principal, canEdit));
     // A thumbnail is auxiliary bytes owned by this canonical attachment, not
     // an arbitrary file reference. Its tombstone is generated by D1 from the
@@ -178,10 +184,15 @@ export async function authorizeMutations(db: D1Database, userId: string, incomin
     if (!old && main?.collection === 'files' && main.data.thumbId === id) reject(id, record.collection, 'reference_unavailable');
     if(commentCascade){if(!canEdit(access))reject(id,record.collection,'read_only');}
     else if (record.collection === 'comments') {
-      if (old ? !canEditComment(access, String(initial.authorId ?? '')) : !canComment(access)) reject(id, record.collection, 'read_only');
+      if (commentResolution) {
+        const valid = (typeof after.resolvedAt === 'number' && after.resolvedBy === userId) || (after.resolvedAt === null && after.resolvedBy === null);
+        if (!canComment(access) || !valid) reject(id, record.collection, 'read_only');
+        if (typeof after.resolvedAt === 'number') for (const change of changes.filter(change => change.id === id)) if (typeof change.patch.resolvedAt === 'number') change.patch.resolvedAt = Math.min(change.patch.resolvedAt, Date.now() + 60_000);
+      } else if (old ? !canEditComment(access, String(initial.authorId ?? '')) : !canComment(access)) reject(id, record.collection, 'read_only');
       if ((!old && after.authorId !== userId) || (old && ['authorId', 'targetId', 'targetType', 'createdAt'].some(f => fields.has(f) && after[f] !== initial[f]))) reject(id, record.collection, 'protected_field');
-      if ([...fields].some(f => !(old ? ['body', 'deleted'] : ['body', 'authorId', 'targetId', 'targetType', 'createdAt', 'deleted']).includes(f))) reject(id, record.collection, 'protected_field');
-    } else if (record.collection === 'activity' && !old && after.verb === 'commented') {
+      const allowed = commentResolution ? ['resolvedAt', 'resolvedBy'] : old ? ['body', 'deleted'] : ['body', 'authorId', 'targetId', 'targetType', 'createdAt', 'deleted'];
+      if ([...fields].some(f => !allowed.includes(f))) reject(id, record.collection, 'protected_field');
+    } else if (record.collection === 'activity' && !old && (after.verb === 'commented' || after.verb === 'resolved')) {
       if (!canComment(access)) reject(id, record.collection, 'read_only');
       if (after.actorId !== userId) reject(id, record.collection, 'protected_field');
     } else if (!canEdit(access)) reject(id, record.collection, 'read_only');

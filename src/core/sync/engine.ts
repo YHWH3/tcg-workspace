@@ -1,5 +1,9 @@
+import {recordSyncObservation} from './observations';
+import {retainAcknowledged, observeConflicts, pruneRecovery} from './conflicts';
+import {mutationGuardMatches,validMutationGuard,type MutationGuard} from '../../../shared/mutationGuard';
 import { PERMISSION_PROTOCOL } from '../../../shared/protocol';
 import { isCollection, type Collection } from '../../../shared/collections';
+import { WEBSITE_INBOX_BOARD, WEBSITE_INBOX_ID, websiteAutomations, websiteInboxViews } from '../../../shared/websiteInbox';
 import type { Mutation, PulledRecord, PublicUser } from '../../../shared/types';
 import { api, ApiError, getToken } from '../api';
 import { db, getMeta, setMeta } from '../db';
@@ -31,7 +35,7 @@ interface SyncState {
 export const syncStore = createStore<SyncState>({ status: 'idle', pending: 0, pendingMedia: 0, rejected: 0, quarantined: 0, lastSyncedAt: null });
 export const onlineStore = createStore(typeof navigator === 'undefined' ? true : navigator.onLine);
 
-const PUSH_CHUNK = 500;
+export const PUSH_CHUNK = 500;
 const PULL_LIMIT = 500;
 const CURSOR_KEY = 'sync_cursor';
 
@@ -67,7 +71,15 @@ async function updatePending() {
 
 /** Re-count pending work (records + media) — safe to call after any write path. */
 export function refreshPending(): void {
-  void updatePending();
+  void updatePending().catch((error: unknown) => {
+    // Login/account changes intentionally close this tab's database. A pending
+    // read can finish after close: keep its last known counts and never emit an
+    // unhandled rejection or claim zero/synced work. Awaited sync reads still
+    // reject into syncNow's normal error path.
+    syncStore.set(s => ({ ...s, status: 'error' }));
+    const name = error instanceof Error ? error.name : 'UnknownError';
+    if (name !== 'DatabaseClosedError' || db.isOpen()) console.error('Unable to read local sync state', name);
+  });
 }
 
 /**
@@ -115,26 +127,58 @@ async function seedBuiltins(): Promise<void> {
   await setMeta(SEEDS_DONE, 1);
 }
 
-/** Local write API: apply patch to the local row + enqueue for sync, in one tx. */
-export async function mutate(collection: Collection, id: string, patch: Record<string, unknown>): Promise<void> {
+// Separate flag: existing installs already set SEEDS_DONE before this seed existed.
+// v2 adds the views and, from an admin's client only, the two automations
+// (AI classification needs a real owner; see shared/websiteInbox.ts).
+const WEBSITE_SEED_DONE = 'seeds_website_v2';
+
+async function seedWebsiteInbox(): Promise<void> {
+  if (await getMeta(WEBSITE_SEED_DONE)) return;
+  await seedRecord('boards', WEBSITE_INBOX_ID, { ...WEBSITE_INBOX_BOARD, createdAt: Date.now() });
+  for (const view of websiteInboxViews()) await seedRecord('views', view.id, { ...view.data, createdAt: Date.now() });
+  const user = authStore.get().user;
+  if (user?.role !== 'admin') return; // a member's client seeds the rest next time an admin syncs
+  for (const auto of websiteAutomations(user.id)) await seedRecord('automations', auto.id, auto.data);
+  await setMeta(WEBSITE_SEED_DONE, 1);
+}
+
+type LocalMutation = { id: string; patch: Record<string, unknown>; ifUnchanged?: MutationGuard };
+
+/** Apply local mutations and enqueue their sync entries in one Dexie transaction. */
+async function applyLocalMutations(collection: Collection, items: LocalMutation[]): Promise<void> {
+  if (items.length > PUSH_CHUNK) throw new Error(`mutateMany accepts at most ${PUSH_CHUNK} items`);
+  if (!items.length) return;
   sameAccount();
   assertClientMutationReady();
   const table = db.collection(collection);
-  const ts = hlc.next();
   await db.transaction('rw', table, db.outbox, async () => {
-    const existing = await table.get(id);
-    const row = { ...(existing ?? { id, _ts: {} }), ...patch };
-    const fieldTs = { ...((existing?._ts as Record<string, number> | undefined) ?? {}) };
-    for (const field of Object.keys(patch)) fieldTs[field] = ts;
-    row._ts = fieldTs;
-    await table.put(row);
-    await db.outbox.add({ id, collection, patch, ts, createIntent: !existing });
+    for (const { id, patch, ifUnchanged } of items) {
+      const existing = await table.get(id);
+      if (ifUnchanged && !mutationGuardMatches(ifUnchanged, existing ?? null)) throw new Error('Pack source changed. Refresh the preview before applying.');
+      const ts = hlc.next();
+      const row = { ...(existing ?? { id, _ts: {} }), ...patch };
+      const fieldTs = { ...((existing?._ts as Record<string, number> | undefined) ?? {}) };
+      for (const field of Object.keys(patch)) fieldTs[field] = ts;
+      row._ts = fieldTs;
+      await table.put(row);
+      await db.outbox.add({ id, collection, patch, ts, enqueuedAt: Date.now(), createIntent: !existing, ...(ifUnchanged ? { ifUnchanged } : {}) });
+    }
   });
-  void updatePending();
+  refreshPending();
   scheduleSync();
 }
 
-function validOutboxEntry(e: { id: unknown; collection: unknown; patch: unknown; ts: unknown }): boolean {
+/** Local write API: apply one patch to the local row and enqueue it for sync. */
+export async function mutate(collection: Collection, id: string, patch: Record<string, unknown>, ifUnchanged?: MutationGuard): Promise<void> {
+  await applyLocalMutations(collection, [{ id, patch, ...(ifUnchanged ? { ifUnchanged } : {}) }]);
+}
+
+/** Apply up to one push chunk atomically, with one pending refresh and sync kick. */
+export async function mutateMany(collection: Collection, items: { id: string; patch: Record<string, unknown> }[]): Promise<void> {
+  await applyLocalMutations(collection, items);
+}
+
+function validOutboxEntry(e: { id: unknown; collection: unknown; patch: unknown; ts: unknown; ifUnchanged?:unknown }): boolean {
   return (
     typeof e.id === 'string' &&
     e.id.length > 0 &&
@@ -145,7 +189,7 @@ function validOutboxEntry(e: { id: unknown; collection: unknown; patch: unknown;
     e.patch !== null &&
     !Array.isArray(e.patch) &&
     typeof e.ts === 'number' &&
-    Number.isFinite(e.ts)
+    Number.isFinite(e.ts) && (e.ifUnchanged===undefined||validMutationGuard(e.ifUnchanged))
   );
 }
 
@@ -209,7 +253,11 @@ async function pushOutbox(access: ReconciledAccess, assertCurrent: () => void): 
   for (;;) {
     assertCurrent();
     // Pending only — rejected rows stay retained until retried/exported.
-    const entries = (await db.outbox.orderBy('autoId').toArray()).filter((e) => (e.state ?? 'pending') === 'pending').slice(0, PUSH_CHUNK);
+    const pending=(await db.outbox.orderBy('autoId').toArray()).filter(e=>(e.state??'pending')==='pending');
+    // Keep guarded upgrades separate from ordinary edits and repeated ids, so
+    // every restriction is checked against exactly one server baseline.
+    const entries:OutboxEntry[]=[],seen=new Set<string>();
+    for(const entry of pending){if(entries.length>=PUSH_CHUNK||entries.length&&(!!entry.ifUnchanged!==!!entries[0].ifUnchanged||entry.ifUnchanged&&seen.has(entry.id)))break;entries.push(entry);seen.add(entry.id);}
     if (entries.length === 0) return true;
     // Poison entries the server would reject are RETAINED as rejected
     // (previously deleted — unrecoverable; review B5).
@@ -221,22 +269,24 @@ async function pushOutbox(access: ReconciledAccess, assertCurrent: () => void): 
     }
     const good = entries.filter(validOutboxEntry);
     if (good.length === 0) continue;
-    const changes: Mutation[] = good.map((e) => ({ id: e.id, collection: e.collection, patch: e.patch, ts: e.ts }));
+    const changes: Mutation[] = good.map((e) => ({ id: e.id, collection: e.collection, patch: e.patch, ts: e.ts,...(e.ifUnchanged?{ifUnchanged:e.ifUnchanged}:{}) }));
     const res = await api<{ ok: boolean; accessEtag?: string; rejected: number; rejectedItems?: { id: string; collection: string; reason: string }[] }>('/api/sync/push', { method: 'POST', body: { changes, ...(access.protocol === PERMISSION_PROTOCOL ? { protocol: PERMISSION_PROTOCOL } : {}) } });
     assertCurrent();
     // Only acknowledged entries are deleted — server-rejected items stay
     // recoverable locally (they were never claimed as synced).
     const { acked, refused } = planPushOutcome(good, validatePushReply(res, good));
     if (access.protocol === PERMISSION_PROTOCOL && (typeof res.accessEtag !== 'string' || !res.accessEtag)) throw new Error('invalid_push_reply');
-    await db.transaction('rw', db.outbox, async () => {
+    await db.transaction('rw', db.outbox, db.meta, async () => {
       assertCurrent();
+      await retainAcknowledged(db, acked);
       await db.outbox.bulkDelete(acked.map((e) => e.autoId!).filter((n) => n !== undefined));
       if (refused.length) await db.outbox.bulkPut(refused);
+      if(acked.length)await recordSyncObservation(db,access.userId,'push',Date.now(),assertCurrent);
       assertCurrent();
     });
     await updatePending();
     if (access.protocol === PERMISSION_PROTOCOL && res.accessEtag !== access.etag) throw new Error('reauthorization_required');
-    if (entries.length < PUSH_CHUNK) return true;
+    if (pending.length===entries.length) return true;
   }
 }
 
@@ -272,6 +322,7 @@ async function pullRemote(access: ReconciledAccess, assertCurrent: () => void): 
         }
         for (const rec of res.records) {
           if (!isCollection(rec.collection)) continue;
+          await observeConflicts(db, rec.collection, rec.id, {data: rec.data, field_ts: rec.field_ts}, byId.get(rec.id) ?? []);
           const rebased = rebaseRecord({ data: rec.data, field_ts: rec.field_ts }, byId.get(rec.id) ?? []);
           const row = { ...rebased.data, id: rec.id, _ts: rebased.field_ts, _serverRev: rec.seq, ...(rec.spaceId ? { _spaceId: rec.spaceId } : {}) };
           await db.collection(rec.collection).put(row);
@@ -281,6 +332,7 @@ async function pullRemote(access: ReconciledAccess, assertCurrent: () => void): 
           await reconcileDraft(rec.collection, rec.id, rebased.data, rebased.field_ts);
           for (const ts of Object.values(rec.field_ts)) hlc.observe(ts);
         }
+        await pruneRecovery(db);
         // Invisible gaps advance too. Cursor and records commit atomically.
         await setMeta(CURSOR_KEY, res.cursor);
         assertCurrent();
@@ -317,7 +369,7 @@ export async function syncNow(): Promise<void> {
   if (!getToken() || !navigator.onLine) {
     const userId = authStore.get().user?.id;
     if (getToken() && !navigator.onLine && userId) await prepareOfflineAccess(userId);
-    syncStore.set((s) => ({ ...s, status: getToken() && !navigator.onLine ? 'offline' : s.status }));
+    syncStore.set((s) => ({ ...s, status: getToken() && !navigator.onLine ? (accessClientStore.get().status === 'offline' ? 'offline' : 'error') : s.status }));
     return;
   }
   running = true;
@@ -333,15 +385,19 @@ export async function syncNow(): Promise<void> {
     if (!userId) throw new Error('unauthenticated');
     const access = await prepareOnlineAccess(userId, assertCurrent);
     epoch = accessClientStore.get().epoch;
+    if(access.protocol===PERMISSION_PROTOCOL)await recordSyncObservation(db,userId,'pull',Date.now(),assertCurrent);
     if (access.protocol === 1) startPresence();
     else stopPresence(); // scoped presence waits for the server ACL integration
     await pushOutbox(access, assertCurrent);
     if (access.protocol === PERMISSION_PROTOCOL) {
       epoch = null; await prepareOnlineAccess(userId, assertCurrent); epoch = accessClientStore.get().epoch;
-    } else await pullRemote(access, assertCurrent);
+    } else {await pullRemote(access, assertCurrent);await recordSyncObservation(db,userId,'pull',Date.now(),assertCurrent);}
     // Guest/read-only clients must never manufacture Core seed writes. The
     // server bootstrap will provision built-ins for scoped workspaces.
-    if (access.protocol === 1) { await seedBuiltins(); await refreshUsers(); }
+    if (access.protocol === 1) { await seedBuiltins(); await seedWebsiteInbox(); }
+    // Both protocols use the authenticated directory. Guest self-only policy is
+    // enforced server-side; refreshUsers fences account/token/access epoch.
+    await refreshUsers();
     // Chunked blob uploads run after metadata sync (dynamic import avoids a cycle).
     const { uploadPendingBlobs } = await import('../files');
     assertCurrent(); await uploadPendingBlobs(assertCurrent); assertCurrent();
@@ -360,6 +416,19 @@ export async function syncNow(): Promise<void> {
     if (localStorage.getItem('ws_uid') !== TAB_UID || getToken() !== token) {
       stopPresence(); failClientAccess(localStorage.getItem('ws_uid') !== TAB_UID ? 'account_changed' : 'session_changed');
       syncStore.set(s => ({ ...s, status: 'error' })); return;
+    }
+    // navigator.onLine only describes a network interface, not reachability of
+    // this server. A transport failure may use the SAME validated offline path
+    // as airplane mode. HTTP denials/conflicts must never take this fallback.
+    if (e instanceof ApiError && e.status === 0) {
+      stopPresence();
+      const userId = authStore.get().user?.id;
+      if (userId) await prepareOfflineAccess(userId);
+      if (localStorage.getItem('ws_uid') !== TAB_UID || getToken() !== token) {
+        failClientAccess('session_changed'); syncStore.set(s => ({ ...s, status: 'error' })); return;
+      }
+      syncStore.set(s => ({ ...s, status: accessClientStore.get().status === 'offline' ? 'offline' : 'error' }));
+      return;
     }
     failClientAccess(e instanceof Error && e.message === 'session_changed' ? 'session_changed' : 'access_check_failed');
     if (e instanceof ApiError && e.status === 401) {
@@ -412,7 +481,7 @@ export async function countLocalPending(): Promise<{ records: number; rejected: 
 }
 
 export function startSyncEngine() {
-  void updatePending();
+  refreshPending();
   void syncNow();
   // Re-kick sync whenever auth state flips to authed (e.g. right after login:
   // the engine's first run happens while unauthenticated and early-returns).

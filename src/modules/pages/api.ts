@@ -1,5 +1,5 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { authStore } from '../../core/auth';
+import { useCachedLiveQuery } from '../../core/liveCache';
 import { logActivity } from '../../core/activity';
 import { db, type LocalRow } from '../../core/db';
 import { mutate, syncNow, syncStore } from '../../core/sync/engine';
@@ -15,8 +15,17 @@ export interface PageRow extends LocalRow {
   deleted?: boolean;
 }
 
+const NO_PAGES: PageRow[] = [];
+
+/** Pages plus whether the first local read has settled (or a remembered answer
+ *  exists). Use `ready` to tell "still loading" from "genuinely empty". */
+export function usePagesState(): { pages: PageRow[]; ready: boolean } {
+  const { data, ready } = useCachedLiveQuery('pages', () => db.pages.orderBy('order').toArray());
+  return { pages: (data as PageRow[] | undefined) ?? NO_PAGES, ready };
+}
+
 export function usePages(): PageRow[] {
-  return (useLiveQuery(() => db.pages.orderBy('order').toArray(), [], []) ?? []) as PageRow[];
+  return usePagesState().pages;
 }
 
 export function visiblePages(pages: PageRow[]): PageRow[] {

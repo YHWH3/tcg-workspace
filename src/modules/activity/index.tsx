@@ -55,7 +55,7 @@ function verbText(a: ActivityRow): string {
     case 'completed':
       return 'completed task';
     case 'moved':
-      return 'moved task';
+      return a.targetType === 'page' ? 'moved page' : 'moved task';
     case 'assigned':
       return 'assigned task';
     case 'commented':
@@ -106,7 +106,7 @@ function ActivityPage() {
             ['ai', 'AI changes'],
           ] as const
         ).map(([v, label]) => (
-          <button key={v} onClick={() => setTab(v)} className={cn('rounded-md px-3 py-1.5 font-medium transition-colors', tab === v ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-950 dark:text-white' : 'text-neutral-500')}>
+          <button key={v} onClick={() => setTab(v)} className={cn('rounded-md px-3 py-1.5 font-medium transition-colors', tab === v ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-950 dark:text-white' : 'text-neutral-600 dark:text-neutral-300')}>
             {label}
           </button>
         ))}
@@ -137,7 +137,7 @@ function ActivityPage() {
                     <span className="font-medium">{actor?.name ?? 'Someone'}</span>{' '}
                     <span className="text-neutral-500 dark:text-neutral-400">{verbText(a)}</span>{' '}
                     <span className="font-medium">{String(a.targetTitle ?? '') || 'Untitled'}</span>
-                    {!!a.meta?.via && <span className="text-neutral-400"> · via {String(a.meta.via)}</span>}
+                    {!!a.meta?.via && <span className="text-neutral-600 dark:text-neutral-400"> · via {String(a.meta.via)}</span>}
                     {a.verb === 'assigned' && a.meta?.assigneeId && (
                       <span className="text-neutral-500 dark:text-neutral-400"> → {resolveUser(a.meta.assigneeId, users, meUser)?.name ?? 'someone'}</span>
                     )}
@@ -156,7 +156,7 @@ function ActivityPage() {
                       <Undo2 size={12} /> Undo
                     </button>
                   )}
-                  <span className="shrink-0 pt-0.5 text-[11px] text-neutral-400">{relTime(Number(a.createdAt ?? 0))}</span>
+                  <span className="shrink-0 pt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">{relTime(Number(a.createdAt ?? 0))}</span>
                 </Link>
               </li>
             );

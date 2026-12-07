@@ -74,7 +74,7 @@ export function ApprovalsSection({ targetType, targetId }: { targetType: Approva
         </button>
       </div>
 
-      {error && <p className="mb-2 text-xs text-neutral-400">Approvals need a connection — {error}</p>}
+      {error && <p className="mb-2 text-xs text-neutral-600 dark:text-neutral-400">Approvals need a connection — {error}</p>}
 
       {gatedAttempt && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-900/50 dark:bg-amber-950/30">
@@ -103,7 +103,7 @@ export function ApprovalsSection({ targetType, targetId }: { targetType: Approva
         </div>
       )}
 
-      {!error && rows !== null && rows.length === 0 && !gatedAttempt && <p className="text-xs text-neutral-400">No approvals on this {targetType}.</p>}
+      {!error && rows !== null && rows.length === 0 && !gatedAttempt && <p className="text-xs text-neutral-500 dark:text-neutral-400">No approvals on this {targetType}.</p>}
 
       {requestOpen && (
         <RequestDialog
@@ -158,7 +158,7 @@ function PendingRow({ approval, me, stageName, users, onDone }: { approval: Appr
         from <span className="font-semibold">{approver?.name ?? 'a member'}</span>
       </p>
       {approval.note && <p className="mt-1 text-xs italic text-neutral-500 dark:text-neutral-400">“{approval.note}”</p>}
-      <p className="mt-0.5 text-[11px] text-neutral-400">{relTime(approval.createdAt)}</p>
+      <p className="mt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">{relTime(approval.createdAt)}</p>
 
       {isApprover && (
         <div className="mt-2">
@@ -190,7 +190,7 @@ function PendingRow({ approval, me, stageName, users, onDone }: { approval: Appr
         <button
           disabled={busy}
           onClick={() => void act(() => approvalsApi.cancel(approval.id))}
-          className="mt-2 text-[11px] font-medium text-neutral-400 hover:text-neutral-600 disabled:opacity-40 dark:hover:text-neutral-300"
+          className="mt-2 text-[11px] font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-600 disabled:opacity-40 dark:hover:text-neutral-300"
         >
           Cancel request
         </button>
@@ -208,7 +208,7 @@ function HistoryRow({ approval, stageName, users }: { approval: Approval; stageN
       ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
       : approval.status === 'rejected'
         ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-        : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400';
+        : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400';
   return (
     <div className="flex items-start gap-2 py-1.5">
       <span className={cn('mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize', chip)}>{approval.status}</span>
@@ -269,8 +269,8 @@ function RequestDialog({
           <Select value={approverId} onChange={(e) => setApproverId(e.target.value)}>
             <option value="">Pick a member…</option>
             {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
+              <option key={u.id} value={u.id} disabled={u.disabled} className={u.disabled?'text-neutral-500':undefined}>
+                {u.name}{u.disabled?' (disabled)':''}
               </option>
             ))}
           </Select>
@@ -366,9 +366,11 @@ function ApprovalPageRow({ a, me, onDone }: { a: Approval; me: string; onDone: (
     <li className="rounded-xl border border-neutral-200/80 px-3.5 py-3 dark:border-neutral-800">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <a href={a.url ?? '#'} className="block truncate text-[13px] font-semibold text-neutral-800 hover:underline dark:text-neutral-100">
+          {a.url ? <a href={a.url} className="block min-h-6 truncate text-[13px] font-semibold text-neutral-800 hover:underline dark:text-neutral-100">
             {a.targetTitle ?? a.targetId}
-          </a>
+          </a> : <span className="block text-[13px] font-semibold text-neutral-800 dark:text-neutral-100">
+            {a.targetTitle && a.targetTitle !== a.targetId ? a.targetTitle : 'Unavailable item'}
+          </span>}
           <p className="mt-0.5 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
             <span className="font-medium text-neutral-700 dark:text-neutral-300">{requester?.name ?? 'Someone'}</span> → {approver?.name ?? 'member'}
             {stageLabel ? ` · “${stageLabel}”` : ''} · {relTime(a.createdAt)}
@@ -379,7 +381,7 @@ function ApprovalPageRow({ a, me, onDone }: { a: Approval; me: string; onDone: (
           <span
             className={cn(
               'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize',
-              a.status === 'approved' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : a.status === 'rejected' ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400',
+              a.status === 'approved' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : a.status === 'rejected' ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
             )}
           >
             {a.status}
@@ -398,7 +400,7 @@ function ApprovalPageRow({ a, me, onDone }: { a: Approval; me: string; onDone: (
         </div>
       )}
       {isRequester && (
-        <button disabled={busy} onClick={() => void act(() => approvalsApi.cancel(a.id))} className="mt-2 text-[11px] font-medium text-neutral-400 hover:text-neutral-600 disabled:opacity-40 dark:hover:text-neutral-300">
+        <button disabled={busy} onClick={() => void act(() => approvalsApi.cancel(a.id))} className="mt-2 text-[11px] font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-600 disabled:opacity-40 dark:hover:text-neutral-300">
           Cancel request
         </button>
       )}
@@ -421,23 +423,23 @@ export function ApprovalsPage() {
         <ShieldCheck size={18} /> Approvals
       </h1>
 
-      <p className="mb-2 text-xs font-semibold tracking-wide text-neutral-400 uppercase">Needs my decision</p>
-      {inbox.error && <p className="mb-2 text-xs text-neutral-400">Needs a connection — {inbox.error}</p>}
+      <p className="mb-2 text-xs font-semibold tracking-wide text-neutral-600 dark:text-neutral-400 uppercase">Needs my decision</p>
+      {inbox.error && <p className="mb-2 text-xs text-neutral-600 dark:text-neutral-400">Needs a connection — {inbox.error}</p>}
       <ul className="mb-6 space-y-2">
         {(inbox.rows ?? []).map((a) => (
           <ApprovalPageRow key={a.id} a={a} me={me} onDone={refreshAll} />
         ))}
       </ul>
-      {inbox.rows !== null && inbox.rows.length === 0 && <p className="mb-6 text-xs text-neutral-400">Nothing waiting on you.</p>}
+      {inbox.rows !== null && inbox.rows.length === 0 && <p className="mb-6 text-xs text-neutral-600 dark:text-neutral-400">Nothing waiting on you.</p>}
 
-      <p className="mb-2 text-xs font-semibold tracking-wide text-neutral-400 uppercase">My requests</p>
-      {mine.error && <p className="mb-2 text-xs text-neutral-400">Needs a connection — {mine.error}</p>}
+      <p className="mb-2 text-xs font-semibold tracking-wide text-neutral-600 dark:text-neutral-400 uppercase">My requests</p>
+      {mine.error && <p className="mb-2 text-xs text-neutral-600 dark:text-neutral-400">Needs a connection — {mine.error}</p>}
       <ul className="space-y-2">
         {(mine.rows ?? []).map((a) => (
           <ApprovalPageRow key={a.id} a={a} me={me} onDone={refreshAll} />
         ))}
       </ul>
-      {mine.rows !== null && mine.rows.length === 0 && <p className="text-xs text-neutral-400">No requests sent.</p>}
+      {mine.rows !== null && mine.rows.length === 0 && <p className="text-xs text-neutral-600 dark:text-neutral-400">No requests sent.</p>}
     </div>
   );
 }

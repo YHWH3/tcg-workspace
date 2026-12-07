@@ -1,7 +1,7 @@
 {
   "name": "workspace",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,7 +19,14 @@
     "certify:phase4:full": "node scripts/certify-phase4.mjs --extended",
     "certify:phase5": "node scripts/certify-phase4.mjs",
     "certify:phase6": "node scripts/certify-phase4.mjs --phase6",
-    "certify:phase6:quick": "node scripts/certify-phase4.mjs --phase6 --quick"
+    "certify:phase6:quick": "node scripts/certify-phase4.mjs --phase6 --quick",
+    "certify:ai": "node scripts/certify-phase4.mjs --ai",
+    "release:preflight": "node scripts/release-preflight.mjs",
+    "release:rehearse": "node scripts/release-rehearsal.mjs",
+    "release:ui": "node scripts/verify-release-ui.mjs",
+    "qa:ux": "node scripts/qa-ux.mjs",
+    "demo:studio": "node scripts/studio-demo/preview.mjs",
+    "demo:crm": "node scripts/crm-demo/preview.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.1",
@@ -27,35 +34,51 @@
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/source-sans-3": "^5.3.1",
+    "@fontsource-variable/source-serif-4": "^5.3.1",
+    "@modelcontextprotocol/client": "2.3.1",
     "@modelcontextprotocol/server": "2.3.1",
     "agents": "0.28.1",
     "dexie": "4.4.6",
     "dexie-react-hooks": "4.4.0",
     "fractional-indexing": "4.0.0",
-    "hono": "4.13.8",
+    "hono": "4.13.19",
     "lucide-react": "1.47.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-router": "8.4.0",
-    "zod": "^4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@cloudflare/vite-plugin": "1.63.2",
     "@modelcontextprotocol/sdk": "1.32.1",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "26.6.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.1",
     "fake-indexeddb": "^6.2.5",
+    "fast-check": "4.10.2",
+    "json5": "2.2.3",
     "playwright": "1.63.0",
     "sharp": "0.35.5",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
-    "vite": "8.3.0",
+    "vite": "8.3.4",
     "vite-plugin-pwa": "1.3.0",
-    "vitest": "5.0.1",
+    "vitest": "5.0.5",
     "wrangler": "4.150.0"
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.6",
+    "workbox-build": {
+      "glob": "14.0.6"
+    },
+    "miniflare": {
+      "undici": "7.30.1"
+    }
   },
   "allowScripts": {
     "workerd@1.20260918.1": true,

@@ -1,3 +1,4 @@
+import {canvasBodyPoint} from './canvas-hit-point.mjs';
 import {fixtureFetch} from './certification/oauth-consent.mjs';
 // Phase 2 §9 e2e verification — visual workspace: mood canvas items/gestures/
 // culling, calendar + timeline views, connector↔link mirroring, public canvas
@@ -229,19 +230,7 @@ const dexieAll = (page, table, uid, filter) => readAccountStore(page, table, { u
 
 const boardItems = (page, uid, boardId) => dexieAll(page, 'mooditems', uid, `i => i.boardId === '${boardId}' && !i.deleted`);
 
-const uncoveredPoint = (page, id) =>
-  page.evaluate((id) => {
-    const el = document.querySelector(`[data-mooditem="${id}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const cands = [[0.1, 0.1], [0.5, 0.1], [0.9, 0.1], [0.1, 0.5], [0.5, 0.5], [0.9, 0.5], [0.1, 0.9], [0.5, 0.9], [0.9, 0.9], [0.25, 0.25], [0.75, 0.75]];
-    for (const [fx, fy] of cands) {
-      const x = r.x + r.width * fx, y = r.y + r.height * fy;
-      const top = document.elementFromPoint(x, y);
-      if (top && (top === el || el.contains(top))) return { x, y };
-    }
-    return null;
-  }, id).catch(() => null);
+const uncoveredPoint = (page, id) => page.evaluate(canvasBodyPoint,id).catch(() => null);
 
 const elemAt = (page, x, y) =>
   page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? e.outerHTML.slice(0, 90) : 'none'; }, [x, y]).catch(() => '?');
@@ -565,7 +554,7 @@ async function canvasSuite(page, E, V, uid) {
     else {
       const il = page.locator('button[title="Item list"]');
       await il.dispatchEvent('click'); await sleep(400);
-      const row = page.locator('[role="option"][aria-selected="true"]').first();
+      const row = page.locator('[data-testid="mood-itemlist"] [role="listitem"]:has(button[aria-pressed="true"])').first();
       if (await row.count()) await row.locator('button[title="Bring to front"]').dispatchEvent('click');
     }
     await sleep(400);
@@ -579,15 +568,15 @@ async function canvasSuite(page, E, V, uid) {
 
   /* ---- ItemList: pointer-free ops ---- */
   const itemListOk = await (async () => {
-    if (!(await page.locator('[role="listbox"]').count())) await page.locator('button[title="Item list"]').dispatchEvent('click');
+    if (!(await page.locator('[data-testid="mood-itemlist"] [role="list"]').count())) await page.locator('button[title="Item list"]').dispatchEvent('click');
     await sleep(500);
-    const options = page.locator('[role="listbox"] [role="option"]');
+    const options = page.locator('[data-testid="mood-itemlist"] [role="listitem"]');
     const count = await options.count();
     if (count < 5) return false;
     const row = options.filter({ hasText: 'seed note two' }).first();
     if (!(await row.count())) return false;
     const before = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
-    await row.locator('button[title="Nudge right"]').dispatchEvent('click');
+    await row.getByRole('button',{name:'Nudge right',exact:true}).dispatchEvent('click');
     await sleep(300);
     const after = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
     return after && before && after.x === before.x + 10;
@@ -595,7 +584,7 @@ async function canvasSuite(page, E, V, uid) {
   N('canvas: ItemList nudge button works without pointer drag', itemListOk ? 'PASS' : 'FAIL');
 
   const itemListResize = await (async () => {
-    const row = page.locator('[role="listbox"] [role="option"]').filter({ hasText: 'seed note two' }).first();
+    const row = page.locator('[data-testid="mood-itemlist"] [role="listitem"]').filter({ hasText: 'seed note two' }).first();
     if (!(await row.count())) return false;
     const before = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
     await row.locator('button[title="Grow 10%"]').dispatchEvent('click');
@@ -606,7 +595,7 @@ async function canvasSuite(page, E, V, uid) {
   N('canvas: ItemList grow button resizes without pointer drag', itemListResize ? 'PASS' : 'FAIL');
 
   const itemListZ = await (async () => {
-    const row = page.locator('[role="listbox"] [role="option"]').filter({ hasText: 'seed note two' }).first();
+    const row = page.locator('[data-testid="mood-itemlist"] [role="listitem"]').filter({ hasText: 'seed note two' }).first();
     if (!(await row.count())) return false;
     const before = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
     await row.locator('button[title="Reorder z +1"]').dispatchEvent('click');
@@ -617,15 +606,15 @@ async function canvasSuite(page, E, V, uid) {
   N('canvas: ItemList z-order buttons work', itemListZ ? 'PASS' : 'FAIL');
 
   const itemListDelete = await (async () => {
-    // create a throwaway note then delete via ItemList (it is auto-selected → its row is aria-selected)
+    // create a throwaway note then delete via ItemList (it is auto-selected → its selection button is aria-pressed)
     await addViaMenu(page, 'Sticky note');
     const fresh = (await boardItems(page, uid, MB)).filter((i) => i.type === 'note' && !before.has(i.id)).pop();
     if (!fresh) return 'no-fresh';
     await canvas(page).press('Escape'); // clear editing so the fresh item is selectable
     await selectItemEl(page, fresh.id);
-    if (!(await page.locator('[role="listbox"]').count())) await page.locator('button[title="Item list"]').dispatchEvent('click');
+    if (!(await page.locator('[data-testid="mood-itemlist"] [role="list"]').count())) await page.locator('button[title="Item list"]').dispatchEvent('click');
     await sleep(500);
-    const row = page.locator('[role="listbox"] [role="option"][aria-selected="true"]').first();
+    const row = page.locator('[data-testid="mood-itemlist"] [role="listitem"]:has(button[aria-pressed="true"])').first();
     if (!(await row.count())) return 'no-selected-row';
     await row.locator('button[title="Delete"]').dispatchEvent('click');
     await sleep(600);
@@ -822,9 +811,11 @@ async function modeSuite(page, E, V, uid, touch = false) {
   };
   await setBrowse();
   const preB = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
+  const screenBeforeB = await itemEl(page, 'v7_i_note2').boundingBox();
   await dragItem(120, 60);
   const postB = await dexieGet(page, 'mooditems', 'v7_i_note2', uid);
-  N('modes: Browse/Pan drag does not move items', preB && postB && postB.x === preB.x && postB.y === preB.y ? 'PASS' : 'FAIL');
+  const screenAfterB = await itemEl(page, 'v7_i_note2').boundingBox();
+  N('modes: Browse/Pan drag pans view without moving item data', preB && postB && postB.x === preB.x && postB.y === preB.y && screenBeforeB && screenAfterB && Math.abs(screenAfterB.x-screenBeforeB.x)>80 ? 'PASS' : 'FAIL');
 
   // bg drag pans in browse (view transform changes)
   const panOk = await (async () => {
@@ -1070,6 +1061,27 @@ async function publicShareSuite(browser, E, V) {
 }
 
 /* ==================== VIEWS ==================== */
+// The records intentionally use October 2026. Navigate the actual controls to
+// that month instead of relying on the machine still being in the fixture month.
+async function showFixtureMonth(page, kind) {
+  const calendar = kind === 'calendar';
+  const previous = calendar ? 'Previous month' : 'Previous period';
+  const next = calendar ? 'Next month' : 'Next period';
+  const label = page.getByRole('button', { name: previous, exact: true }).locator('..').locator('span').first();
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const target = 2026 * 12 + 9;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const text = (await label.innerText()).trim();
+    const [monthName, year] = text.split(' ');
+    const current = calendar ? Number(year) * 12 + months.indexOf(monthName)
+      : Number(text.slice(0, 4)) * 12 + Number(text.slice(5, 7)) - 1;
+    if (!Number.isFinite(current) || (calendar && !months.includes(monthName))) throw new Error(`Unexpected ${kind} period: ${text}`);
+    if (current === target) return;
+    await page.getByRole('button', { name: current > target ? previous : next, exact: true }).click();
+  }
+  throw new Error(`${kind} did not reach the October 2026 fixture period`);
+}
+
 async function viewsSuite(page, E, V, uid, compact = false) {
   const N = (check, status) => note(E, V, check, status);
   await page.goto(`${BASE}/boards/${DB}`, { waitUntil: 'domcontentloaded' });
@@ -1087,6 +1099,7 @@ async function viewsSuite(page, E, V, uid, compact = false) {
     if (await monthTab.count()) await monthTab.click();
     await sleep(600);
   }
+  await showFixtureMonth(page, 'calendar');
   const grid = await page.locator('.grid-cols-7').count();
   N('calendar: month grid renders', grid > 0 ? 'PASS' : 'FAIL');
 
@@ -1135,6 +1148,7 @@ async function viewsSuite(page, E, V, uid, compact = false) {
   const tlTab = page.locator('[role="tab"]:has-text("Timeline"), button:has-text("Timeline")').first();
   if (await tlTab.count()) await tlTab.click();
   await sleep(800);
+  await showFixtureMonth(page, 'timeline');
   const bars = compact
     ? await page.locator('input[aria-label="Start date"]').count()
     : await page.locator('button[title*="→"], button[title*="–"], button.absolute').count();
@@ -1234,23 +1248,9 @@ async function compactSuite(page, E, V, uid) {
     const cb = await canvasBox(page);
     const pre = await dexieGet(page, 'mooditems', 'v7_i_note', uid);
     if (!before || !cb || !pre) return false;
-    // touch-drag on empty canvas background → pan, not item move.
-    // find a point whose topmost element is the canvas bg (items don't pan in browse)
-    const bgPt = await page.evaluate(() => {
-      const cv = document.querySelector('[data-testid="mood-canvas"]');
-      if (!cv) return null;
-      const r = cv.getBoundingClientRect();
-      for (let gy = 0.85; gy > 0.05; gy -= 0.12) {
-        for (let gx = 0.08; gx < 0.95; gx += 0.12) {
-          const x = r.x + r.width * gx, y = r.y + r.height * gy;
-          const top = document.elementFromPoint(x, y);
-          if (top === cv || top?.dataset?.canvas === 'bg' || top?.dataset?.marquee === 'bg') return { x, y };
-        }
-      }
-      return null;
-    });
-    if (!bgPt) return 'no-bg-point';
-    const x = bgPt.x, y = bgPt.y;
+    // Begin on the item itself: Browse must pan without changing its world coordinates.
+    const x = before.x + Math.min(40, before.width / 2);
+    const y = before.y + Math.min(40, before.height / 2);
     try {
       const cdp = await page.context().newCDPSession(page); // chromium only
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });

@@ -6,6 +6,7 @@
  * copied databases, links whose both ends are inside the copied set, record
  * parentId + record body blocks, and remaps @[page:]/@[rec:] mention tokens. */
 
+import { automationActions, type AutomationAction } from './automations';
 import { cmpOrder, orderBetween } from './order';
 import { fnv1a64hex, linkId } from './linkid';
 import type { FieldDef } from './fields';
@@ -106,7 +107,7 @@ function subtreeIds(pages: RecSnapshot['pages'], rootId: string): string[] {
   return out;
 }
 
-const DASHBOARD_BLOCK_TYPES = new Set(['view', 'metric', 'calendar', 'activity', 'mywork']);
+export const DASHBOARD_BLOCK_TYPES:ReadonlySet<string> = new Set(['view', 'metric', 'calendar', 'activity', 'mywork', 'attention', 'projecthealth', 'budget', 'fieldsessions', 'measurechart', 'eventops', 'commitments']);
 
 /** Database ids a block pulls into a copy: a `tasks` embed's board, or the
  * database(s) a dashboard block reads. Shared with the server's targeted
@@ -114,7 +115,7 @@ const DASHBOARD_BLOCK_TYPES = new Set(['view', 'metric', 'calendar', 'activity',
 export function boardRefsOf(b: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (b.type === 'tasks' && typeof b.boardId === 'string' && b.boardId) out.push(b.boardId);
-  if (DASHBOARD_BLOCK_TYPES.has(String(b.type))) {
+  if (DASHBOARD_BLOCK_TYPES.has(String(b.type)) && !['projecthealth','budget','fieldsessions','measurechart','eventops','commitments'].includes(String(b.type))) {
     if (typeof b.databaseId === 'string' && b.databaseId) out.push(b.databaseId);
     if (Array.isArray(b.sources)) {
       for (const s of b.sources) {
@@ -178,7 +179,8 @@ export function planTemplateInstantiation(
         // P3-R1: templateKey ONLY on the root page — it is the completion
         // marker. Writes are ordered root-last so the marker can never exist
         // before the rest of the install landed.
-        ...(opts.templateKey && isRoot ? { templateKey: opts.templateKey } : {}),
+        ...(opts.templateKey && isRoot ? { templateKey: opts.templateKey,...(src.templateVersion!==undefined?{templateVersion:src.templateVersion}:{}) } : {}),
+        ...(src.templateItemKey?{templateItemKey:src.templateItemKey}:{}),
       },
     });
   }
@@ -273,7 +275,7 @@ export function planTemplateInstantiation(
       createdBy: opts.actorId ?? null,
       createdAt: deps.now,
     };
-    for (const k of ['kind', 'recordNoun', 'showBuiltins', 'templateKey', 'fieldActions'] as const) {
+    for (const k of ['kind', 'recordNoun', 'showBuiltins', 'templateKey', 'fieldActions', 'attention'] as const) {
       if (src?.[k] !== undefined) patch[k] = typeof src[k] === 'object' && src[k] !== null ? JSON.parse(JSON.stringify(src[k])) : src[k];
     }
     if (opts.templateKey) patch.templateKey = opts.templateKey;
@@ -329,6 +331,7 @@ export function planTemplateInstantiation(
       id: viewMap.get(vid) ?? newId('views', vid),
       patch: {
         databaseId: newDbId,
+        ...(v.templateItemKey?{templateItemKey:v.templateItemKey}:{}),
         name: substituteVars(v.name ?? 'View', vars),
         type: v.type ?? 'table',
         order: v.order ?? null,
@@ -386,7 +389,9 @@ export function planTemplateInstantiation(
         if (t.databaseId !== undefined) t.databaseId = remapDb(t.databaseId);
         if (t.formId !== undefined) t.formId = formMap.get(String(t.formId)) ?? t.formId;
       }
-      for (const act of (cfg.actions as Record<string, unknown>[] | undefined) ?? []) {
+      const actions = automationActions(cfg);
+      if (Array.isArray(cfg.branches) && Array.isArray(cfg.actions)) actions.push(...cfg.actions as AutomationAction[]);
+      for (const act of actions as unknown as Record<string, unknown>[]) {
         if (!act || typeof act !== 'object') continue;
         if (act.databaseId !== undefined) act.databaseId = remapDb(act.databaseId);
         if (act.templateId !== undefined) act.templateId = remapCfgRef(act.templateId);
@@ -424,6 +429,7 @@ export function planTemplateInstantiation(
     });
     const patch: Record<string, unknown> = {
       pageId: newOwnerId,
+      ...(b.templateItemKey?{templateItemKey:b.templateItemKey}:{}),
       order: b.order ?? null,
       type: b.type ?? 'p',
       text,
@@ -440,12 +446,16 @@ export function planTemplateInstantiation(
     // Dashboard block whitelist (Phase 3 §3): config fields copy through,
     // authored databaseId/viewId/sources[].databaseId remap to live ids.
     if (DASHBOARD_BLOCK_TYPES.has(String(b.type))) {
-      for (const k of ['limit', 'agg', 'fieldKey', 'format', 'scope', 'url', 'inline', 'filters'] as const) {
+      for (const k of ['meetingId','days','actionsKey','decisionsKey','decisionOwnerKey','limit', 'agg', 'fieldKey', 'format', 'scope', 'url', 'inline', 'filters', 'kinds', 'minimumSeverity', 'compact','ownerKey','startKey','endKey','staleDays','mode','eventId','capacityKey','facilitatorsKey','volunteersKey','participantsKey','upcomingOnly','measurementKey','unitKey','observationKey','photoKey','placeKey','experimentKey','projectKey','experimentId','placeId','unit','missingOnly','dateKey','budgetKey','amountKey','typeKey','relationKey','priceKey','costKey'] as const) {
         if (b[k] !== undefined) patch[k] = typeof b[k] === 'object' && b[k] !== null ? JSON.parse(JSON.stringify(b[k])) : b[k];
       }
       if (b.heading !== undefined) patch.heading = substituteVars(b.heading, vars);
       if (b.label !== undefined) patch.label = substituteVars(b.label, vars);
       if (b.databaseId !== undefined) patch.databaseId = boardMap.get(String(b.databaseId)) ?? b.databaseId;
+      if (b.approvalDatabaseId !== undefined) patch.approvalDatabaseId = boardMap.get(String(b.approvalDatabaseId)) ?? b.approvalDatabaseId;
+      if (b.projectId !== undefined) patch.projectId = taskMap.get(String(b.projectId)) ?? b.projectId;
+      if (b.recordId !== undefined) patch.recordId = taskMap.get(String(b.recordId)) ?? b.recordId;
+      for(const key of ['experimentId','placeId','eventId'] as const)if(b[key]!==undefined)patch[key]=taskMap.get(String(b[key]))??b[key];
       if (b.viewId !== undefined) patch.viewId = viewMap.get(String(b.viewId)) ?? b.viewId;
       if (Array.isArray(b.sources)) {
         patch.sources = (b.sources as Record<string, unknown>[]).map((s) => {

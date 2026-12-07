@@ -1,3 +1,4 @@
+import {useWorkspaceLocale} from '../workspaceLocale';
 /**
  * GroupBoard — kanban grouped by a select/person field (view.config.groupBy
  * when it isn't 'status'). Drag between groups writes the field; every card
@@ -7,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { DndContext, DragOverlay, TouchSensor, MouseSensor, useDroppable, useDraggable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
+import { fieldOptionStyle } from '../fieldColors';
 import { useStore } from '../store';
 import { authStore } from '../auth';
 import { Popover } from '../ui';
@@ -25,6 +27,7 @@ import { subProgress } from './cells';
 interface Group {
   key: string;
   label: string;
+  color?: string;
   rows: TaskRow[];
 }
 
@@ -37,7 +40,8 @@ export function GroupBoard({ board, view, records }: { board: BoardRow; view: Vi
   const groupBy = view.config?.groupBy;
   const field = fieldsOf(board).find((f) => `p_${f.id}` === groupBy);
 
-  const ctx = useMemo(() => viewCtx(board, tasks, links, me, todayISO()), [me, board, links, tasks]);
+  const locale=useWorkspaceLocale();
+  const ctx = useMemo(() => viewCtx(board, tasks, links, me, todayISO()), [me, board, links, tasks,locale.today,locale.settings?.timeZone]);
   const { rows } = useMemo(() => applyView(records, view.config ?? {}, { ...ctx }), [records, view, ctx]);
 
   const groups: Group[] = useMemo(() => {
@@ -51,11 +55,11 @@ export function GroupBoard({ board, view, records }: { board: BoardRow; view: Vi
     }
     const opts =
       field.type === 'person'
-        ? users.map((u) => ({ id: u.id, label: u.name }))
+        ? users.map((u) => ({ id: u.id, label: u.name, color: u.color }))
         : isSelectType(field.type)
           ? (field.options ?? []).map((o) => ({ id: o.id, label: o.name, color: o.color }))
           : [];
-    const gs: Group[] = opts.map((o) => ({ key: o.id, label: o.label, rows: byGroup.get(o.id) ?? [] }));
+    const gs: Group[] = opts.map((o) => ({ key: o.id, label: o.label, color: o.color, rows: byGroup.get(o.id) ?? [] }));
     const rest = rows.filter((r) => {
       const raw = r[propKeyOf(field)];
       const k = Array.isArray(raw) ? String(raw[0] ?? '') : String(raw ?? '');
@@ -100,17 +104,18 @@ export function GroupBoard({ board, view, records }: { board: BoardRow; view: Vi
 function GroupColumn({ board, view, group, groups, onAdd, onMove }: { board: BoardRow; view: ViewRow; group: Group; groups: Group[]; onAdd: () => void; onMove: (r: TaskRow, k: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: `g:${group.key}` });
   return (
-    <div className="flex w-64 shrink-0 flex-col">
-      <div className="mb-1.5 flex items-center gap-2 px-1.5">
-        <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">{group.label}</span>
-        <span className="text-[11px] text-neutral-400">{group.rows.length}</span>
-      </div>
+    <div data-tour="board-column" className="flex w-64 shrink-0 flex-col">
+      <h2 className="mb-1.5 flex min-w-0 items-center gap-2 px-1.5 text-sm">
+        <span className="min-w-0 break-words rounded-md bg-neutral-100 px-2 py-1 font-semibold text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200 [overflow-wrap:anywhere]"
+          style={fieldOptionStyle(group.color || '#737373')}>{group.label}</span>
+        <span className="shrink-0 text-xs font-medium tabular-nums text-neutral-600 dark:text-neutral-400">{group.rows.length}</span>
+      </h2>
       <div ref={setNodeRef} className={cn('min-h-24 flex-1 space-y-2 rounded-xl p-1 transition-colors', isOver && 'bg-blue-50/70 dark:bg-blue-950/30')}>
         {group.rows.map((r) => (
           <GroupCard key={r.id} board={board} view={view} rec={r} groups={groups} onMove={onMove} />
         ))}
       </div>
-      <button onClick={onAdd} className="mt-1.5 flex items-center gap-1 rounded-lg px-2 py-2 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600 dark:hover:bg-neutral-800" style={{ minHeight: 40 }}>
+      <button onClick={onAdd} className="mt-1.5 flex items-center gap-1 rounded-lg px-2 py-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800" style={{ minHeight: 40 }}>
         <Plus size={13} /> New
       </button>
     </div>
@@ -122,7 +127,7 @@ function GroupCard({ board, view, rec, groups, onMove }: { board: BoardRow; view
   const resolve = useTokenResolver();
   const tasks = useTasks();
   const links = useLinks();
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: rec.id });
+  const { listeners, setNodeRef, isDragging } = useDraggable({ id: rec.id });
   const edges = dependencyEdges(links);
   const done = (id: string) => {
     const t = tasks.find((x) => x.id === id);
@@ -132,15 +137,15 @@ function GroupCard({ board, view, rec, groups, onMove }: { board: BoardRow; view
   const visible = (view.config?.visible?.length ? view.config.visible : []).filter((k) => k !== 'title' && !k.startsWith('rel_')).slice(0, 3);
   const cur = groups.find((g) => g.rows.some((x) => x.id === rec.id))?.key ?? '';
   return (
-    <div ref={setNodeRef} {...listeners} {...attributes} className={cn('group rounded-xl border border-neutral-200/70 bg-white p-3 text-sm shadow-sm dark:border-neutral-800 dark:bg-neutral-900', isDragging && 'opacity-40')}>
+    <div ref={setNodeRef} data-tour="record-card" onPointerDown={(e) => listeners?.onPointerDown?.(e)} role="group" aria-label={recordTitle(rec)} className={cn('group rounded-xl border border-neutral-200/70 bg-white p-3 text-sm shadow-sm dark:border-neutral-800 dark:bg-neutral-900', isDragging && 'opacity-40')}>
       <div className="flex items-start gap-1">
-        <button className="min-w-0 flex-1 text-left" onClick={() => navigate(`/boards/${board.id}/views/${view.id}/records/${rec.id}`)}>
-          <span className="block truncate font-medium">{renderPlain(recordTitle(rec), resolve)}</span>
+        <button className="min-h-11 min-w-0 flex-1 text-left" onClick={() => navigate(`/boards/${board.id}/views/${view.id}/records/${rec.id}`)}>
+          <span className="block break-words font-medium [overflow-wrap:anywhere]">{renderPlain(recordTitle(rec), resolve)}</span>
         </button>
         <Popover
           align="right"
           trigger={
-            <button className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-400 opacity-0 hover:bg-neutral-100 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-neutral-800" aria-label="Card menu" onClick={(e) => e.stopPropagation()}>
+            <button className="flex h-10 w-10 shrink-0 items-center justify-center rounded text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800" aria-label="Card menu" onClick={(e) => e.stopPropagation()}>
               ⋯
             </button>
           }

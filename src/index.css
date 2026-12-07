@@ -7,6 +7,30 @@
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
+/* Keep native prompts readable, including Firefox's placeholder opacity. */
+@layer base {
+  input::placeholder, textarea::placeholder { @apply text-neutral-600; opacity: 1; }
+  .dark input::placeholder, .dark textarea::placeholder { @apply text-neutral-400; }
+}
+
+/* Shared form defaults must not compete with caller utility classes. */
+@layer components {
+  .ws-input {
+    @apply w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base leading-normal text-neutral-900 placeholder:text-neutral-600 dark:placeholder:text-neutral-400 transition-shadow focus:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-neutral-900/10 sm:text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-600 dark:focus:ring-white/10;
+  }
+  .ws-input-compact {
+    @apply min-h-7 px-2 py-1 sm:text-xs;
+  }
+}
+
+/* Record properties follow their own panel width, including enlarged text. */
+.ws-record-detail { container-type: inline-size; }
+.ws-record-properties > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+@container (max-width: 25rem) {
+  .ws-record-properties { grid-template-columns: minmax(0, 1fr); }
+  .ws-record-properties > input, .ws-record-properties > select { width: 100%; }
+}
+
 :root {
   color-scheme: light;
 }
@@ -50,6 +74,27 @@ textarea {
   field-sizing: content;
 }
 
+.moodboard-print { display: none; }
+
+/* Print exports are intentionally light and content-first. The app shell,
+ * navigation, toolbars and interactive affordances do not belong in a PDF. */
+@media print {
+  :root, .dark { color-scheme: light; }
+  html, body, #root { height: auto; min-height: 0; background: #fff !important; color: #111 !important; }
+  body { overflow: visible !important; }
+  nav, aside, header, [role='banner'], [role='toolbar'], button, input, textarea, select,
+  .ws-shell-sidebar, .ws-record-detail > div:first-child, [data-comment-badge], [data-print-hide] { display: none !important; }
+  main, .overflow-y-auto, .overflow-auto { overflow: visible !important; height: auto !important; max-height: none !important; }
+  #root { display: block !important; }
+  img, pre, table, blockquote { break-inside: avoid; }
+  a[href^='http']::after { content: ' (' attr(href) ')'; font-size: .8em; overflow-wrap: anywhere; }
+  .ws-record-properties { break-inside: avoid; }
+  body:has(> .moodboard-print) > #root,
+  body:has(> .moodboard-print) > :not(.moodboard-print) { display: none !important; }
+  .moodboard-print { display: block; }
+  .moodboard-print img { width: auto; height: auto; max-width: 100%; max-height: 235mm; object-fit: contain; }
+}
+
 /* Safe-area insets on all four edges, applied once at the owning edge. */
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
@@ -80,17 +125,6 @@ textarea {
 .vv-fit {
   height: var(--vvh, 100dvh);
   margin-top: var(--vvo, 0px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .anim-fade,
-  .anim-slide-up,
-  .anim-slide-right,
-  .anim-slide-left,
-  .anim-slide-bottom,
-  .anim-pulse {
-    animation: none;
-  }
 }
 
 @keyframes fade-in {
@@ -169,4 +203,16 @@ textarea {
 }
 .snap-x-cols > * {
   scroll-snap-align: start;
+}
+
+/* Keep this after motion declarations so equal-specificity rules cannot override it. */
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade,
+  .anim-slide-up,
+  .anim-slide-right,
+  .anim-slide-left,
+  .anim-slide-bottom,
+  .anim-pulse {
+    animation: none;
+  }
 }

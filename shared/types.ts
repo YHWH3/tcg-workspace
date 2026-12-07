@@ -1,4 +1,5 @@
 export interface Mutation {
+  ifUnchanged?: import('./mutationGuard').MutationGuard;
   id: string;
   collection: string;
   patch: Record<string, unknown>;
@@ -25,5 +26,9 @@ export interface PublicUser {
   username: string;
   name: string;
   role: 'admin' | 'member';
+  workspaceRole?: 'owner'|'admin'|'member'|'guest';
+  mustChangePassword?: boolean;
+  mfaEnabled?: boolean;
+  disabled?: boolean;
   color: string;
 }

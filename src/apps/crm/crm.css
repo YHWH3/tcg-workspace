@@ -1,0 +1,678 @@
+[data-app="crm"] {
+  /* The Common Ground: paper surfaces, forest-ink text and primary, clay accent,
+   * the brand yellow only on the mark. No blue anywhere: links are ink and underlined.
+   * Dark is near-true black with paper text. Semantic ok/warn/err hues stay. */
+  --crm-brand: #FFCC00;
+  --crm-brand-ink: #17211B;
+  --crm-font-serif: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, serif;
+  --crm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --crm-bg: #FDFCF9;
+  --crm-surface: #FDFCF9;
+  --crm-surface-2: #EFEBE2;
+  --crm-sidebar: #F4F0E6;
+  --crm-border: #E3DED3;
+  --crm-border-strong: #CFC9BC;
+  --crm-text: #17211B;
+  --crm-text-muted: #565A51;
+  --crm-text-subtle: #64665D;
+  --crm-primary: #14241C;
+  --crm-primary-contrast: #F6F1E6;
+  --crm-primary-soft: #ECE9E0;
+  --crm-link: #14241C;
+  --crm-accent: #7C3220;
+  --crm-accent-soft: #F4E4DC;
+
+  --crm-status-clay: #A2492B;
+  --crm-status-ochre: #8A6100;
+  --crm-status-leaf: #1C6B38;
+  --crm-status-river: #2F6656;
+  --crm-status-dusk: #6B4FA3;
+  --crm-status-berry: #A83A64;
+  --crm-status-stone: #64655D;
+  --crm-status-ember: #B42318;
+  --crm-status-teal: #0E7C7B;
+  --crm-status-fg: #FFFFFF;
+
+  --crm-ok-bg: #EEF7F1;
+  --crm-ok-text: #1D5E36;
+  --crm-ok-border: #C7E5D2;
+  --crm-warn-bg: #FDF6E7;
+  --crm-warn-text: #6E4A00;
+  --crm-warn-border: #EED9A8;
+  --crm-err-bg: #FDF0EF;
+  --crm-err-text: #8F1B12;
+  --crm-err-border: #F3C6C2;
+
+  --crm-radius-control: 6px;
+  --crm-radius-panel: 8px;
+  --crm-shadow-panel: none;
+  --crm-shadow-pop: 0 1px 2px rgba(28, 25, 23, 0.06), 0 8px 24px rgba(28, 25, 23, 0.08);
+  --crm-control-h: 2rem;
+  --crm-motion-ms: 120ms;
+
+  background-color: var(--crm-bg);
+  color: var(--crm-text);
+  font-family: 'Source Sans 3 Variable', 'Source Sans 3', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  accent-color: var(--crm-primary);
+  line-height: 1.45;
+}
+
+/* Touch devices keep 44px targets; precise pointers get Workspace density. */
+@media (pointer: coarse) {
+  [data-app="crm"] { --crm-control-h: 2.75rem; }
+}
+
+.dark [data-app="crm"] {
+  --crm-bg: #050706;
+  --crm-surface: #050706;
+  --crm-surface-2: #141915;
+  --crm-sidebar: #0B0E0C;
+  --crm-border: #1E2420;
+  --crm-border-strong: #2E3630;
+  --crm-text: #ECE8DD;
+  --crm-text-muted: #A9A598;
+  --crm-text-subtle: #8E8A7E;
+  --crm-primary: #F3EEE4;
+  --crm-primary-contrast: #0B0F0C;
+  --crm-primary-soft: #151A16;
+  --crm-link: #F3EEE4;
+  --crm-accent: #E39A7F;
+  --crm-accent-soft: #2A1812;
+
+  --crm-status-clay: #E39A7F;
+  --crm-status-ochre: #E8C15A;
+  --crm-status-leaf: #7FD1A0;
+  --crm-status-river: #8CC9AE;
+  --crm-status-dusk: #C4AEF2;
+  --crm-status-berry: #F29BBE;
+  --crm-status-stone: #BCB7AA;
+  --crm-status-ember: #FF9C8F;
+  --crm-status-teal: #7BD8D6;
+  --crm-status-fg: #0B0F0C;
+
+  --crm-ok-bg: #12241A;
+  --crm-ok-text: #8CE0AC;
+  --crm-ok-border: #234A33;
+  --crm-warn-bg: #261E10;
+  --crm-warn-text: #F0CA6C;
+  --crm-warn-border: #524019;
+  --crm-err-bg: #2C1514;
+  --crm-err-text: #FFA99E;
+  --crm-err-border: #5E2522;
+
+  --crm-shadow-panel: none;
+  --crm-shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+[data-app="crm"] *:focus-visible {
+  outline: 2px solid var(--crm-primary);
+  outline-offset: 2px;
+}
+
+[data-app="crm"] .crm-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  border-radius: var(--crm-radius-control);
+  background: var(--crm-primary);
+  color: var(--crm-primary-contrast);
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+[data-app="crm"] .crm-skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+}
+
+[data-app="crm"] .crm-panel {
+  background-color: var(--crm-surface);
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-panel);
+  box-shadow: var(--crm-shadow-panel);
+}
+
+[data-app="crm"] .crm-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--crm-control-h);
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--crm-radius-control);
+  background-color: var(--crm-primary);
+  color: var(--crm-primary-contrast);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: opacity var(--crm-motion-ms) ease;
+}
+
+[data-app="crm"] .crm-btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+[data-app="crm"] .crm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+[data-app="crm"] .crm-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--crm-control-h);
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--crm-radius-control);
+  background-color: var(--crm-surface);
+  border: 1px solid var(--crm-border);
+  color: var(--crm-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color var(--crm-motion-ms) ease;
+}
+
+[data-app="crm"] .crm-btn-secondary:hover:not(:disabled) {
+  background-color: var(--crm-surface-2);
+}
+
+[data-app="crm"] .crm-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+[data-app="crm"] .crm-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: var(--crm-control-h);
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--crm-radius-control);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--crm-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color var(--crm-motion-ms) ease, color var(--crm-motion-ms) ease;
+}
+[data-app="crm"] .crm-btn-ghost:hover:not(:disabled) {
+  background-color: var(--crm-surface-2);
+  color: var(--crm-text);
+}
+[data-app="crm"] .crm-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+[data-app="crm"] .crm-btn-ghost[data-tone="danger"] { color: var(--crm-err-text); }
+[data-app="crm"] .crm-btn-ghost[data-tone="danger"]:hover:not(:disabled) { background-color: var(--crm-err-bg); color: var(--crm-err-text); }
+
+[data-app="crm"] .crm-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--crm-control-h);
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--crm-radius-control);
+  background-color: var(--crm-err-bg);
+  border: 1px solid var(--crm-err-border);
+  color: var(--crm-err-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: opacity var(--crm-motion-ms) ease;
+}
+
+[data-app="crm"] .crm-btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+[data-app="crm"] .crm-btn-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+[data-app="crm"] .crm-input,
+[data-app="crm"] .crm-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--crm-control-h);
+  border-radius: var(--crm-radius-control);
+  border: 1px solid var(--crm-border);
+  background-color: var(--crm-surface);
+  color: var(--crm-text);
+  padding: 0.3rem 0.625rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+[data-app="crm"] .crm-select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235B6270' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  cursor: pointer;
+}
+
+.dark [data-app="crm"] .crm-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A3A9B3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+[data-app="crm"] .crm-input::placeholder {
+  color: var(--crm-text-muted);
+  opacity: 1;
+}
+
+[data-app="crm"] .crm-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-app="crm"] .crm-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 2.875rem;
+  height: 1.625rem;
+  min-width: 2.875rem;
+  padding: 0.1875rem;
+  border-radius: 999px;
+  border: 1px solid var(--crm-border);
+  background-color: var(--crm-surface-2);
+  transition: background-color var(--crm-motion-ms) ease, border-color var(--crm-motion-ms) ease;
+  cursor: pointer;
+}
+
+[data-app="crm"] .crm-switch-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+[data-app="crm"] .crm-switch[aria-checked="true"] {
+  background-color: var(--crm-primary);
+  border-color: var(--crm-primary);
+}
+
+[data-app="crm"] .crm-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+[data-app="crm"] .crm-switch-thumb {
+  display: block;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  background-color: var(--crm-text-muted);
+  transform: translateX(0);
+  transition: transform var(--crm-motion-ms) ease, background-color var(--crm-motion-ms) ease;
+}
+
+[data-app="crm"] .crm-switch[aria-checked="true"] .crm-switch-thumb {
+  background-color: var(--crm-primary-contrast);
+  transform: translateX(1.25rem);
+}
+
+[data-app="crm"] .crm-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-panel);
+  background-color: var(--crm-surface);
+}
+
+[data-app="crm"] .crm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+[data-app="crm"] .crm-table th {
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--crm-text-muted);
+  background-color: var(--crm-surface);
+  border-bottom: 1px solid var(--crm-border);
+  padding: 0.5rem 0.75rem;
+  white-space: nowrap;
+}
+
+[data-app="crm"] .crm-table td {
+  border-bottom: 1px solid var(--crm-border);
+  padding: 0.5rem 0.75rem;
+  vertical-align: middle;
+}
+
+[data-app="crm"] .crm-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+[data-app="crm"] .crm-table tbody tr:hover {
+  background-color: var(--crm-surface-2);
+}
+
+[data-app="crm"] .crm-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: var(--crm-surface);
+}
+
+[data-app="crm"] .crm-table th.crm-sticky-col {
+  z-index: 2;
+  background-color: var(--crm-surface);
+}
+
+[data-app="crm"] .crm-table tbody tr:hover .crm-sticky-col {
+  background-color: var(--crm-surface-2);
+}
+
+[data-app="crm"] .crm-skeleton {
+  border-radius: var(--crm-radius-control);
+  background-color: var(--crm-surface-2);
+  animation: crm-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes crm-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app="crm"],
+  [data-app="crm"] *,
+  [data-app="crm"] *::before,
+  [data-app="crm"] *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ── Shared layout primitives (Workspace product family) ───────────────── */
+
+[data-app="crm"] a.crm-link,
+[data-app="crm"] .crm-link {
+  color: var(--crm-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--crm-motion-ms) ease;
+}
+[data-app="crm"] .crm-link:hover { text-decoration-color: currentColor; }
+
+[data-app="crm"] .crm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--crm-control-h);
+  min-height: var(--crm-control-h);
+  border-radius: var(--crm-radius-control);
+  color: var(--crm-text-muted);
+  transition: background-color var(--crm-motion-ms) ease, color var(--crm-motion-ms) ease;
+}
+[data-app="crm"] .crm-icon-btn:hover:not(:disabled) {
+  background-color: var(--crm-surface-2);
+  color: var(--crm-text);
+}
+
+[data-app="crm"] .crm-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2rem;
+  border-radius: var(--crm-radius-control);
+  padding: 0.3rem 0.625rem;
+  font-size: 0.875rem;
+  color: var(--crm-text-muted);
+  transition: background-color var(--crm-motion-ms) ease, color var(--crm-motion-ms) ease;
+}
+@media (pointer: coarse) {
+  [data-app="crm"] .crm-nav-item { min-height: 2.75rem; }
+}
+[data-app="crm"] .crm-nav-item:hover {
+  background-color: var(--crm-surface-2);
+  color: var(--crm-text);
+}
+[data-app="crm"] .crm-nav-item.is-active {
+  background-color: color-mix(in srgb, var(--crm-text) 7%, transparent);
+  color: var(--crm-text);
+  font-weight: 500;
+}
+
+/* Quiet status chip: dot + label; tones map to semantic colours. */
+[data-app="crm"] .crm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.25rem;
+  border-radius: 999px;
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  background-color: var(--crm-surface-2);
+  color: var(--crm-text-muted);
+}
+[data-app="crm"] .crm-chip[data-tone="ok"] { background-color: var(--crm-ok-bg); color: var(--crm-ok-text); }
+[data-app="crm"] .crm-chip[data-tone="warn"] { background-color: var(--crm-warn-bg); color: var(--crm-warn-text); }
+[data-app="crm"] .crm-chip[data-tone="err"] { background-color: var(--crm-err-bg); color: var(--crm-err-text); }
+[data-app="crm"] .crm-chip[data-tone="info"] { background-color: color-mix(in srgb, var(--crm-status-river) 12%, transparent); color: var(--crm-status-river); }
+[data-app="crm"] .crm-dot {
+  display: inline-block;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background-color: var(--crm-text-subtle);
+}
+[data-app="crm"] .crm-dot[data-tone="ok"] { background-color: var(--crm-status-leaf); }
+[data-app="crm"] .crm-dot[data-tone="warn"] { background-color: var(--crm-status-ochre); }
+[data-app="crm"] .crm-dot[data-tone="err"] { background-color: var(--crm-status-ember); }
+[data-app="crm"] .crm-dot[data-tone="info"] { background-color: var(--crm-status-river); }
+
+/* Page scaffolding */
+[data-app="crm"] .crm-page {
+  width: 100%;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+@media (min-width: 768px) {
+  [data-app="crm"] .crm-page { padding: 1.75rem 2rem 3rem; }
+}
+[data-app="crm"] .crm-page-narrow { max-width: 64rem; }
+[data-app="crm"] .crm-page-wide { max-width: 90rem; }
+[data-app="crm"] .crm-h1 {
+  font-family: var(--crm-font-serif);
+  font-size: 1.75rem;
+  font-weight: 560;
+  letter-spacing: -0.018em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+[data-app="crm"] .crm-h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+[data-app="crm"] .crm-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--crm-text);
+}
+[data-app="crm"] .crm-muted { color: var(--crm-text-muted); }
+
+/* Divided list rows: the default way to present work items. */
+[data-app="crm"] .crm-rows { border-top: 1px solid var(--crm-border); }
+[data-app="crm"] .crm-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.5rem;
+  border-bottom: 1px solid var(--crm-border);
+  font-size: 0.8125rem;
+  transition: background-color var(--crm-motion-ms) ease;
+}
+[data-app="crm"] a.crm-row:hover,
+[data-app="crm"] button.crm-row:hover { background-color: var(--crm-surface-2); }
+
+/* Segmented tabs: underline style, used for page-level view switching. */
+[data-app="crm"] .crm-tabs {
+  display: flex;
+  gap: 1.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--crm-border);
+  scrollbar-width: none;
+}
+[data-app="crm"] .crm-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  color: var(--crm-text-muted);
+}
+[data-app="crm"] .crm-tab:hover { color: var(--crm-text); }
+[data-app="crm"] .crm-tab[aria-selected="true"],
+[data-app="crm"] .crm-tab.is-active {
+  color: var(--crm-text);
+  font-weight: 500;
+}
+[data-app="crm"] .crm-tab[aria-selected="true"]::after,
+[data-app="crm"] .crm-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--crm-text);
+}
+[data-app="crm"] .crm-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.6875rem;
+  color: var(--crm-text-subtle);
+}
+
+/* Dense tables on precise pointers: shared cell editors keep 44px targets on touch only. */
+@media (pointer: fine) {
+  [data-app="crm"] .crm-table td .min-h-11 { min-height: 1.75rem; }
+  [data-app="crm"] .crm-table td .h-11 { height: 1.75rem; }
+  [data-app="crm"] .crm-table td .w-11 { width: 1.75rem; }
+  [data-app="crm"] .crm-table td .min-w-11 { min-width: 1.75rem; }
+}
+[data-app="crm"] .crm-table tbody tr:last-child td { border-bottom: none; }
+
+/* Relation cells inside CRM tables: borderless; empty "+ Link …" appears on row hover/focus (Notion/Attio pattern). */
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 {
+  min-height: 1.75rem;
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+}
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button {
+  font-size: 0.75rem;
+  color: var(--crm-text-subtle);
+  padding: 0.125rem 0.375rem;
+}
+@media (hover: hover) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button:only-child,
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > button:last-child { opacity: 0; transition: opacity var(--crm-motion-ms) ease; }
+  [data-app="crm"] .crm-table tr:hover td .rounded-lg.border-neutral-200 > button,
+  [data-app="crm"] .crm-table td:focus-within .rounded-lg.border-neutral-200 > button { opacity: 1; }
+}
+
+/* Control density: legacy `min-h-11` controls render at the shared control height on
+   precise pointers (WCAG 2.2 AA needs 24px; we keep 32px) and stay 44px on touch.
+   Plain utilities lose to this unlayered rule; `!min-h-11` (important, in
+   @layer utilities) can only be overridden from an earlier layer, hence @layer base. */
+@media (pointer: fine) {
+  [data-app="crm"] :is(button, a, select, input, [role="tab"]).min-h-11 { min-height: var(--crm-control-h); }
+}
+@layer base {
+  @media (pointer: fine) {
+    [data-app="crm"] :is(button, a, select, input, [role="tab"]):is(.\!min-h-11, .min-h-11\!) {
+      min-height: var(--crm-control-h) !important;
+    }
+  }
+}
+
+/* Relation "+ Add …" lives in a popover anchor (div.relative); fade it like the plain button. */
+[data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > div.relative:last-child button {
+  font-size: 0.75rem;
+  color: var(--crm-text-subtle);
+  padding: 0.125rem 0.375rem;
+}
+@media (hover: hover) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 > div.relative:last-child {
+    opacity: 0;
+    transition: opacity var(--crm-motion-ms) ease;
+  }
+  [data-app="crm"] .crm-table tr:hover td .rounded-lg.border-neutral-200 > div.relative:last-child,
+  [data-app="crm"] .crm-table td:focus-within .rounded-lg.border-neutral-200 > div.relative:last-child { opacity: 1; }
+}
+
+/* In-table selects and dates read as values; the control chrome appears on hover/focus. */
+@media (hover: hover) and (pointer: fine) {
+  [data-app="crm"] .crm-table td :is(select, input[type="date"]) {
+    border-color: transparent;
+    background-color: transparent;
+    box-shadow: none;
+  }
+  [data-app="crm"] .crm-table tr:hover td :is(select, input[type="date"]),
+  [data-app="crm"] .crm-table td :is(select, input[type="date"]):focus-visible {
+    border-color: var(--crm-border);
+    background-color: var(--crm-surface);
+  }
+}
+
+/* Filled relation cells stay one line: the add anchor overlays the right edge on hover
+   (no wrap, no layout shift). Overflow stays visible so its popover is never clipped. */
+@media (hover: hover) and (pointer: fine) {
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200 { flex-wrap: nowrap; position: relative; }
+  [data-app="crm"] .crm-table td .rounded-lg.border-neutral-200:has(> span) > div.relative:last-child {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--crm-surface);
+    border-radius: var(--crm-radius-control);
+  }
+}
+
+/* Compact segmented/pill controls return to 44px targets on touch. */
+@media (pointer: coarse) {
+  [data-app="crm"] :is(button, a, select, [role="tab"]):is(.min-h-7, .min-h-8, .min-h-9, .min-h-10, .\!min-h-7, .\!min-h-8) { min-height: 2.75rem; }
+  [data-app="crm"] :is(.crm-btn-ghost, .crm-icon-btn, .crm-tab) { min-height: 2.75rem; }
+}
+
+/* Overflowing tab strips fade at the trailing edge instead of being cut mid-word;
+ * the end padding keeps a non-overflowing last tab clear of the fade. */
+[data-app="crm"] .crm-tabs {
+  padding-inline-end: 2rem;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+/* Row-select checkboxes sit on the row's optical centre line. */
+[data-app="crm"] .crm-table td.crm-sticky-col > input[type="checkbox"] {
+  display: block;
+  margin: 0 auto;
+  vertical-align: middle;
+}
+
+/* Popovers get a soft ring plus lift rather than a hard border alone. */
+[data-app="crm"] { --crm-shadow-pop: 0 0 0 1px rgba(23, 33, 27, 0.06), 0 2px 4px rgba(23, 33, 27, 0.05), 0 12px 32px -6px rgba(23, 33, 27, 0.14); }
+.dark [data-app="crm"] { --crm-shadow-pop: 0 0 0 1px rgba(243, 238, 228, 0.09), 0 16px 40px -8px rgba(0, 0, 0, 0.7); }

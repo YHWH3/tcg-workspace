@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes, type ComponentType } from 'react';
+import { cloneElement, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes, type ComponentType } from 'react';
 import { createPortal } from 'react-dom';
+import { placePopover } from './popoverPosition';
 import { X, type LucideIcon } from 'lucide-react';
 import { cn, initials } from './utils';
 import { useIsMobile, useVisualViewport } from './mobile';
+import { avatarTextColor } from './avatarColor';
 
 /* ---------- Overlay layer stack (platform spec §8) ----------
  * Every dismissible layer (dialog/sheet/adaptive surface, open popover)
@@ -32,7 +34,8 @@ function applyInert(): void {
   const top = [...layerStack].reverse().find((l) => l.portal)?.portal;
   if (!top) return;
   for (const child of Array.from(document.body.children)) {
-    if (child !== top && !child.hasAttribute('inert')) {
+    // The guided-course layer must stay usable above sheets the tour itself opens.
+    if (child !== top && !child.hasAttribute('inert') && !child.hasAttribute('data-overlay-exempt')) {
       child.setAttribute('inert', '');
       inerted.push(child);
     }
@@ -74,20 +77,22 @@ export function IconButton({ className, ...props }: ButtonHTMLAttributes<HTMLBut
 }
 
 /* ---------- Inputs ---------- */
-const inputCls =
-  'w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 transition-shadow focus:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-neutral-900/10 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-600 dark:focus:ring-white/10';
+// Defaults live in the components layer so caller utilities override them.
+// Compact density grows with its text instead of imposing a clipping height.
+const inputCls = 'ws-input';
+type ControlDensity = { density?: 'normal' | 'compact' };
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn(inputCls, className)} {...props} />;
+export function Input({ className, density = 'normal', ...props }: InputHTMLAttributes<HTMLInputElement> & ControlDensity) {
+  return <input className={cn(inputCls, density === 'compact' && 'ws-input-compact', className)} {...props} />;
 }
 
 export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea className={cn(inputCls, 'min-h-16 resize-none', className)} {...props} />;
 }
 
-export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ className, children, density = 'normal', style, ...props }: SelectHTMLAttributes<HTMLSelectElement> & ControlDensity) {
   return (
-    <select className={cn(inputCls, 'appearance-none pr-8 bg-no-repeat cursor-pointer', className)} style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`, backgroundPosition: 'right 0.6rem center' }} {...props}>
+    <select className={cn(inputCls, density === 'compact' && 'ws-input-compact', 'appearance-none pr-8 bg-no-repeat cursor-pointer', className)} style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`, backgroundPosition: 'right 0.6rem center', ...style }} {...props}>
       {children}
     </select>
   );
@@ -98,7 +103,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
     <label className="block">
       <span className="mb-1.5 block text-xs font-medium text-neutral-500 dark:text-neutral-400">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-xs text-neutral-400">{hint}</span>}
+      {hint && <span className="mt-1 block text-xs text-neutral-600 dark:text-neutral-400">{hint}</span>}
     </label>
   );
 }
@@ -107,8 +112,8 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 export function Avatar({ name, color, size = 24, className }: { name: string; color?: string; size?: number; className?: string }) {
   return (
     <span
-      className={cn('inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white', className)}
-      style={{ backgroundColor: color ?? '#666', width: size, height: size, fontSize: size * 0.42 }}
+      className={cn('inline-flex shrink-0 items-center justify-center rounded-full font-semibold', className)}
+      style={{ backgroundColor: color ?? '#666', color: avatarTextColor(color ?? '#666'), width: size, height: size, fontSize: size * 0.42 }}
       title={name}
     >
       {initials(name)}
@@ -137,6 +142,8 @@ export function Popover({
   adaptive?: boolean;
   label?: string;
 }) {
+  const nativeTrigger = isValidElement<ButtonHTMLAttributes<HTMLButtonElement>>(trigger) &&
+    (trigger.type === 'button' || trigger.type === Button || trigger.type === IconButton);
   const [internal, setInternal] = useState(false);
   const isOpen = open ?? internal;
   const setOpen = (v: boolean) => {
@@ -158,13 +165,8 @@ export function Popover({
     const update = () => {
       const r = triggerRef.current?.getBoundingClientRect();
       if (!r) return;
-      const minW = 176; // min-w-44
-      // Clamp against the panel's real rendered width (w-80 etc.), not just
-      // minW — otherwise right-anchored panels overflow the viewport.
-      const panelW = Math.max(minW, panelRef.current?.offsetWidth ?? r.width);
-      let left = align === 'right' ? r.right - panelW : align === 'center' ? r.left + r.width / 2 - panelW / 2 : r.left;
-      left = Math.max(8, Math.min(left, window.innerWidth - panelW - 8));
-      setPos({ left, top: r.bottom + 4, width: Math.max(minW, r.width) });
+      const next = placePopover(r, {width: panelRef.current?.offsetWidth ?? 0, height: panelRef.current?.offsetHeight ?? 0}, {width: window.innerWidth, height: window.innerHeight}, align);
+      setPos(p => p && p.left === next.left && p.top === next.top && p.width === next.width ? p : next);
     };
     update();
     window.addEventListener('resize', update);
@@ -188,38 +190,45 @@ export function Popover({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey, true);
       // Return focus to the trigger (or whatever had focus).
-      (triggerRef.current?.isConnected ? triggerRef.current : prevFocus?.isConnected ? prevFocus : null)?.focus();
+      (triggerRef.current?.isConnected ? triggerRef.current.querySelector<HTMLElement>('button') ?? triggerRef.current : prevFocus?.isConnected ? prevFocus : null)?.focus();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, sheetMode]);
-  // Once the panel exists, re-clamp left against its real rendered width —
-  // the first measure only knows minW, so wide panels could overflow right.
-  useEffect(() => {
-    if (!isOpen || !pos) return;
-    const w = panelRef.current?.offsetWidth ?? 0;
-    if (!w) return;
-    const maxLeft = Math.max(8, window.innerWidth - w - 8);
-    if (pos.left > maxLeft) setPos((p) => (p ? { ...p, left: maxLeft } : p));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, pos]);
+  // Measure before paint and again when menu content changes. Footer triggers
+  // need the same viewport collision handling as toolbar triggers.
+  const positioned = pos !== null;
+  useLayoutEffect(() => {
+    if (!isOpen || sheetMode || !positioned || !panelRef.current) return;
+    const update = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect(), panel = panelRef.current;
+      if (!trigger || !panel) return;
+      const next = placePopover(trigger, {width: panel.offsetWidth, height: panel.offsetHeight}, {width: innerWidth, height: innerHeight}, align);
+      setPos(p => p && p.left === next.left && p.top === next.top && p.width === next.width ? p : next);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(panelRef.current);
+    return () => observer.disconnect();
+  }, [isOpen, sheetMode, positioned, align]);
   return (
-    <div ref={ref} className="relative inline-block">
+    <div ref={ref} className="relative inline-block min-w-0 max-w-full">
       <span
         ref={triggerRef}
-        role="button"
-        tabIndex={0}
-        aria-haspopup="true"
-        aria-expanded={isOpen}
+        role={nativeTrigger ? undefined : "button"}
+        tabIndex={nativeTrigger ? undefined : 0}
+        aria-haspopup={nativeTrigger ? undefined : true}
+        aria-expanded={nativeTrigger ? undefined : isOpen}
         onClick={(e) => { e.stopPropagation(); setOpen(!isOpen); }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setOpen(!isOpen); }
+          if (!nativeTrigger && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); setOpen(!isOpen); }
         }}
-        className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-400"
+        className="inline-flex min-w-0 max-w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-400"
       >
-        {trigger}
+        {nativeTrigger ? cloneElement(trigger, { 'aria-haspopup': true, 'aria-expanded': isOpen }) : trigger}
       </span>
       {isOpen && sheetMode ? (
-        <Overlay onClose={() => setOpen(false)} label={label} className="flex flex-col justify-end">
+        <Overlay onClose={() => setOpen(false)} label={label} className="flex flex-col justify-end"
+          returnFocus={() => triggerRef.current?.querySelector<HTMLElement>('button') ?? triggerRef.current}>
           <div className="anim-slide-bottom mt-auto max-h-[85%] w-full overflow-y-auto rounded-t-2xl border-t border-neutral-200 bg-white pb-safe shadow-xl dark:border-neutral-700 dark:bg-neutral-900">
             {children(() => setOpen(false))}
           </div>
@@ -305,12 +314,14 @@ function Overlay({
   label,
   labelledBy,
   guard,
+  returnFocus,
 }: {
   children: ReactNode;
   onClose: () => void;
   className?: string;
   label?: string;
   labelledBy?: string;
+  returnFocus?: () => HTMLElement | null;
   /** Return false to refuse Escape / outside dismiss (unsaved content). */
   guard?: () => boolean;
 }) {
@@ -323,11 +334,11 @@ function Overlay({
 
   useEffect(() => {
     const layer: OverlayLayer = { id: Symbol('overlay'), portal: portalRef.current ?? undefined };
+    const prevFocus = returnFocus?.() ?? document.activeElement as HTMLElement | null;
     pushLayer(layer);
     applyInert();
     overlayDepth++;
     document.body.style.overflow = 'hidden';
-    const prevFocus = document.activeElement as HTMLElement | null;
     const surface = surfaceRef.current;
     const focusables = () =>
       Array.from(surface?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
@@ -339,6 +350,8 @@ function Overlay({
     };
     (surface?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0] ?? surface)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // Keys pressed inside an exempt layer (the guided-course card) belong to it.
+      if ((e.target as Element | null)?.closest?.('[data-overlay-exempt]')) return;
       if (e.key === 'Escape') {
         if (isTopLayer(layer.id)) {
           e.preventDefault();
@@ -468,14 +481,16 @@ export function AdaptiveDialog({ children, onClose, title, guard }: OverlayProps
   );
 }
 
-export function Sheet({ children, onClose, side = 'right', label, guard }: { children: ReactNode; onClose: () => void; side?: 'right' | 'left' | 'bottom'; label?: string; guard?: () => boolean }) {
+export function Sheet({ children, onClose, side = 'right', label, guard }: { children: ReactNode; onClose: () => void; side?: 'right' | 'left' | 'bottom' | 'full'; label?: string; guard?: () => boolean }) {
   const anim = side === 'right' ? 'anim-slide-right' : side === 'left' ? 'anim-slide-left' : 'anim-slide-bottom';
   const pos =
     side === 'right'
       ? 'ml-auto h-full w-full sm:w-[420px] sm:max-w-[92vw] border-l pr-safe'
       : side === 'left'
         ? 'mr-auto h-full w-[280px] max-w-[85vw] border-r pl-safe'
-        : 'mt-auto h-[92%] w-full rounded-t-2xl border-t pb-safe';
+        : side === 'full'
+          ? 'h-full w-full p-safe'
+          : 'mt-auto h-[92%] w-full rounded-t-2xl border-t pb-safe';
   return (
     <Overlay onClose={onClose} guard={guard} label={label ?? 'Panel'} className="flex h-full flex-col">
       <div className={cn(anim, 'flex flex-col overflow-hidden border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950', pos)}>
@@ -491,7 +506,7 @@ export function EmptyState({ icon: Icon, title, body, action }: { icon?: LucideI
     <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
       {Icon && <Icon size={28} className="text-neutral-300 dark:text-neutral-600" />}
       <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{title}</p>
-      {body && <p className="max-w-xs text-xs text-neutral-400">{body}</p>}
+      {body && <p className="max-w-xs text-xs text-neutral-500 dark:text-neutral-400">{body}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

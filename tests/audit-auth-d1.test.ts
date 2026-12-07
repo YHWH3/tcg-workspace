@@ -72,7 +72,7 @@ describe('login attempts are throttled', () => {
 describe('rotating or removing a credential revokes OAuth/MCP grants derived from it', () => {
   it('changing the password revokes every grant of that user (sessions were already revoked)', async () => {
     const res = await me.request('http://localhost/password', {
-      method: 'POST', headers: fx.auth('bob'), body: JSON.stringify({ current: PASSWORD, next: 'a brand new passphrase' }),
+      method: 'POST', headers: fx.auth('bob'), body: JSON.stringify({ current: PASSWORD, next: 'A brand new passphrase 9' }),
     }, fx.env, ctx);
     expect(res.status).toBe(200);
     expect(oauth.listUserGrants).toHaveBeenCalledWith('bob', expect.anything());

@@ -8,7 +8,7 @@ export interface AppModule {
   label: string;
   icon: LucideIcon;
   /** Primary nav entry in sidebar / bottom tab bar. */
-  navItem?: { path: string; label: string; icon: LucideIcon };
+  navItem?: { path: string; label: string; icon: LucideIcon; /** false keeps it out of the compact bottom tab bar (still in the sidebar and menu drawer). */ tab?: boolean };
   routes: RouteObject[];
   /** Dexie collections this module owns. */
   collections: Collection[];
@@ -19,7 +19,10 @@ export interface AppModule {
   /** Extension points other modules can plug into. */
   slots?: {
     taskDetail?: ComponentType<{ taskId: string }>;
+    databaseSummary?:ComponentType<{databaseId:string}>;
     pageFooter?: ComponentType<{ pageId: string }>;
+    /** Existing board-stage approval request, reused by operational desks. */
+    stageApproval?:ComponentType<{taskId:string;boardId:string;stageId:string;onClose:()=>void}>;
     /** Comment badge + thread popover/sheet on a block or mood item. */
     commentBadge?: ComponentType<{ targetType: 'block' | 'mooditem'; targetId: string; overlay?: boolean }>;
   };

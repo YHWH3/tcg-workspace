@@ -1,6 +1,8 @@
+import {useWorkspaceLocale,workspaceCurrency} from '../../core/workspaceLocale';
 import { useMemo } from 'react';
 import { Check, ExternalLink, X } from 'lucide-react';
 import { mutate } from '../../core/sync/engine';
+import { fieldOptionStyle } from '../../core/fieldColors';
 import { Popover } from '../../core/ui';
 import { resolveUser, useUsers } from '../../core/users';
 import { authStore } from '../../core/auth';
@@ -13,6 +15,7 @@ async function setProp(taskId: string, fieldId: string, value: unknown): Promise
 
 /** Compact chip for a showOnCard field on a board card. */
 export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
+  useWorkspaceLocale();
   const users = useUsers();
   const me = authStore.get().user;
   const raw = task[propKey(field.id)] as unknown;
@@ -21,7 +24,7 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
     const o = (field.options ?? []).find((x) => x.id === raw);
     if (!o) return null;
     return (
-      <span className="inline-flex max-w-[120px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={{ background: `${o.color}22`, color: o.color }}>
+      <span className="inline-flex max-w-[120px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
         {o.name}
       </span>
     );
@@ -32,7 +35,7 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
     return (
       <>
         {opts.slice(0, 2).map((o) => (
-          <span key={o!.id} className="inline-flex max-w-[100px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={{ background: `${o!.color}22`, color: o!.color }}>
+          <span key={o!.id} className="inline-flex max-w-[100px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o!.color)}>
             {o!.name}
           </span>
         ))}
@@ -46,8 +49,16 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
     if (!u) return null;
     return <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">{u.name}</span>;
   }
-  const disp = formatFieldValue(field, raw);
+  const disp = formatFieldValue(field, raw,{workspaceCurrency:workspaceCurrency()});
   if (!disp) return null;
+  if (field.type === 'number' && field.format === 'percent' && typeof raw === 'number' && raw >= 0 && raw <= 1) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-600 dark:text-neutral-300">
+        <meter min={0} max={1} value={raw} aria-label={field.name} className="h-2.5 w-12 shrink-0" />
+        <span aria-hidden="true">{disp}</span>
+      </span>
+    );
+  }
   return <span className="inline-flex max-w-[130px] items-center truncate rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400" title={`${field.name}: ${disp}`}>{disp}</span>;
 }
 
@@ -66,12 +77,13 @@ export function FieldChips({ board, task }: { board: BoardRow | undefined; task:
 
 /** Inline property editor row used in the task detail grid. */
 export function FieldRow({ field, task }: { field: FieldDef; task: TaskRow }) {
+  useWorkspaceLocale();
   const users = useUsers();
   const raw = task[propKey(field.id)] as unknown;
-  const input = 'w-full rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-900/10 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:ring-white/10';
+  const input = 'min-w-0 w-full rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-neutral-900/10 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:ring-white/10';
   return (
     <>
-      <span className="text-xs text-neutral-400">{field.name}</span>
+      <span className="break-words text-xs text-neutral-600 dark:text-neutral-400">{field.name}</span>
       {field.type === 'checkbox' ? (
         <input type="checkbox" checked={raw === true} onChange={(e) => void setProp(task.id, field.id, e.target.checked)} className="h-4 w-4 accent-neutral-900 dark:accent-neutral-200" aria-label={field.name} />
       ) : field.type === 'select' ? (
@@ -87,7 +99,7 @@ export function FieldRow({ field, task }: { field: FieldDef; task: TaskRow }) {
         <select value={typeof raw === 'string' ? raw : ''} onChange={(e) => void setProp(task.id, field.id, e.target.value || null)} className={input} aria-label={field.name}>
           <option value="">Unassigned</option>
           {users.map((u) => (
-            <option key={u.id} value={u.id}>{u.name}</option>
+            <option key={u.id} value={u.id} disabled={u.disabled} className={u.disabled?'text-neutral-500':undefined}>{u.name}{u.disabled?' (disabled)':''}</option>
           ))}
         </select>
       ) : field.type === 'date' ? (
@@ -95,7 +107,7 @@ export function FieldRow({ field, task }: { field: FieldDef; task: TaskRow }) {
       ) : field.type === 'number' ? (
         <input type="number" value={typeof raw === 'number' ? raw : (raw ?? '') as string | number} onChange={(e) => void setProp(task.id, field.id, e.target.value === '' ? null : Number(e.target.value))} className={input} aria-label={field.name} />
       ) : field.type === 'url' ? (
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <input type="url" value={typeof raw === 'string' ? raw : ''} placeholder="https://…" onBlur={(e) => void setProp(task.id, field.id, e.target.value.trim() || null)} defaultValue={typeof raw === 'string' ? raw : ''} key={task.id + field.id} className={input} aria-label={field.name} />
           {typeof raw === 'string' && raw && (
             <a href={raw} target="_blank" rel="noreferrer" className="shrink-0 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200" aria-label="Open link">
@@ -115,13 +127,14 @@ function MultiPicker({ field, task, values }: { field: FieldDef; task: TaskRow; 
   return (
     <Popover
       trigger={
-        <button className="flex min-h-[34px] w-full flex-wrap items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 text-left text-sm dark:border-neutral-700 dark:bg-neutral-900" aria-label={field.name}>
-          {values.length === 0 && <span className="text-neutral-400">Select…</span>}
+        <button className="flex min-h-[34px] w-full flex-wrap items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 text-left text-sm dark:border-neutral-700 dark:bg-neutral-900">
+          <span className="sr-only">{field.name}: </span>
+          {values.length === 0 && <span className="text-neutral-600 dark:text-neutral-400">Select…</span>}
           {values.map((id) => {
             const o = opts.find((x) => x.id === id);
             if (!o) return null;
             return (
-              <span key={id} className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={{ background: `${o.color}22`, color: o.color }}>
+              <span key={id} className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
                 {o.name}
                 <X
                   size={10}
@@ -162,6 +175,7 @@ function MultiPicker({ field, task, values }: { field: FieldDef; task: TaskRow; 
 
 /** Board filter option chips — the board header uses this to filter by a field value. */
 export function useFieldFilterOptions(board: BoardRow | undefined) {
+  useWorkspaceLocale();
   const users = useUsers();
   return useMemo(() => {
     const fields = fieldsOf(board).filter((f) => f.type === 'select' || f.type === 'multi_select' || f.type === 'person' || f.type === 'checkbox');

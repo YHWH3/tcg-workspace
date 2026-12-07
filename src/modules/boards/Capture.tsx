@@ -6,7 +6,7 @@ import { logActivity } from '../../core/activity';
 import { authStore } from '../../core/auth';
 import { db, getMeta, setMeta } from '../../core/db';
 import { draftKey } from '../../core/drafts';
-import { addFile, addLink } from '../../core/files';
+import { addFile, addLink, putBlobRow } from '../../core/files';
 import { link } from '../../core/links';
 import { useRecorder } from '../../core/recorder';
 import { takeShared } from '../../core/sharedInbox';
@@ -117,14 +117,7 @@ async function stageDraftMedia(media: CaptureMedia): Promise<void> {
   const prefix = draftBlobPrefix(userId);
   await db.blobs.where('id').startsWith(prefix).delete();
   const refs: DraftMediaRefs = {};
-  const stage = async (id: string, blob: Blob): Promise<boolean> => {
-    try {
-      await db.blobs.put({ id, blob, state: 'cached', uploadedChunks: 0, mime: blob.type });
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const stage = (id: string, blob: Blob): Promise<boolean> => putBlobRow({ id, blob, state: 'cached', uploadedChunks: 0, mime: blob.type });
   for (const [i, p] of (media.photos ?? []).entries()) {
     const id = `${prefix}photo_${i}`;
     if (await stage(id, p)) (refs.photos ??= []).push(id);
@@ -265,7 +258,7 @@ export function CapturePage() {
         if (mp.docs?.length) setDocs(mp.docs.map((x) => new File([x.data], x.name, { type: x.type })));
         if (mp.voice) setVoiceBlob(mp.voice);
         const legacyMissing = (f.photoCount ?? 0) - (mp.photos?.length ?? 0) + (f.hasVoice && !mp.voice ? 1 : 0);
-        if (legacyMissing > 0) setRestoreNote('Restored draft — re-attach media (files were not stored in this older draft).');
+        if (legacyMissing > 0) setRestoreNote('Restored draft. Re-attach missing media before saving; some original files were not stored.');
         else if (mp.photos?.length || mp.voice || mp.docs?.length) setRestoreNote('Restored draft with attachments.');
         if (f.recordId) setSaveRecordId(f.recordId);
         if (f.stage && f.stage !== 'done') setRestoreNote((n) => n ?? 'Restored a partially saved capture — press Save to finish it.');
@@ -422,7 +415,7 @@ export function CapturePage() {
       const { props, leftovers } = routed ? propsForForm(destBoard, kind, form) : { props: {}, leftovers: [] };
       const recTitle = titleFor(kind, form, stamp());
       const description = bodyForKind(kind, form, leftovers);
-      await createRecord(destBoard.id, { id: ids.recordId, title: recTitle, extra: { ...props, ...(description ? { description } : {}) } });
+      await createRecord(destBoard.id, { id: ids.recordId, title: recTitle, extra: { ...props, ...(description ? { description } : {}), captureEvidence:{v:1,photoCount:photos.length} } });
       await checkpoint('record');
 
       let coverId: string | undefined;
@@ -527,8 +520,8 @@ export function CapturePage() {
         <div key={i} className="flex items-center gap-2 rounded-xl border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700">
           <Paperclip size={13} className="shrink-0 text-neutral-400" />
           <span className="min-w-0 flex-1 truncate">{f.name}</span>
-          <span className="shrink-0 text-xs text-neutral-400">{fmtBytes(f.size)}</span>
-          <button aria-label={`Remove ${f.name}`} onClick={() => setDocs((d) => d.filter((_, j) => j !== i))} className="text-neutral-400 hover:text-neutral-600">
+          <span className="shrink-0 text-xs text-neutral-500 dark:text-neutral-400">{fmtBytes(f.size)}</span>
+          <button aria-label={`Remove ${f.name}`} onClick={() => setDocs((d) => d.filter((_, j) => j !== i))} className="text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200">
             <X size={12} />
           </button>
         </div>
@@ -553,7 +546,7 @@ export function CapturePage() {
             <Mic size={13} /> Voice
           </Button>
         )}
-        {!voice.supported && !voiceBlob && <span className="self-center text-xs text-neutral-400">Voice recording unavailable — attach a file instead</span>}
+        {!voice.supported && !voiceBlob && <span className="self-center text-xs text-neutral-500 dark:text-neutral-400">Voice recording unavailable — attach a file instead</span>}
       </div>
       {micDenied && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">Microphone unavailable or denied — attach a file or write text instead.</p>}
       {photoStrip}
@@ -594,7 +587,7 @@ export function CapturePage() {
                 <Mic size={22} /> Record voice memo
               </button>
             )}
-            {!voice.supported && <p className="mt-1.5 text-xs text-neutral-400">Voice recording isn't supported here — attach an audio file or write text below.</p>}
+            {!voice.supported && <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">Voice recording isn't supported here — attach an audio file or write text below.</p>}
             <Textarea value={caption} onChange={(e) => setCaption(e.target.value)} rows={3} placeholder="Add a caption…" aria-label="Caption" className="mt-3" />
           </>
         );
@@ -650,7 +643,7 @@ export function CapturePage() {
                 <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Materials, travel…" />
               </Field>
             </div>
-            <p className="text-xs text-neutral-400">Attach a receipt below (photo, file or Drive link).</p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">Attach a receipt below (photo, file or Drive link).</p>
           </div>
         );
     }
@@ -668,7 +661,7 @@ export function CapturePage() {
   ) : (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3 dark:border-neutral-800">
-        <span className="text-sm font-semibold">Quick capture</span>
+        <h1 className="text-sm font-semibold">Quick capture</h1>
         <IconButton onClick={close} aria-label="Close capture">
           <X size={17} />
         </IconButton>
@@ -687,13 +680,13 @@ export function CapturePage() {
             {ctx ? (
               <>
                 <span className="min-w-0 flex-1 truncate font-medium">{ctx.title || 'Untitled'}</span>
-                <span className="shrink-0 truncate text-xs text-neutral-400" style={{ maxWidth: '40%' }}>
+                <span className="shrink-0 truncate text-xs text-neutral-500 dark:text-neutral-400" style={{ maxWidth: '40%' }}>
                   {ctxMissing ? 'Unavailable' : ctxBoard ? String(ctxBoard.name ?? '') : ctx.kind}
                 </span>
               </>
             ) : (
               <span className="flex-1">
-                Add context <span className="text-neutral-400">(place, project, page…)</span>
+                Add context <span className="text-neutral-500 dark:text-neutral-400">(place, project, page…)</span>
               </span>
             )}
           </button>
@@ -744,8 +737,8 @@ export function CapturePage() {
 
         {/* hidden inputs shared by all kinds */}
         <input ref={photoInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) setPhotos((p) => [...p, f]); e.target.value = ''; }} />
-        <input ref={galleryInput} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { setPhotos((p) => [...p, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
-        <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => { setDocs((d) => [...d, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={galleryInput} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const files=Array.from(e.target.files??[]);setPhotos((p) => [...p, ...files]); e.target.value = ''; }} />
+        <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => { const files=Array.from(e.target.files??[]);setDocs((d) => [...d, ...files]); e.target.value = ''; }} />
 
         {form}
         {attachments}
@@ -753,7 +746,7 @@ export function CapturePage() {
         {/* destination — always visible before Save */}
         <div className="mt-4 flex items-center gap-2">
           <FileText size={14} className="shrink-0 text-neutral-400" />
-          <span className="shrink-0 text-xs text-neutral-400">Save to</span>
+          <span className="shrink-0 text-xs text-neutral-500 dark:text-neutral-400">Save to</span>
           <Select
             value={destId}
             onChange={(e) => {
@@ -770,7 +763,7 @@ export function CapturePage() {
               </option>
             ))}
           </Select>
-          {resolved.via === 'target' && <span className="shrink-0 text-[10px] text-neutral-400">via capture target</span>}
+          {resolved.via === 'target' && <span className="shrink-0 text-[10px] text-neutral-500 dark:text-neutral-400">via capture target</span>}
         </div>
       </div>
       <div className="pb-safe border-t border-neutral-100 p-4 dark:border-neutral-800">

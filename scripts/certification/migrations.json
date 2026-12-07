@@ -122,5 +122,137 @@
   {
     "name": "0031_phase6_digest_outcome.sql",
     "sha256": "a6eed938b184557cc1efe4bcc439f618f5f710eb08246d16fa79c6f42107c2ac"
+  },
+  {
+    "name": "0032_assistant_conversations.sql",
+    "sha256": "8979e22b1a6019b8a7a3d6b20aa84b5528fb3c01f8f4d4dab7ca38a6953bfb85"
+  },
+  {
+    "name": "0033_website_ingest.sql",
+    "sha256": "afb634470d941ce6c3445a3e2c185d9d836e5facbf09b7d21749f2972903ff67"
+  },
+  {
+    "name": "0034_website_source_authority.sql",
+    "sha256": "87c96e5d7ae7a374a5ae536ca1ab96e3b9704fe6460973e54d202a584d9b76f8"
+  },
+  {
+    "name": "0035_workspace_settings.sql",
+    "sha256": "8c2c8d3a2b659e77486cf33defcdc1bfc1bb85648c2c0fe0a57506627f518fa8"
+  },
+  {
+    "name": "0036_form_operations_index.sql",
+    "sha256": "74816c6254de707dccafaf8b13f4f1056ba4fa3464b2777d3ab711011602acdc"
+  },
+  {
+    "name": "0037_phase9_search_dates.sql",
+    "sha256": "1bc114b664abe29afea40df72629c7847865af05a7817b2855a3bac01cb1756d"
+  },
+  {
+    "name": "0038_phase9_share_expiry.sql",
+    "sha256": "09f91af683dc77f3d9c83c0eac1c7bf4d76205518df90131fa8513d1aebc7eb3"
+  },
+  {
+    "name": "0039_user_email.sql",
+    "sha256": "01f0e5e23b64de58bce17c194296afbaa6ed6f1881f43e7d4e5a618b23057c10"
+  },
+  {
+    "name": "0040_email_outbox.sql",
+    "sha256": "d761b4dbc9d0c4cd52fce8f0c2b20b240b392a0be583b2b76bc51e917848a6fe"
+  },
+  {
+    "name": "0041_web_push.sql",
+    "sha256": "1e1a5c486654b5ae53ab4f2ef6ef4a61a4efe95a55d18785bd7cc48daecf12e9"
+  },
+  {
+    "name": "0042_file_storage.sql",
+    "sha256": "2a685450e39d4a0c1f70c07f45f50646d7fc3410b78ced74102b2283dc620e5d"
+  },
+  {
+    "name": "0043_automation_branches.sql",
+    "sha256": "9fdaf025436927b61e2ebe1e972858dc9ec096c0dd4da4842889e5eaaff70d5b"
+  },
+  {
+    "name": "0044_history_body_context.sql",
+    "sha256": "851d35efb636a5c286b94784b4b2c2903032e143447d738123b5d51d663ea1f8"
+  },
+  {
+    "name": "0045_crm_foundation.sql",
+    "sha256": "f3de59750de0318c03a867a6120934e46b4ab8e9ae597d93bd01114544d117b3"
+  },
+  {
+    "name": "0046_crm_p1_core.sql",
+    "sha256": "29ddb78d29fa77b7d5376d6320edb03498d7ef2449606d25d1f2260b0b548009"
+  },
+  {
+    "name": "0047_crm_merge.sql",
+    "sha256": "986a7cb447bb5b0d85f6a7c19efd83c0a7b00c8b8dec12fa50256eeaf23a8d3a"
+  },
+  {
+    "name": "0048_crm_communications.sql",
+    "sha256": "98c1cc35502e08aabf8539326dba9c9f54cbfbfaa31621c2f7bea05023963611"
+  },
+  {
+    "name": "0049_crm_operations.sql",
+    "sha256": "fefdc94add239578c7bad5245802aa1d74c09a297ce873a181a5c9f5b60d1d3f"
+  },
+  {
+    "name": "0050_crm_membership_periods.sql",
+    "sha256": "19a5b458fc4fc9c75874969fec78feb9718a8ad2674ce5e8d72c231ddafe0cf0"
+  },
+  {
+    "name": "0051_crm_external_bookings.sql",
+    "sha256": "923326f3989bf4a6917d70d243894fc2ff18a0de09ba6b823acdc98fcc3cc740"
+  },
+  {
+    "name": "0052_crm_external_bookings_integrity.sql",
+    "sha256": "0dedddcb6aca21fc74f2d6fb2d443d6a7f68a43a62c3499875914175af4df7b4"
+  },
+  {
+    "name": "0053_crm_native_payments.sql",
+    "sha256": "68f1c2a93988cda2cbba1fe110ade44d5cb9703a10fb797aa4cf8f704a421676"
+  },
+  {
+    "name": "0054_crm_payment_recovery_indexes.sql",
+    "sha256": "e23556d98117ae63e3d087a76d3b8a12e959809b747932e2116cef8f2534bafa"
+  },
+  {
+    "name": "0055_crm_rebirth_retained_funds.sql",
+    "sha256": "c5482a4ac84c538a7920a484ebe37a7bfcabe5e27ca1d0dabdd01ff7576d9513"
+  },
+  {
+    "name": "0056_crm_rebirth_quarantine_retention.sql",
+    "sha256": "6d781c663c888df209889c18ce1e2fdf3bcb9615b3a730714e8c9de275ef1a1d"
+  },
+  {
+    "name": "0057_crm_merchant_evidence.sql",
+    "sha256": "c6b31f9ce47134e8fb010fd5f7522b8f9e1923002ee235f4e64b23611e29d37c"
+  },
+  {
+    "name": "0058_crm_merchant_sources.sql",
+    "sha256": "f70854002dddfaf58bad53b204184d7274ef289de253b374beadd3cc860ca28e"
+  },
+  {
+    "name": "0059_crm_patron_payment_identities.sql",
+    "sha256": "1cc759d715bf62800f46b5784f3dbc6cf354275e1de3af2b26b6279a363ca613"
+  },
+  {
+    "name": "0060_crm_merchant_payment_pages.sql",
+    "sha256": "e0783bd654755048c4a10a4b0cf8f057114e3a488914fbe0bbcea1463bae1c7e"
+  },
+  {
+    "name": "0061_crm_merchant_webhooks.sql",
+    "sha256": "cc0f5f636d38161c71e0c56b4321bef837dbc25cec4b6c44428c749133e73ddf"
+  },
+  {
+    "name": "0062_crm_merchant_webhook_atomicity.sql",
+    "sha256": "44d5dabc14783564c9b9f162fba8d7aa86282e7eabdbf7d494fea44b64aafad0"
+  },
+  {
+    "name": "0063_admin_center.sql",
+    "sha256": "214a339ee7d2f547ca8c4d6005e373bea12a2804847e2131c8da09b596db92bf"
+  },
+  {
+    "name": "0064_guide_progress.sql",
+    "sha256": "17aff8b0e7ea8b48dd6fba9dc1011cb921f4a4df901f97d6763e88b1e7336274"
   }
 ]
