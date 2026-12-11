@@ -74,8 +74,9 @@ function installProbe(g) {
   } catch {}
   let on = false;
   const snap = () => {
-    const main = document.querySelector('main') || document.body;
-    const heading = (document.querySelector('main h1, main h2, main [role="heading"]') || document.querySelector('h1, h2'))?.textContent?.trim().slice(0, 50) || '';
+    // Portalled dialogs replace the application's inert main region for users.
+    const main = document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])') || document.querySelector('main') || document.body;
+    const heading = main.querySelector('h1, h2, [role="heading"]')?.textContent?.trim().slice(0, 50) || '';
     const app = document.querySelector('[data-app]')?.getAttribute('data-app') || (document.querySelector('[data-tour="page-tree"]') ? 'workspace' : 'none');
     return {
       t: Math.round(performance.now() - P.t0),
@@ -143,7 +144,10 @@ async function transition(page, label, href) {
     await capture.waitFor({ state: 'hidden', timeout: 4000 });
   }
   const oldPath = await page.evaluate(() => location.pathname);
-  const old = await page.evaluate(() => (document.querySelector('main h1, main h2, main [role="heading"]') || document.querySelector('h1, h2'))?.textContent?.trim().slice(0, 50) || '');
+  const old = await page.evaluate(() => {
+    const main = document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])') || document.querySelector('main') || document.body;
+    return main.querySelector('h1, h2, [role="heading"]')?.textContent?.trim().slice(0, 50) || '';
+  });
   const startProbe = () => page.evaluate(() => window.__probe.start());
   // App switches go through the real app switcher (what a person uses); plain links and
   // history navigation cover everything else. A person's pointer rests on a control for

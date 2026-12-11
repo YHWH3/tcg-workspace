@@ -128,7 +128,7 @@ function BookingsPage({ status }: { status: CrmStatus }) {
   const editionRequest = useRef(0);
   const editionListRequest = useRef(0);
   const currentEdition = useRef(selectedEditionId);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -804,7 +804,7 @@ function BookingsPage({ status }: { status: CrmStatus }) {
 
       {/* Edition Selector Strip */}
       <section aria-label="Editions" className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
           <h2 className="crm-label">Programme editions <span className="crm-count">{editions.length}</span></h2>
           {activeEdition && canConfigure && (
             <button
@@ -817,7 +817,11 @@ function BookingsPage({ status }: { status: CrmStatus }) {
             </button>
           )}
         </div>
-        {editions.length === 0 ? (
+        {editions.length === 0 && (loading || error || isOffline) ? (
+          <p role="status" className="text-sm text-[var(--crm-text-muted)]">
+            {isOffline ? 'Reconnect to view editions.' : error ? 'Editions could not be loaded.' : 'Loading editions…'}
+          </p>
+        ) : editions.length === 0 ? (
           <p className="text-xs text-[var(--crm-text-muted)]">
             No editions configured yet. Configure an edition linked to an Event record (capacity, hold duration, max group size, and confirmation policy are explicitly configured per edition — not assumed).
           </p>
@@ -1340,7 +1344,7 @@ function BookingsPage({ status }: { status: CrmStatus }) {
       )}
 
       {/* Booking Detail / Participants / Attendance / Restricted Screening Dialog */}
-      {selectedBookingId && (
+      {(selectedBookingId || (requestedBookingId && selectedEditionId && !editionDetail && !error && !isOffline)) && (
         <AdaptiveDialog
           title={
             bookingDetail
@@ -1356,10 +1360,12 @@ function BookingsPage({ status }: { status: CrmStatus }) {
             }
           }}
         >
-          <div data-app="crm" className="space-y-4 p-1 text-xs">
+          <div data-app="crm" className="min-h-[min(78dvh,42rem)] space-y-4 p-1 text-xs">
             {error && <p role="alert" className="text-[var(--crm-err-text)]">{error}</p>}
             {isOffline ? (
               <p role="status">Reconnect to view this booking.</p>
+            ) : !selectedBookingId ? (
+              <p role="status">Loading booking and edition details…</p>
             ) : bookingError ? (
               <div role="alert" className="space-y-2">
                 <p>{bookingError}</p>
