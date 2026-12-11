@@ -11,7 +11,7 @@ import { link } from '../../core/links';
 import { useRecorder } from '../../core/recorder';
 import { takeShared } from '../../core/sharedInbox';
 import { useIsMobile } from '../../core/mobile';
-import { Button, Field, IconButton, Input, Select, Textarea } from '../../core/ui';
+import { Button, Field, IconButton, Input, Overlay, Select, Textarea } from '../../core/ui';
 import { cn, todayISO } from '../../core/utils';
 import { ContextPicker } from './ContextPicker';
 import { createRecord } from '../../core/records';
@@ -92,14 +92,14 @@ const DRAFT_COLLECTION = 'capture';
 const DRAFT_ID = 'pending';
 const draftBlobPrefix = (uid: string) => `capdraft_${uid}_`;
 
-async function saveCaptureDraft(form: CaptureDraft): Promise<void> {
+async function saveCaptureDraft(form: CaptureDraft, hasDocuments = false): Promise<void> {
   const userId = authStore.get().user?.id;
   if (!userId) return;
   const key = draftKey(userId, DRAFT_COLLECTION, DRAFT_ID);
   const prev = await getMeta<CaptureDraftEnvelope>(key);
   const media = prev?.values?.media;
   const hasMedia = !!(media?.photos?.length || media?.docs?.length || media?.voice);
-  if (!draftHasContent(form) && !hasMedia) {
+  if (!draftHasContent(form) && !hasMedia && !hasDocuments) {
     await db.meta.delete(key);
     return;
   }
@@ -141,7 +141,7 @@ async function stageDraftMedia(media: CaptureMedia): Promise<void> {
  * media bytes staged best-effort into `blobs`. Never called from save() —
  * a slow engine can only lag byte-staging, not the save path itself. */
 async function persistDraft(form: CaptureDraft, media: CaptureMedia): Promise<void> {
-  await saveCaptureDraft(form);
+  await saveCaptureDraft(form, !!media.docs?.length);
   await stageDraftMedia(media).catch(() => {});
 }
 
@@ -211,7 +211,9 @@ export function CapturePage() {
   const galleryInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const close = () => navigate(-1);
+  const writingDraft = useRef(Promise.resolve());
+  const redirect = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(redirect.current), []);
 
   const onVoiceDone = (blob: Blob) => setVoiceBlob(blob);
   const voice = useRecorder(onVoiceDone);
@@ -360,9 +362,43 @@ export function CapturePage() {
   );
   useEffect(() => {
     if (!loaded || saved) return;
-    const t = setTimeout(() => void persistDraft(draftObj, mediaObj), 400);
+    if (busy) return;
+    const t = setTimeout(() => {
+      writingDraft.current = writingDraft.current.then(() => persistDraft(draftObj, mediaObj))
+        .catch(() => setSaveError('Draft could not be saved on this device. Keep this window open and try again.'));
+    }, 400);
     return () => clearTimeout(t);
-  }, [loaded, saved, draftObj, mediaObj]);
+  }, [loaded, saved, busy, draftObj, mediaObj]);
+
+  const close = async () => {
+    if (showPicker) { setShowPicker(false); return; }
+    if (busy) return;
+    if (voice.state === 'recording') {
+      setSaveError('Stop or discard the recording before closing.');
+      return;
+    }
+    if (loaded && !saved) {
+      setBusy(true);
+      try {
+        await writingDraft.current;
+        await saveCaptureDraft(draftObj, docs.length > 0);
+        await stageDraftMedia(mediaObj);
+        if (photos.length || docs.length || voiceBlob) {
+          const draft = await loadCaptureDraft();
+          if ((draft?.media.photos?.length ?? 0) !== photos.length ||
+              (draft?.media.docs?.length ?? 0) !== docs.length || !!draft?.media.voice !== !!voiceBlob) {
+            throw new Error('incomplete draft media');
+          }
+        }
+      } catch {
+        setSaveError('The draft could not be stored completely. Save the capture or retry before closing.');
+        setBusy(false);
+        return;
+      }
+    }
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate('/', { replace: true });
+  };
 
   const hasContent = (() => {
     switch (kind) {
@@ -409,6 +445,7 @@ export function CapturePage() {
       await saveCaptureDraft({ ...draftObj, recordId: recId, stage });
     };
     try {
+      await writingDraft.current;
       await checkpoint(draftObj.stage === 'done' ? 'done' : 'record');
       const form: CaptureForm = { title, text, caption, date, measurement, unit, amount, category, due, driveUrl };
       const routed = isRoutedKind(kind);
@@ -449,10 +486,11 @@ export function CapturePage() {
       if (uid) localStorage.setItem(captureBoardKey(uid), destBoard.id);
       await clearCaptureDraft();
       setSaved(navigator.onLine ? 'saved' : 'offline');
-      setTimeout(() => navigate(`/boards/${destBoard.id}`), 900);
+      redirect.current = setTimeout(() => navigate(`/boards/${destBoard.id}`), 900);
     } catch (e) {
       // Honest partial state: the draft (with the operation's recordId + media
       // bytes) stays on disk; pressing Save again re-runs the SAME plan.
+      await writingDraft.current;
       await checkpoint(draftObj.stage ?? 'record').catch(() => {});
       const stage = draftObj.stage;
       const landed = stage === 'record' ? 'the record' : stage === 'files' ? 'the record and attachments' : 'part of the capture';
@@ -468,7 +506,7 @@ export function CapturePage() {
     <div className="mt-2 flex gap-2 overflow-x-auto">
       {photos.map((p, i) => (
         <div key={i} className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl">
-          <img src={URL.createObjectURL(p)} alt="" className="h-full w-full object-cover" />
+          <CapturePreview blob={p} />
           <button
             className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white"
             aria-label="Remove photo"
@@ -505,7 +543,7 @@ export function CapturePage() {
         <div className="flex items-center gap-2 rounded-2xl border border-neutral-200 px-4 py-3 dark:border-neutral-700">
           <Mic size={15} className="text-neutral-400" />
           <span className="flex-1 text-sm">Voice memo · {fmtBytes(voiceBlob.size)}</span>
-          <audio src={URL.createObjectURL(voiceBlob)} controls className="h-8 w-40" />
+          <CapturePreview blob={voiceBlob} audio />
           <IconButton onClick={() => setVoiceBlob(null)} aria-label="Re-record" title="Re-record">
             <RotateCcw size={14} />
           </IconButton>
@@ -662,7 +700,7 @@ export function CapturePage() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3 dark:border-neutral-800">
         <h1 className="text-sm font-semibold">Quick capture</h1>
-        <IconButton onClick={close} aria-label="Close capture">
+        <IconButton disabled={busy} onClick={close} aria-label="Close capture">
           <X size={17} />
         </IconButton>
       </div>
@@ -784,14 +822,24 @@ export function CapturePage() {
     </div>
   );
 
-  if (mobile) {
-    return <div className="anim-slide-bottom fixed inset-0 z-[55] flex flex-col bg-white dark:bg-neutral-950">{body}</div>;
-  }
   return (
-    <div className="anim-fade fixed inset-0 z-[55] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="anim-slide-up flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-neutral-950">{body}</div>
-    </div>
+    <Overlay label="Quick capture" onClose={close} className={cn(
+      'flex min-h-0 flex-col overflow-hidden bg-white dark:bg-neutral-950',
+      mobile ? 'anim-slide-bottom h-full' : 'absolute inset-0 m-auto h-fit max-h-[85%] w-full max-w-md rounded-2xl border border-neutral-200 shadow-xl dark:border-neutral-800',
+    )}>
+      {body}
+    </Overlay>
   );
+}
+
+function CapturePreview({ blob, audio }: { blob: Blob; audio?: boolean }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    const url = URL.createObjectURL(blob);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+  return audio ? <audio src={src} controls className="h-8 w-40" /> : <img src={src} alt="" className="h-full w-full object-cover" />;
 }
 
 function fmtBytes(n: number): string {

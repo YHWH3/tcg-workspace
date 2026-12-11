@@ -307,7 +307,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),textarea
 
 let overlayDepth = 0;
 
-function Overlay({
+export function Overlay({
   children,
   onClose,
   className,

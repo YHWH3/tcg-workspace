@@ -80,6 +80,17 @@ for (const name of selected) {
         await context.setOffline(false);
         await page.getByRole('button', { name: 'Refresh submissions' }).click();
         await expect(page.getByText(/receipts could not be verified/)).toHaveCount(0);
+        await page.goto(base + '/capture');
+        const capture = page.getByRole('dialog', { name: 'Quick capture' });
+        const note = capture.getByRole('textbox', { name: 'Text', exact: true });
+        await note.fill('Fictional note before Escape');
+        await page.keyboard.press('Escape');
+        await expect(capture).toBeHidden();
+        await page.goto(base + '/capture');
+        await expect(note).toHaveValue('Fictional note before Escape');
+        await note.fill('');
+        await capture.getByRole('button', { name: 'Close capture' }).click();
+        await expect(capture).toBeHidden();
         await page.goto(base + '/crm/money');
         await page.getByRole('tab', { name: 'Razorpay evidence' }).click();
         await expect(page.getByText('Totals for all matching records')).toBeVisible();

@@ -137,7 +137,11 @@ function analyse(label, run, oldHeading, newPath, oldPath = '') {
 
 async function transition(page, label, href) {
   // Quick capture opens as a full-screen sheet; a person closes it before navigating, so the probe does too.
-  if (await page.locator('.fixed.inset-0.z-\\[55\\]').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+  const capture = page.getByRole('dialog', { name: 'Quick capture' });
+  if (await capture.isVisible()) {
+    await page.keyboard.press('Escape');
+    await capture.waitFor({ state: 'hidden', timeout: 4000 });
+  }
   const oldPath = await page.evaluate(() => location.pathname);
   const old = await page.evaluate(() => (document.querySelector('main h1, main h2, main [role="heading"]') || document.querySelector('h1, h2'))?.textContent?.trim().slice(0, 50) || '');
   const startProbe = () => page.evaluate(() => window.__probe.start());
@@ -153,7 +157,7 @@ async function transition(page, label, href) {
     await startProbe();
     await trigger.click({ timeout: 5000 }).catch(() => {});
     await page.getByRole('menuitem', { name: APP_LABEL[href] }).first().click({ timeout: 5000 }).catch(() => {});
-  } else if (await link.count()) { await link.hover().catch(() => {}); await page.waitForTimeout(120); await startProbe(); await link.click({ timeout: 5000 }).catch(() => {}); }
+  } else if (await link.count()) { await link.hover({ timeout: 4000 }); await page.waitForTimeout(120); await startProbe(); await link.click({ timeout: 5000 }); }
   else { await startProbe(); await page.evaluate((h) => { history.pushState({}, '', h); dispatchEvent(new PopStateEvent('popstate')); }, href); }
   await page.waitForTimeout(NET === 'none' ? 1600 : 3200);
   const run = await page.evaluate(() => window.__probe.stop());
