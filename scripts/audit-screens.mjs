@@ -86,7 +86,7 @@ async function discover(page, entry) {
   });
 }
 
-const BASE_ROUTES = ['/', '/tasks', '/boards', '/inbox', '/approvals', '/website', '/forms/responses', '/forms', '/ai', '/settings', '/guide'];
+const BASE_ROUTES = ['/', '/capture', '/tasks', '/boards', '/inbox', '/approvals', '/website', '/forms/responses', '/forms', '/ai', '/settings', '/guide'];
 const CRM_ROUTES = ['/crm', '/crm/conversations', '/crm/people', '/crm/organisations', '/crm/applications', '/crm/programmes', '/crm/memberships', '/crm/patrons', '/crm/activities', '/crm/pipelines', '/crm/bookings', '/crm/money', '/crm/reports', '/crm/settings', '/crm/settings/access', '/crm/settings/channels', '/crm/settings/programmes'];
 const ADMIN_ROUTES = ['/admin', '/admin/users', '/admin/roles', '/admin/groups', '/admin/access', '/admin/security', '/admin/sessions', '/admin/integrations', '/admin/health'];
 

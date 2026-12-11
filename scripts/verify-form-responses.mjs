@@ -86,11 +86,15 @@ for (const name of selected) {
         await note.fill('Fictional note before Escape');
         await page.keyboard.press('Escape');
         await expect(capture).toBeHidden();
+        // Let the destination finish reading its page footer before leaving it.
+        await page.waitForLoadState('networkidle');
         await page.goto(base + '/capture');
         await expect(note).toHaveValue('Fictional note before Escape');
         await note.fill('');
         await capture.getByRole('button', { name: 'Close capture' }).click();
         await expect(capture).toBeHidden();
+        // Let the destination finish reading its page footer before leaving it.
+        await page.waitForLoadState('networkidle');
         await page.goto(base + '/crm/money');
         await page.getByRole('tab', { name: 'Razorpay evidence' }).click();
         await expect(page.getByText('Totals for all matching records')).toBeVisible();

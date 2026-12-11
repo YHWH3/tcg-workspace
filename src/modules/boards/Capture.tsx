@@ -711,7 +711,7 @@ export function CapturePage() {
             onClick={() => setShowPicker(true)}
             className={cn(
               'flex min-w-0 flex-1 items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm',
-              ctx ? 'border-neutral-200 dark:border-neutral-700' : 'border-dashed border-neutral-300 text-neutral-500 dark:border-neutral-700',
+              ctx ? 'border-neutral-200 dark:border-neutral-700' : 'border-dashed border-neutral-300 text-neutral-600 dark:border-neutral-700 dark:text-neutral-300',
             )}
           >
             <MapPin size={14} className="shrink-0 text-neutral-400" />
@@ -749,7 +749,7 @@ export function CapturePage() {
         )}
 
         {/* kind chips */}
-        <div className="mb-3 flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Capture kind">
+        <div className="mb-3 flex flex-wrap gap-1.5 pb-0.5" role="group" aria-label="Capture kind">
           {actions.map((k) => {
             const Icon = KIND_ICONS[k];
             const active = kind === k;
@@ -759,7 +759,7 @@ export function CapturePage() {
                 onClick={() => setKind(k)}
                 aria-pressed={active}
                 className={cn(
-                  'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                  'flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
                   active
                     ? 'border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900'
                     : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300',
