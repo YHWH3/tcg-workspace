@@ -1346,6 +1346,7 @@ function BookingsPage({ status }: { status: CrmStatus }) {
       {/* Booking Detail / Participants / Attendance / Restricted Screening Dialog */}
       {(selectedBookingId || (requestedBookingId && selectedEditionId && !editionDetail && !error && !isOffline)) && (
         <AdaptiveDialog
+          fullHeight
           title={
             bookingDetail
               ? `Booking · ${bookingDetail.booking.bookerName ?? bookingDetail.booking.bookerPersonId}`
@@ -1360,7 +1361,7 @@ function BookingsPage({ status }: { status: CrmStatus }) {
             }
           }}
         >
-          <div data-app="crm" className="min-h-[min(78dvh,42rem)] space-y-4 p-1 text-xs">
+          <div data-app="crm" className="space-y-4 p-1 text-xs">
             {error && <p role="alert" className="text-[var(--crm-err-text)]">{error}</p>}
             {isOffline ? (
               <p role="status">Reconnect to view this booking.</p>
@@ -1391,15 +1392,6 @@ function BookingsPage({ status }: { status: CrmStatus }) {
                     </Link>
                   )}
                 </div>
-
-                {bookingDetail.canReadMoney && (
-                  <ObjectPaymentLinks
-                    status={status}
-                    objectType="booking"
-                    objectId={bookingDetail.booking.id}
-                    currency={bookingDetail.booking.currency}
-                  />
-                )}
 
                 {bookingDetail.booking.effectiveState === 'paid_without_seat' && (
                   <div
@@ -1809,6 +1801,16 @@ function BookingsPage({ status }: { status: CrmStatus }) {
                       </div>
                     )}
                   </div>
+                )}
+
+                {bookingDetail.canReadMoney && (
+                  <ObjectPaymentLinks
+                    key={bookingDetail.booking.id}
+                    status={status}
+                    objectType="booking"
+                    objectId={bookingDetail.booking.id}
+                    currency={bookingDetail.booking.currency}
+                  />
                 )}
               </>
             )}

@@ -448,7 +448,7 @@ export function Dialog({ children, onClose, title, guard }: OverlayProps) {
 }
 
 /** Dialog on medium/expanded, bottom sheet on compact — same mounted children. */
-export function AdaptiveDialog({ children, onClose, title, guard }: OverlayProps) {
+export function AdaptiveDialog({ children, onClose, title, guard, fullHeight = false }: OverlayProps & { fullHeight?: boolean }) {
   const compact = useIsMobile();
   const titleId = useId();
   return (
@@ -462,6 +462,7 @@ export function AdaptiveDialog({ children, onClose, title, guard }: OverlayProps
       <div
         className={cn(
           'flex min-h-0 flex-col border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-neutral-900',
+          compact && fullHeight && 'h-[92%]',
           compact ? 'anim-slide-bottom max-h-[92%] w-full rounded-t-2xl border-t pb-safe' : 'anim-slide-up max-h-full w-full max-w-md rounded-2xl border p-5',
         )}
       >
