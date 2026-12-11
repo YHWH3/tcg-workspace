@@ -65,6 +65,19 @@ const routes = (c: Client) => c.messages.filter(m => m.t === 'presence').flatMap
 const lastPresence = (c: Client) => [...c.messages].reverse().find(m => m.t === 'presence')?.users ?? [];
 
 describe('live presence on the real Worker and LiveRoom (actual runtime)', () => {
+  it('refuses public HTTP before OAuth initialization and retains HTTPS resource discovery', async () => {
+    for (const method of ['GET', 'POST']) {
+      const res = await mf.dispatchFetch('http://workspace.example/api/unknown', { method });
+      expect(res.status).toBe(400);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(res.headers.get('Location')).toBeNull();
+      expect(await res.json()).toEqual({ error: 'https_required' });
+    }
+    const metadata = await mf.dispatchFetch('https://workspace.example/.well-known/oauth-protected-resource/mcp');
+    expect(metadata.status).toBe(200);
+    expect(await metadata.json()).toMatchObject({ resource: 'https://workspace.example/mcp' });
+  });
+
   it('permissions disabled: routes are shared exactly as before (Phase 0–4)', async () => {
     const alice = await connect('alice'), bob = await connect('bob');
     bob.send({ t: 'here', path: '/pages/plan' }); await settle();

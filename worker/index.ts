@@ -149,11 +149,17 @@ registerAuthorize(app);
  * app (SPA assets, `/api/*`, and our `/oauth/authorize` page).
  */
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    // Reject public plaintext requests before constructing OAuth metadata.
+    // Never redirect a request carrying credentials or a submission body.
+    const { origin: base, protocol, hostname } = new URL(request.url);
+    const loopback = hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname);
+    if (protocol !== 'https:' && !(protocol === 'http:' && loopback)) {
+      return Response.json({ error: 'https_required' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+    }
     env=withWorkspaceContext(withD1Budget(env));
     // The protected-resource URL must equal this request's origin or token
     // audience validation fails — derive it per request (no var needed).
-    const base = new URL(request.url).origin;
     return new OAuthProvider<Env>({
       apiRoute: '/mcp',
       apiHandler: mcpApiHandler,
