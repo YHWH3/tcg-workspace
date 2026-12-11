@@ -1,7 +1,7 @@
 # TCG Workspace & CRM — Production Release & Operational Runbook
 
 **Status:** Internal production operation (owner-only pilot per revised A-33)  
-**Effective date:** 4 December 2026  
+**Effective date:** 12 December 2026
 **Companion registers:** [Integration coverage](../integrations/coverage.md) · [CRM progress](../crm/PROGRESS.md) · [Decision ledger](../crm/01-DECISIONS.md) · [Rebirth runbook](../integrations/rebirth-bookings-runbook.md) · [End-user guide](../guides/tcg-workspace-crm-user-guide.md)
 
 ---
@@ -12,13 +12,13 @@
 
 | Service | Cloudflare Account | Live URL | Active Version ID | Git Commit | Cron Triggers |
 |---|---|---|---|---|---|
-| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `5c7ffb08-8a92-48ac-9a44-ec2ac939607f` (deployed 7 Dec 2026, commit 6a9dcf2: CRM phantom-state fix and MCP coverage; rollback `82b9c1e1-574a-47cf-a37d-ecb237507d3a`. Incident: a plain `wrangler deploy` at 20:12 UTC on 6 Dec produced `20393ef2` without the production vars and switched the CRM off for minutes, then was rolled back. Previous: deployed 6 Dec 2026, code-only: Admin Center website-intake health; rollback target `23916760-d5c2-45f5-8a1f-753411aae42a`, guided course + migration `0064`) | `YHWH3/tcg-workspace` `feature/guided-course` @ `38ddb43` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
+| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `3781c178-aa30-43bc-911e-c93e57248dc4` at 100% on 12 December 2026. Previous version `4a26f441-96bf-4254-b67d-09e97b918817`, pre-release version `5c7ffb08-8a92-48ac-9a44-ec2ac939607f`. Preserve production variables on every deployment. | `YHWH3/tcg-workspace` main @ `de1397f` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
 | **Rebirth Bookings (`tcg-booking-live`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://bookings.thecommonground.living` | `fb56132a-b83d-43e7-a5da-9c7253aad288` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (payment, untouched) · `1-59/2 * * * *` (Workspace sync) |
 | **Website Form Relay & Patrons (`tcg-form-relay`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://tcg-form-relay.thecommongroundindia.workers.dev` | `703ba52b-8416-4f9c-acd9-c66a13e182b8` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (durable delivery retry sweep) |
 
 ### Production Storage & State
 
-- **Workspace D1 (`workspace-db`):** `59b10ca8-3018-4e26-aa42-c9eeeb2fccc6` — migrations `0001–0064` applied (`64` immutable hashes verified by `npm run release:preflight`, including `0064_guide_progress.sql` for server-only guided-course progress and `0063_admin_center.sql` for TCG Admin Center, password policy, optional TOTP MFA, groups, and sensitive-action re-authentication). Preserves all `219` pre-cutover Workspace records plus the TCG Operating Pack (`20` canonical databases, `778` total records), canonical Event `ev_rebirth_2026_27`, `9` canonical People, `9` verified `crm_endpoints`, `8` recovered pre-cutover website enquiries (`1` archived verification record `verify-live-20261204-01`), `67` Zoho-synced conversations (`79` messages), and `0` `crm_ledger_entries`.
+- **Workspace D1 (`workspace-db`)** — `59b10ca8-3018-4e26-aa42-c9eeeb2fccc6`. Migrations 0001–0065 applied. On 12 December the pre/post comparison retained all 828 records, 12 imported bookings, 33 attendees, 5 Rebirth payments, 92 messages, 78 conversations and zero native ledger entries. The 10 merchant observations matched the replayed recovery copy, including the guarded correction of one EUR payment. No Rebirth financial record was changed.
 - **Workspace KV (`OAUTH_KV`):** `93e1cd3d50204666baeb2dbfb62189dc` — holds OAuth 2.1/MCP grants (preserving owner `Claude` grant `wBDz6HEHd-3bQFBb`) and the stateless 50-minute Zoho Mail OAuth access-token cache (`zoho_tok:in:*`).
 - **Workspace Durable Object (`LIVE`):** `LiveRoom` (presence and instant sync).
 - **Rebirth D1 (`tcg-bookings-live`):** `9e06d5d2-05aa-4fcd-8955-584b4cb69ef7` — scoped migrations `0011–0012`.
@@ -56,7 +56,7 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
    - Displays `healthState` badge (`Connected` / `Degraded` / `Error` / `Disconnected`), `Mode: Production`, `Secret: CRM_ZOHO_MAIL_OAUTH (bound)`, `Poll cursor`, `Last poll` timestamp (updates every 15 minutes via Cloudflare Cron), and `Last error` in red if an OAuth refresh, rate limit, or API call fails.
    - 50-minute `OAUTH_KV` access-token caching refreshes automatically on expiry and evicts cached tokens on HTTP `401`/`403` so auth errors surface immediately.
 2. **Rebirth Synchronisation (`/crm/bookings/external`):**
-   - Displays `Connection` state (`Receiving · Live`), `last update` timestamp, mapped Event (`rebirth-2026-27 · Workspace event: Rebirth 2026–27`), capacity (`2 / 50`), and quarantine count (backed by `crm_ext_sources` and `crm_ext_quarantine`).
+   - Displays `Connection` state (`Receiving · Live`), `last update` timestamp, mapped Event (`rebirth-2026-27 · Workspace event: Rebirth 2026–27`), capacity and currently reserved places, and quarantine count (backed by `crm_ext_sources` and `crm_ext_quarantine`).
    - Source-side health lives in `tcg-bookings-live.booking_sync_outbox` (`synced_revision < revision` or `last_error IS NOT NULL`).
 3. **Razorpay Observation-Only Webhook (`/crm/money` → `Razorpay evidence` → `Sync coverage` & MCP `crm_merchant_evidence_summary`):**
    - Displays `Signed merchant webhooks: Configured (push-only observation) · acc_U5IAPwIw2cJdKE`, `Applied`, `Duplicates skipped`, `Conflicting event IDs flagged` (`conflictCount` / `crm_merchant_webhook_conflicts`), `Last applied` timestamp + event name (or `No deliveries received yet`), and per-stream CSV scan checkpoints (`History starts`, `Scanned through`, `Last successful sync`, `Sync error`).
@@ -102,10 +102,20 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
 3. Once verified, remove `CRM_MERCHANT_WEBHOOK_PREVIOUS_SECRET`.
 4. To recover any missed delivery window or inspect Settlement Recon / Payment Page attribution, download Live Mode CSVs directly from Razorpay Dashboard → Reports (no email delivery) and upload via `/crm/money` → **Razorpay evidence** → **Import protected Razorpay CSV export**.
 
+The 12 December recovery set is under the protected local directory `.artifacts/production-readiness/forms-release-20261212.c8f117/`. Use `cutover-bookmark.json` for point-in-time reference and `cutover.sql` (SHA-256 `e64f0272ee448ada2c953869470fec234e30803018d770372beb9df36d36dee8`) with `cutover-schema.json` for the pre-0065 rehearsal. Never import a rehearsal over a live database.
+
+### Recovery with full-text search enabled
+
+Create a fresh D1 Time Travel bookmark before cutover. Full SQL export of this database fails with virtual tables. Preserve the live index. Export every ordinary application table together using a scoped remote export. Save the corresponding schema (indexes, views, triggers, virtual table definition and sequence high-water marks) in the same protected location. Keep customer data and credentials out of Git and logs.
+
+Restore to a disposable database, rebuild the index from `search_documents` using the restored rowids, restore triggers and check foreign keys and integrity. For 0065, require one matching observation before the first repair, no further changes on replay and identical contents of other tables. On an already repaired database expect zero changes. Compare the protected result with actual production after migration.
+
 ### Safe Redeployment Rule
-- Never add production feature flags or secrets to `wrangler.jsonc` in Git (`npm run release:preflight` enforces `17/17` local safety invariants). Always generate an ephemeral `dist/workspace/wrangler.prod.json` from `dist/workspace/wrangler.json`, deploy with `--config`, and delete the temporary file immediately.
+- Never add production feature flags or secrets to `wrangler.jsonc` in Git (`npm run release:preflight` enforces `18/18` local safety invariants). Always generate an ephemeral `dist/workspace/wrangler.prod.json` from `dist/workspace/wrangler.json`, deploy with `--config`, and delete the temporary file immediately.
 
 ---
+
+Prefer a version upload with retained variables. Compare the candidate bindings against the prior active version, including exact database and KV targets, plain variables and secret names. Check the schedule separately. Route traffic only after these checks pass. Confirm the active version, feature availability and anonymous denials afterwards. Roll back code to the previous verified version if needed. Leave the corrected observation intact during a code rollback.
 
 ## 5. Routine Maintenance Requirements
 
@@ -118,8 +128,8 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
 
 ## 6. Known Limitations & Intentionally Deferred Scope
 
-- **Zoho Mail Inbox history is PARTIAL, not full-mailbox:** Synced Inbox history covers the **64 most recent Inbox messages** (`12 Oct 2026` – `04 Dec 2026`, including all `8/8` genuine pre-cutover `forms@thecommonground.living` website enquiries) out of `1,323+` unread/older mailbox items. **Sent history is complete** (`15/15` messages back to `3 May 2025`). Ongoing new Inbox and Sent emails sync automatically every 15 minutes.
-- **Razorpay Live Mode webhook is push-only observation from activation onward:** Configured and armed since `04 Dec 2026 00:55:19 IST` with **`0` deliveries received yet** (no genuine live financial event has occurred since activation; zero synthetic transactions manufactured). Webhooks do **not** backfill prior history, do **not** supply Settlement Recon line items or Payment Page item attribution, and do **not** confirm bank cash receipts.
+- **Zoho Mail** — Inbox history before 12 October is incomplete. At the 12 December cutover, 75 incoming and 15 outgoing messages had processed Zoho evidence. Do not count every CRM message as an imported email. See the live mailbox and poll state in Admin Center.
+- **Razorpay** — 15 signed deliveries applied at cutover. Three settlements lacked explicit currencies and settlement detail linking payments. Obtain protected settlement and reconciliation exports before matching to bank evidence. Historical exports are snapshots. Native collection remains off.
 - **Canara Bank statement reconciliation:** Intentionally deferred by owner (stateless owner-only preview `POST /api/crm/read/bank-reconciliation/preview` preserved for future use alongside accountant guidance under O-10).
 - **CRM-native live payment creation:** Disabled (`CRM_PAYMENT_TRANSPORT` unset under O-32; accepted Test Mode rehearsal `4bcb894` preserved).
 - **Patron public checkout:** Disabled (`GATHERING_CHECKOUT=off`; checkout secrets intentionally unbound).

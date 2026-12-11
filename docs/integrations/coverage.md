@@ -1,6 +1,18 @@
 # TCG integration coverage
 
-Updated 4 December 2026. Workspace is the shared operational hub. Each source remains authoritative for its own records. The pilot uses existing internal access, CRM capability checks and record-level read gates where enabled. Financial evidence is tracked in original currencies. Provider settlements and verified bank receipts are independent evidence. See [Production Release & Operational Runbook](../releases/production-operational-runbook.md) for deployment inventory, health checks, recovery procedures, maintenance, and explicit limitations.
+Updated 12 December 2026. Workspace is the shared operational hub. Each source remains authoritative for its own records. The pilot uses existing internal access, CRM capability checks and record-level read gates where enabled. Financial evidence is tracked in original currencies. Provider settlements and verified bank receipts are independent evidence. See [Production Release & Operational Runbook](../releases/production-operational-runbook.md) for deployment inventory, health checks, recovery procedures, maintenance, and explicit limitations.
+
+## Production verification on 12 December 2026
+
+Production Worker `3781c178-aa30-43bc-911e-c93e57248dc4`, executable `de1397f`, D1 through 0065. Use this update over the historical snapshots below. Counts describe received records at cutover.
+
+| Source and authority | Verified visibility and freshness | Permissions and gaps |
+|---|---|---|
+| Website relay and Workspace forms | Workspace → Forms showed 11 active responses (3 direct, 8 recovered through Zoho), 1 archived and no deleted records. Four accepted relay deliveries. Six Workspace form definitions, no published tokens or accepted native receipts. | Synced readable records and answer blocks. Native receipt references also require edit rights to the form and destination. Existing Website tools retain their scopes. A new public submission was not made. |
+| Rebirth | Read-only API verified. Twelve bookings, 33 attendees, five payments retained. Home and People link to follow-up review. | Three confirmed leads lacked People links at cutover. Original currency reporting and finance gates apply. Rebirth retains all financial and capacity authority. |
+| Merchant evidence | Owner Money and summary verified. Seven attempts, five captures (INR 18,750 and EUR 37), 15 signed deliveries. Late authorization corrected using signed observations and the Rebirth capture. | Three settlements without currency or payment associations. Protected exports needed. No verified bank cash, complete historical feed or native payment activation inferred. Owner-only aggregate MCP tool. |
+| Zoho Mail | Scheduled Inbox and Sent poll succeeded at 02:45:04 IST with per-folder cursors. 92 messages in 78 threads. Inbox and Home link to Needs reply. | Read-only mailbox, earlier Inbox partial. Existing conversation permissions. No outbound channel enabled. |
+| Patron, bank and AI | Patron receiver armed, no live applications observed. Bank reconciliation deferred. MCP discovery and anonymous refusal verified. | No checkout, no paid inference, no new connector grant or financial authority. Existing MCP grants and human approval rules remain in effect. |
 
 ## Operational status summary (4 December 2026 — Final Production Handover)
 

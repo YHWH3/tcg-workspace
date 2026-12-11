@@ -2,7 +2,20 @@
 
 This file is the live engineering checkpoint for the TCG CRM project. The canonical decision ledger remains [`01-DECISIONS.md`](01-DECISIONS.md) (decisions are not duplicated here).
 
-## Current Snapshot
+## Production update — 12 December 2026
+
+Main and `codex/crm-forms-reliability` published executable `de1397f` at 100% on Workspace Worker `3781c178-aa30-43bc-911e-c93e57248dc4`. See [current integration evidence](../integrations/coverage.md) and [recovery instructions](../releases/production-operational-runbook.md). No changes to live website Workers, provider credentials, membership grants or financial authority.
+
+- `4bac15d` added Workspace Forms, Admin live counts, merchant evidence safeguards and 0065, mailbox recovery, conversation triage, booking and screening fixes, grouped creation and Rebirth follow-ups. `6b30a47` rejects public HTTP before OAuth initialization following the 11 December Worker exceptions. `eb7df29` and `d44cc8a` restored Quick Capture dismissal, drafts and contrast. `829f5b3` stabilised booking selection and measured the visible dialog.
+- Local integrated tests passed 412/412 across 62 files, Worker runtime 7/7, field mode 5/5, release self-tests 14/14 and preflight 18/18. Type check and build passed. The first integrated test process was interrupted before reporting. The rerun included two 1,000-submission fixtures. Recovery copy restored 129 ordinary tables, 42 triggers and the derived search index. Repair changed one observation and zero on replay. Production matched the rehearsed result.
+- Browser checks included nine Forms layout/engine combinations and six booking deep links. Initial checks exposed an unstyled test profile, a missing dummy payment, Firefox profile isolation, Escape dismissal, dark contrast and a WebKit request interrupted on page exit. Retests used isolated local browsers, paired fixtures and a settled page before navigation. The 42-screen sweep and final 12 Forms/Capture screens had no automated findings. Physical devices and native screen-reader testing remain outstanding.
+- Signed-in production verification saw 11 active and one archived submission, all 11 reports returned, Money rendered and live CRM reads succeeded. Owner test session signed out. No individual stakeholder sign-in performed. API access without a session returned 401 for Forms, CRM status and MCP. Scheduled mail succeeded at 02:45 IST. No new hosted model invocation.
+
+- The first deployment (`829f5b3`) reached 100% before a booking-only follow-up. The last-seat test intermittently received stale instead of capacity exceeded despite one winner. `de1397f` routes projection conflicts through the authenticated hold recovery check, rechecks linked records and asserts exactly one unreleased allocation. Four consecutive runs passed, followed by 37 command, booking and simulated native payment tests. `2912427` stabilised the mobile sheet and placed asynchronous payment controls after booking actions. Six booking navigation checks passed. No schema, provider or mail changes in the follow-up.
+
+- The navigation run on the initial UI reported six Chromium phone shifts and three WebKit redraws across 130 transitions. The follow-up recorded 30 Chromium phone and 65 WebKit phone/desktop transitions with zero over budget, including reply isolation. These are separate runs. The final signed-in production smoke repeated the Forms, Money, reports and protected API checks successfully. Protected local evidence resides in `.artifacts/production-readiness/forms-release-20261212.c8f117/`.
+
+## Historical snapshot before this release
 
 | Item | Value |
 |---|---|
