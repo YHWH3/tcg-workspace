@@ -20,6 +20,7 @@ const sources = {
   native: 'CRM native',
   rebirth: 'Rebirth',
   patron: 'Patron',
+  settlement: 'Provider settlement',
   unmatched: 'Unmatched · needs review',
   conflict: 'Conflicting matches · needs review',
 } satisfies Record<NonNullable<MerchantEvidenceFilter['source']>, string>;
@@ -103,11 +104,19 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
         parts.push(`${res.paymentPagesAttributed} payment page matches (${res.paymentPagesUnresolved} blank-ID rows preserved unresolved)`);
       }
       if (res.paymentLinksImported) parts.push(`${res.paymentLinksImported} payment links`);
-      setImportStatus(
-        parts.length
-          ? `Imported ${parts.join(', ')} with PII stripped and zero CRM ledger writes.`
-          : 'Import completed with zero new rows (PII stripped; zero CRM ledger writes).',
-      );
+      const skipped = [
+        ['payments', res.paymentsSkipped],
+        ['refunds', res.refundsSkipped],
+        ['settlements', res.settlementsSkipped],
+        ['settlement matches', res.settlementReconSkipped],
+        ['disputes', res.disputesSkipped],
+        ['payment page rows', res.paymentPagesSkipped],
+        ['payment links', res.paymentLinksSkipped],
+      ].filter(([, count]) => count).map(([kind, count]) => `${count} ${kind}`);
+      setImportStatus(parts.length ? `Processed ${parts.join(', ')}.` : 'No usable rows found.');
+      if (skipped.length) {
+        setImportError(`Skipped ${skipped.join(', ')}. Review the source files for missing currencies, IDs or invalid amounts.`);
+      }
       form.reset();
       setRequest((previous) => ({ filters: previous.filters, cursors: [undefined] }));
     } catch (error) {
@@ -158,6 +167,7 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
     const filters = MerchantEvidenceFilterSchema.parse({
       kind: form.get('stream') || undefined,
       source: form.get('source') || undefined,
+      review: form.get('review') || undefined,
       currency: String(form.get('currency') ?? '').trim().toUpperCase() || undefined,
     });
     setRequest({ filters, cursors: [undefined] });
@@ -177,6 +187,10 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
         )}
         <p className="break-all">{row.id}</p>
         {row.paymentId && row.paymentId !== row.id && <p className="break-all">Payment {row.paymentId}</p>}
+        {row.kind === 'settlement' && (
+          <p>{row.linkedTransactionCount ? `${row.linkedTransactionCount} linked transactions` : 'Transaction references missing'}</p>
+        )}
+        {row.paymentCaptured && !row.settlementMatches?.length && <p>Settlement link pending</p>}
         {row.reference && <p className="break-all">Reference {row.reference}</p>}
         {row.settlementMatches?.map((id) => <p key={id} className="break-all">Provider settlement {id}</p>)}
         {(row.settlementMatches?.length ?? 0) > 1 && <p>Multiple provider settlements · needs review</p>}
@@ -246,7 +260,8 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
           </summary>
           <form onSubmit={handleExportImport} className="mt-3 space-y-3">
             <p className="text-[var(--crm-text-muted)]">
-              Upload one or more CSV reports downloaded directly from Razorpay Dashboard → Reports (without email delivery). Customer contact details, cards, notes, and custom form responses are stripped server-side; zero CRM ledger entries are written.
+              Choose Razorpay Dashboard CSV files. Imports preserve confirmed captures and exclude customer contact details.
+              A file provides a snapshot. It cannot verify continuous coverage of the period.
             </p>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {[
@@ -315,14 +330,17 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
                 <h4 className="font-semibold">{stream.kind === 'settlement_recon' ? 'Settlement reconciliation'
                   : stream.kind === 'payment_link' ? 'Payment links' : kinds[stream.kind]}</h4>
                 <dl>
-                  <dt className="text-[var(--crm-text-muted)]">History starts</dt>
+                  <dt className="text-[var(--crm-text-muted)]">Configured start</dt>
                   <dd>{stream.historyStart === null ? 'Not recorded' : <EvidenceTime value={stream.historyStart} />}</dd>
                   <dt className="text-[var(--crm-text-muted)]">Scanned through</dt>
                   <dd>{stream.completeThrough === null ? 'No completed range' : <EvidenceTime value={stream.completeThrough} />}</dd>
-                  <dt className="text-[var(--crm-text-muted)]">Last successful sync</dt>
+                  <dt className="text-[var(--crm-text-muted)]">{data.mode === 'live' ? 'Last successful import' : 'Last successful sync'}</dt>
                   <dd>{stream.lastSuccessAt === null ? 'No successful sync' : <EvidenceTime value={stream.lastSuccessAt} />}</dd>
                 </dl>
-                {stream.lastError && <p className="text-[var(--crm-warn-text)]">Sync error. Recent activity may be missing.</p>}
+                {stream.lastError && <p className="text-[var(--crm-warn-text)]">
+                  {stream.lastError === 'export_rows_skipped' ? 'Import incomplete. Check the skipped rows.'
+                    : stream.lastError === 'export_no_rows' ? 'The last file had no rows.' : 'Sync error. Recent activity may be missing.'}
+                </p>}
               </li>
             ))}
           </ul>
@@ -367,15 +385,66 @@ export function MerchantEvidencePanel({ compact, offline }: { compact: boolean; 
             {Object.entries(sources).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+        <label className="min-w-0 flex-[1_1_12rem] space-y-1">
+          <span className="font-medium">Reconciliation</span>
+          <select className="crm-select min-h-11" name="review">
+            <option value="">All records</option>
+            <option value="missing_settlement">Missing processed settlement</option>
+            <option value="unlinked_settlement">Settlement without transactions</option>
+            <option value="unknown_currency">Currency needs review</option>
+          </select>
+        </label>
         <button type="submit" className="crm-btn-secondary min-h-11" disabled={offline}>Apply filters</button>
       </form>
+
+      {data?.byKindAndCurrency?.length ? (
+        <section aria-labelledby="merchant-filtered-totals" className="crm-panel space-y-3 p-4 text-xs">
+          <h3 className="text-sm font-semibold" id="merchant-filtered-totals">Totals for all matching records</h3>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.byKindAndCurrency.map((group) => (
+              <div key={`${group.kind}:${group.currency}`} className="space-y-1">
+                <h4 className="font-semibold">
+                  {kinds[group.kind]} · {group.currency === 'XXX' ? 'Currency unavailable' : group.currency} ({group.count})
+                </h4>
+                {group.currency === 'XXX' ? (
+                  <p>Amount withheld until the currency is verified.</p>
+                ) : (
+                  <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1">
+                    {group.kind === 'payment' ? (
+                      <>
+                        <dt>Captured</dt><dd><EvidenceMoney amount={group.capturedMinor} currency={group.currency} /></dd>
+                        <dt>Authorised only</dt><dd><EvidenceMoney amount={group.authorizedMinor} currency={group.currency} /></dd>
+                        <dt>Pending or unknown</dt><dd><EvidenceMoney amount={group.pendingMinor} currency={group.currency} /></dd>
+                        <dt>Failed</dt><dd><EvidenceMoney amount={group.failedMinor} currency={group.currency} /></dd>
+                        <dt>All attempts</dt><dd><EvidenceMoney amount={group.attemptedMinor} currency={group.currency} /></dd>
+                      </>
+                    ) : group.kind === 'dispute' ? (
+                      <><dt>Disputed</dt><dd><EvidenceMoney amount={group.amountMinor} currency={group.currency} /></dd></>
+                    ) : (
+                      <><dt>Processed</dt><dd><EvidenceMoney amount={group.processedMinor} currency={group.currency} /></dd></>
+                    )}
+                  </dl>
+                )}
+                {group.missingSettlementCount > 0 && <p>{group.missingSettlementCount} without a processed settlement</p>}
+                {group.unlinkedSettlementCount > 0 && <p>{group.unlinkedSettlementCount} without transaction references</p>}
+              </div>
+            ))}
+          </div>
+          {data.feesByCurrency?.map((group) => (
+            <p key={`${group.kind}:${group.currency}`}>
+              {kinds[group.kind]} fees · <EvidenceMoney amount={group.feeMinor} currency={group.currency} />
+              {' · Tax '}<EvidenceMoney amount={group.taxMinor} currency={group.currency} />
+            </p>
+          ))}
+        </section>
+      ) : null}
 
       <p role="status" className="text-xs text-[var(--crm-text-muted)]">
         {offline && 'Razorpay evidence needs a connection.'}
         {loading && 'Loading Razorpay evidence…'}
         {latest?.error}
         {data && records.length > 0 && `Page ${page} · ${records.length} ${records.length === 1 ? 'record' : 'records'} shown`}
-        {data && records.length === 0 && (hasScannedHistory ? 'No provider records match these filters in the scanned history.' : 'No completed sync range for these filters.')}
+        {data && records.length === 0 && (hasScannedHistory ? 'No provider records match these filters in the scanned history.' : 'No matching evidence yet. Historical coverage is incomplete.')}
       </p>
 
       {records.length > 0 && (compact ? (

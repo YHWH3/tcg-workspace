@@ -20,6 +20,7 @@ export type ConversationState = (typeof CONVERSATION_STATES)[number];
 
 export const CONVERSATION_FILTERS = [
   'all',
+  'needs_reply',
   'unassigned',
   'mine',
   'unmatched',
@@ -271,6 +272,7 @@ export const ConversationsPageResponseSchema = z.object({
     snoozed: z.number().int().nonnegative(),
     closed: z.number().int().nonnegative(),
     notifications: z.number().int().nonnegative().optional(),
+    needs_reply: z.number().int().nonnegative().optional(),
   }).strict(),
   simulatedMode: z.boolean(),
   partial: z.boolean(),
@@ -291,6 +293,8 @@ export const ConversationDetailResponseSchema = z.object({
   staleFacts: z.array(CrmFactDtoSchema),
   approvedTemplates: z.array(CrmTemplateDtoSchema).optional(),
   channelAccountMode: z.enum(['simulated', 'production', 'disabled']).optional(),
+  readOnlyMailbox: z.boolean().optional(),
+  earlierMessages: z.boolean().optional(),
   canSend: z.boolean(),
   simulatedMode: z.boolean(),
 }).strict();

@@ -254,5 +254,9 @@
   {
     "name": "0064_guide_progress.sql",
     "sha256": "17aff8b0e7ea8b48dd6fba9dc1011cb921f4a4df901f97d6763e88b1e7336274"
+  },
+  {
+    "name": "0065_crm_merchant_capture_repair.sql",
+    "sha256": "29880a558f25efb9521278ed65a46fec6d56e8bb02ded346b02abcbcb531e81b"
   }
 ]

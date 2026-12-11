@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   ZOHO_ACCOUNTS_HOSTS,
   ZOHO_API_HOSTS,
@@ -7,6 +8,7 @@ import {
   parseRfcReferences,
   parseZohoPollCursor,
   type ZohoDataCenter,
+  type ZohoFolderCursor,
 } from '../../../shared/crm/channels';
 import { normalizeEmail } from '../../../shared/crm/identity';
 import type { Env } from '../../auth';
@@ -317,6 +319,30 @@ export interface SimulatedZohoPollItem {
   receivedAt?: number;
 }
 
+// Some Zoho accounts supply blank or zero secondary dates even alongside a
+// valid receivedTime. Choose the first usable timestamp, never the poll time.
+const ZohoMessageTime = z.union([z.string(), z.number()]).nullish().transform((value) => {
+  const timestamp = Number(value);
+  return Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : undefined;
+});
+const ZohoListSchema = z.object({
+  data: z.array(z.object({
+    messageId: z.string().min(1).max(160),
+    folderId: z.string().nullish(),
+    threadId: z.string().nullish(),
+    fromAddress: z.string().nullish(),
+    toAddress: z.string().nullish(),
+    subject: z.string().nullish(),
+    receivedTime: ZohoMessageTime,
+    sentDateInGMT: ZohoMessageTime,
+    headerMessageId: z.string().nullish(),
+    inReplyTo: z.string().nullish(),
+    references: z.union([z.string(), z.array(z.string())]).nullish(),
+  })).max(25),
+});
+const ZohoHeaderSchema = z.object({ data: z.object({ headerContent: z.string().min(1) }) });
+const ZohoContentSchema = z.object({ data: z.object({ content: z.string() }) });
+
 /**
  * Polls inbound emails for a Zoho Mail account using a durable cursor.
  * - Simulated accounts ingest `simulatedMessages` only in `WORKSPACE_ENV === 'local-test'`.
@@ -408,7 +434,6 @@ export async function pollZohoMailInbound(
 
   const cursorState = parseZohoPollCursor(opts.cursor);
   const isBackfill = typeof opts.backfillStart === 'number' && opts.backfillStart >= 1;
-  const pageLimit = Math.min(25, Math.max(1, opts.limit));
   const apiHost = ZOHO_API_HOSTS[dc];
   const ownEmail = normalizeEmail(config.fromAddress ?? account.external_id);
 
@@ -428,30 +453,35 @@ export async function pollZohoMailInbound(
     }
   }
 
-  interface ZohoListRow {
-    messageId?: string;
-    folderId?: string;
-    threadId?: string;
-    fromAddress?: string;
-    toAddress?: string;
-    subject?: string;
-    summary?: string;
-    receivedTime?: string | number;
-    sentDateInGMT?: string | number;
-    headerContent?: string;
-    headerMessageId?: string;
-    inReplyTo?: string;
-    references?: string;
-  }
-
-  const cursorTs = cursorState.watermarkTs;
-  const overlapWindowMs = 5 * 60_000;
-  let maxTs = cursorTs;
+  // Ten message details cost up to 20 external calls. Give each configured
+  // folder its own share and reserve headroom for OAuth and both list reads.
+  const pageLimit = Math.min(Math.floor(10 / folderPlans.length), Math.max(1, opts.limit));
+  const previous = cursorState.folders ?? {};
+  const folders = { ...previous };
+  const candidates: {
+    row: z.infer<typeof ZohoListSchema>['data'][number];
+    plan: FolderPlan;
+    recTs: number;
+  }[] = [];
+  let incomplete: Extract<AdapterPollOutcome, { ok: true }>['incomplete'];
   let anyFolderHasMore = false;
-  const candidates: Array<{ row: ZohoListRow; direction: 'inbound' | 'outbound'; folderId: string | undefined; recTs: number }> = [];
+  const failedFolders = new Set<FolderPlan['direction']>();
+  const rejectFolder = (plan: FolderPlan, detail: string) => {
+    failedFolders.add(plan.direction);
+    incomplete ??= { detail, errorClass: 'transient' };
+  };
+  const fallback: ZohoFolderCursor = {
+    watermarkTs: cursorState.watermarkTs,
+    offset: cursorState.offset,
+    highTs: cursorState.watermarkTs,
+  };
 
+  // A targeted Inbox poll must never advance Sent (or vice versa).
+  folders.inbound ??= fallback;
+  if (config.sentFolderId) folders.outbound ??= fallback;
   for (const plan of folderPlans) {
-    const startOffset = isBackfill ? opts.backfillStart! : 1;
+    const prior = previous[plan.direction] ?? fallback;
+    const startOffset = isBackfill ? opts.backfillStart! : prior.offset + 1;
     const qs = new URLSearchParams({
       start: String(startOffset),
       limit: String(pageLimit),
@@ -466,6 +496,7 @@ export async function pollZohoMailInbound(
     try {
       listRes = await fetchNoRedirect(fetchFn, listUrl.toString(), {
         method: 'GET',
+        signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
       });
     } catch {
@@ -484,22 +515,38 @@ export async function pollZohoMailInbound(
       return { ok: false, errorClass: 'transient', detail: `zoho_poll_http_${listRes.status}` };
     }
 
-    const json = (await listRes.json().catch(() => null)) as { data?: ZohoListRow[] } | null;
-    const rows = Array.isArray(json?.data) ? json!.data : [];
-    if (rows.length >= pageLimit) {
-      anyFolderHasMore = true;
+    const result = ZohoListSchema.safeParse(await listRes.json().catch(() => null));
+    if (!result.success || result.data.data.length > pageLimit) {
+      rejectFolder(plan, 'zoho_poll_invalid_list');
+      continue;
     }
-
-    for (const m of rows) {
-      if (!m.messageId) continue;
-      const recTs = Number(m.receivedTime ?? m.sentDateInGMT ?? opts.now) || opts.now;
-      if (!isBackfill && cursorTs > 0 && recTs < Math.max(0, cursorTs - overlapWindowMs)) continue;
-      candidates.push({
-        row: m,
-        direction: plan.direction,
-        folderId: m.folderId ? String(m.folderId) : plan.folderId,
-        recTs,
-      });
+    const rows = result.data.data;
+    const overlapMs = 5 * 60_000;
+    const floor = Math.max(0, prior.watermarkTs - overlapMs);
+    let highTs = prior.highTs;
+    let reachedBoundary = false;
+    for (const row of rows) {
+      const recTs = row.receivedTime ?? row.sentDateInGMT;
+      if (!recTs || (plan.folderId && row.folderId && row.folderId !== plan.folderId)) {
+        rejectFolder(plan, 'zoho_poll_invalid_message');
+        continue;
+      }
+      if (!isBackfill && recTs < floor) {
+        reachedBoundary = true;
+        continue;
+      }
+      highTs = Math.max(highTs, recTs);
+      candidates.push({ row, plan, recTs });
+    }
+    // A fresh account takes a bounded initial snapshot. Older history is a
+    // separate explicit backfill. A burst since the last cron must still drain.
+    const continueScan = rows.length === pageLimit && !reachedBoundary &&
+      (isBackfill || prior.watermarkTs > 0 || highTs >= opts.now - 15 * 60_000);
+    anyFolderHasMore ||= continueScan;
+    if (!isBackfill) {
+      folders[plan.direction] = continueScan
+        ? { watermarkTs: prior.watermarkTs || Math.max(0, opts.now - 15 * 60_000), highTs, offset: prior.offset + rows.length }
+        : { watermarkTs: highTs, highTs, offset: 0 };
     }
   }
 
@@ -508,75 +555,53 @@ export async function pollZohoMailInbound(
       ? await opts.filterSeen(candidates.map((c) => String(c.row.messageId)))
       : new Set<string>();
 
-  const maxDetailFetches = 12;
-  let detailFetches = 0;
   const events: AdapterInboundEvent[] = [];
 
   for (const item of candidates) {
-    const m = item.row;
-    const msgIdStr = String(m.messageId);
-    const isSeen = seenIds.has(msgIdStr);
+    const { row: m, plan } = item;
+    const msgIdStr = m.messageId;
+    if (seenIds.has(msgIdStr)) continue;
 
-    const fromNorm =
-      item.direction === 'outbound'
-        ? ownEmail ?? extractEmailAddress(m.fromAddress)
-        : extractEmailAddress(m.fromAddress);
-    const toNorm =
-      item.direction === 'outbound'
-        ? extractEmailAddress(m.toAddress, ownEmail)
-        : extractEmailAddress(m.toAddress) ?? ownEmail;
-
-    if (!fromNorm) continue;
-    if (item.direction === 'outbound' && !toNorm) continue;
-
-    if (!isBackfill && item.recTs > maxTs) {
-      maxTs = item.recTs;
-    }
-
-    // Skip expensive /content + /header HTTP calls for already-ingested messages,
-    // still emitting a lightweight event only when backfill isn't filtering them out (or skip cleanly).
-    if (isSeen) {
+    const fromNorm = plan.direction === 'outbound'
+      ? ownEmail ?? extractEmailAddress(m.fromAddress)
+      : extractEmailAddress(m.fromAddress);
+    const toNorm = plan.direction === 'outbound'
+      ? extractEmailAddress(m.toAddress, ownEmail)
+      : extractEmailAddress(m.toAddress) ?? ownEmail;
+    const folderId = m.folderId || plan.folderId;
+    if (!folderId || !fromNorm || (plan.direction === 'outbound' && !toNorm)) {
+      rejectFolder(plan, 'zoho_poll_incomplete_address_or_folder');
       continue;
     }
 
-    let headerContent = m.headerContent ?? '';
-    let bodyText = (m.summary ?? '').trim();
-
-    if (item.folderId && detailFetches < maxDetailFetches) {
-      detailFetches += 1;
-      const hdrUrl = assertAllowedEgressUrl(
-        `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/folders/${encodeURIComponent(item.folderId)}/messages/${encodeURIComponent(msgIdStr)}/header?raw=true`,
-        [apiHost],
-      );
-      const cntUrl = assertAllowedEgressUrl(
-        `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/folders/${encodeURIComponent(item.folderId)}/messages/${encodeURIComponent(msgIdStr)}/content`,
-        [apiHost],
-      );
-      const [hdrRes, cntRes] = await Promise.all([
-        fetchNoRedirect(fetchFn, hdrUrl.toString(), {
-          method: 'GET',
-          headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
-        }).catch(() => null),
-        fetchNoRedirect(fetchFn, cntUrl.toString(), {
-          method: 'GET',
-          headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
-        }).catch(() => null),
-      ]);
-      if (hdrRes && hdrRes.ok) {
-        const hdrJson = (await hdrRes.json().catch(() => null)) as { data?: { headerContent?: string } } | null;
-        if (hdrJson?.data?.headerContent) {
-          headerContent = hdrJson.data.headerContent;
-        }
+    // A summary is only a preview. Never durably deduplicate it as a complete
+    // message when the provider's content or threading headers are unavailable.
+    const path = `https://${apiHost}/api/accounts/${encodeURIComponent(config.zohoAccountId)}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(msgIdStr)}`;
+    const [hdrRes, cntRes] = await Promise.all(['header?raw=true', 'content'].map((suffix) =>
+      fetchNoRedirect(fetchFn, assertAllowedEgressUrl(`${path}/${suffix}`, [apiHost]).toString(), {
+        method: 'GET',
+        headers: { Authorization: `Zoho-oauthtoken ${tokenRes.token}` },
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null),
+    ));
+    if (!hdrRes?.ok || !cntRes?.ok) {
+      const statuses = [hdrRes?.status, cntRes?.status];
+      if (statuses.includes(401) || statuses.includes(403)) {
+        if (tokenRes.cacheKey && env.OAUTH_KV) await env.OAUTH_KV.delete(tokenRes.cacheKey);
+        return { ok: false, errorClass: 'auth', detail: 'zoho_detail_auth' };
       }
-      if (cntRes && cntRes.ok) {
-        const cntJson = (await cntRes.json().catch(() => null)) as { data?: { content?: string } } | null;
-        const stripped = stripZohoHtmlToText(cntJson?.data?.content);
-        if (stripped) {
-          bodyText = stripped;
-        }
-      }
+      if (statuses.includes(429)) return { ok: false, errorClass: 'rate_limited', detail: 'zoho_detail_rate_limited' };
+      rejectFolder(plan, 'zoho_detail_unavailable');
+      continue;
     }
-
+    const header = ZohoHeaderSchema.safeParse(await hdrRes.json().catch(() => null));
+    const content = ZohoContentSchema.safeParse(await cntRes.json().catch(() => null));
+    if (!header.success || !content.success) {
+      rejectFolder(plan, 'zoho_detail_invalid');
+      continue;
+    }
+    const headerContent = header.data.data.headerContent;
+    const bodyText = stripZohoHtmlToText(content.data.data.content);
     const rawHdrs = parseRawRfcHeaders(headerContent);
     const rfcId = rawHdrs.messageId ?? normalizeRfcMessageId(m.headerMessageId ?? `<${msgIdStr}@mail.zoho.${dc}>`);
     const inReplyTo = rawHdrs.inReplyTo ?? normalizeRfcMessageId(m.inReplyTo);
@@ -585,7 +610,7 @@ export async function pollZohoMailInbound(
 
     events.push({
       kind: 'message',
-      direction: item.direction,
+      direction: plan.direction,
       externalEventId: msgIdStr,
       channel: 'email',
       receivingAccountId: config.zohoAccountId,
@@ -600,8 +625,8 @@ export async function pollZohoMailInbound(
       receivedAt: item.recTs,
       rawHashInput: {
         messageId: msgIdStr,
-        folderId: item.folderId ?? null,
-        direction: item.direction,
+        folderId,
+        direction: plan.direction,
         receivedTime: item.recTs,
         rfcId,
       },
@@ -609,16 +634,20 @@ export async function pollZohoMailInbound(
   }
 
   events.sort((a, b) => (a.kind === 'message' ? a.receivedAt : 0) - (b.kind === 'message' ? b.receivedAt : 0));
-  const nextCursor = isBackfill
-    ? opts.cursor
-    : maxTs > 0
-      ? formatZohoPollCursor({ watermarkTs: maxTs, offset: 0 })
-      : opts.cursor;
+  if (incomplete && !events.length) return { ok: false, ...incomplete };
+  for (const direction of failedFolders) folders[direction] = previous[direction] ?? fallback;
 
+  const nextCursor = isBackfill ? opts.cursor : formatZohoPollCursor({
+    watermarkTs: Math.max(...Object.values(folders).map((folder) => folder.watermarkTs), 0),
+    offset: 0,
+    folders,
+  });
   return {
     ok: true,
     events,
     nextCursor,
-    more: anyFolderHasMore,
+    more: anyFolderHasMore || Boolean(incomplete),
+    pageSize: pageLimit,
+    incomplete,
   };
 }

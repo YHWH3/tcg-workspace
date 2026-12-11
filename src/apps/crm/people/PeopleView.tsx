@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AlertTriangle, CheckCircle2, Database, GitMerge, RefreshCw, Users } from 'lucide-react';
 import { CRM_PROJECTION, crmProjectionKey } from '../../../../shared/crm/projection';
 import type { DuplicateCandidateDto } from '../../../../shared/crm/identity';
 import type { CrmStatus } from '../../../../shared/crm/contracts';
 import { authStore } from '../../../core/auth';
+import { PERMISSION_PROTOCOL } from '../../../../shared/protocol';
+import { accessClientStore } from '../../../core/accessClient';
 import { hasCrmCapability } from '../../../core/crmStatus';
 import { useStore } from '../../../core/store';
 import { onlineStore } from '../../../core/sync/engine';
@@ -41,6 +43,9 @@ export function PeopleView({ status }: { status: CrmStatus }) {
   const isOffline = !useStore(onlineStore);
   const user = useStore(authStore).user;
   const canConfigure = hasCrmCapability(status, 'crm.configure');
+  const access = useStore(accessClientStore);
+  const canReviewUnlinked = canConfigure || (access.status === 'ready' && access.manifest?.userId === user?.id
+    && access.manifest?.protocol !== PERMISSION_PROTOCOL);
   const canMerge = hasCrmCapability(status, 'crm.merge');
   const isAdminOrOwner =
     status.owner ||
@@ -285,6 +290,12 @@ export function PeopleView({ status }: { status: CrmStatus }) {
               )}
             </div>
 
+            {status.externalBookings && canReviewUnlinked && (
+              <Link className="crm-btn-secondary !text-xs" to="/crm/bookings/external?environment=live&filter=unlinked">
+                <Users size={14} aria-hidden="true" />
+                Review unlinked Rebirth bookings
+              </Link>
+            )}
             {canMerge && records.length >= 2 && (
               <button
                 type="button"

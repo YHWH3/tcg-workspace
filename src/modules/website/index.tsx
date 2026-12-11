@@ -82,6 +82,7 @@ export function WebsitePage() {
               Forms and patron events from thecommonground.living. Every submission is also emailed to the team; here is where you work on them.
             </p>
           </div>
+          <Link to="/forms/responses" className={linkRow}>All form submissions <ArrowUpRight size={15} aria-hidden /></Link>
           <Link
             to={`/boards/${WEBSITE_INBOX_ID}`}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-neutral-900 px-3.5 text-sm font-medium text-white outline-none hover:bg-neutral-800 focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"

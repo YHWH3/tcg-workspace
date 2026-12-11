@@ -269,7 +269,7 @@ export default function AdminShell() {
           {!mobile && (
             <header className="flex h-12 shrink-0 items-center border-b border-neutral-200/80 px-5 text-[13px] dark:border-neutral-800">
               <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
-                <Link to="/admin" className="text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
+                <Link to="/admin" className="inline-flex min-h-8 items-center text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
                   Admin Center
                 </Link>
                 {currentNav && currentNav.path !== '' && (

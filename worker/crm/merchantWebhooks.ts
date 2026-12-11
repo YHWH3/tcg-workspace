@@ -1,3 +1,4 @@
+import { merchantObservationMerge } from './merchantMerge';
 import { Hono } from 'hono';
 import type { MerchantWebhookStatus } from '../../shared/crm/merchantEvidence';
 import type { Env } from '../auth';
@@ -556,48 +557,7 @@ crmMerchantWebhooksApi.post('/:mode', async (c) => {
           SELECT 1 FROM crm_merchant_webhook_events
           WHERE mode = ? AND event_key = ? AND attempt_id = ?
         )
-        ON CONFLICT(mode, kind, id) DO UPDATE SET
-          payment_id = COALESCE(excluded.payment_id, payment_id),
-          status = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.status, status)
-            ELSE status
-          END,
-          currency = CASE WHEN excluded.currency = 'XXX' THEN currency ELSE excluded.currency END,
-          amount_minor = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN excluded.amount_minor
-            ELSE amount_minor
-          END,
-          payment_captured = CASE
-            WHEN crm_merchant_evidence.payment_captured = 1 OR excluded.payment_captured = 1 THEN 1
-            ELSE COALESCE(excluded.payment_captured, crm_merchant_evidence.payment_captured)
-          END,
-          payment_refunded_minor = CASE
-            WHEN crm_merchant_evidence.payment_refunded_minor IS NULL THEN excluded.payment_refunded_minor
-            WHEN excluded.payment_refunded_minor IS NULL THEN crm_merchant_evidence.payment_refunded_minor
-            ELSE MAX(crm_merchant_evidence.payment_refunded_minor, excluded.payment_refunded_minor)
-          END,
-          fee_minor = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.fee_minor, fee_minor)
-            ELSE COALESCE(fee_minor, excluded.fee_minor)
-          END,
-          tax_minor = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.tax_minor, tax_minor)
-            ELSE COALESCE(tax_minor, excluded.tax_minor)
-          END,
-          fee_currency = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.fee_currency, fee_currency)
-            ELSE COALESCE(fee_currency, excluded.fee_currency)
-          END,
-          base_amount_minor = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.base_amount_minor, base_amount_minor)
-            ELSE COALESCE(base_amount_minor, excluded.base_amount_minor)
-          END,
-          base_currency = CASE
-            WHEN excluded.observed_at >= crm_merchant_evidence.observed_at THEN COALESCE(excluded.base_currency, base_currency)
-            ELSE COALESCE(base_currency, excluded.base_currency)
-          END,
-          reference = COALESCE(excluded.reference, reference),
-          observed_at = MAX(crm_merchant_evidence.observed_at, excluded.observed_at)`,
+        ${merchantObservationMerge('provider')}`,
       ).bind(
         mode,
         obs.kind,

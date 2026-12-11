@@ -214,6 +214,21 @@ const ids = (r: { json: Record<string, any> }) => (r.json.bookings as { external
 const BOOKING_SELECT_FRAGMENT = 'FROM crm_ext_bookings b';
 
 describe('P5A authorization: permissions ON (records restricted by Space membership)', () => {
+  it('counts only visible confirmed leads needing a person on Home', async () => {
+    await setup('on');
+    await fx!.db.prepare(`UPDATE crm_ext_bookings SET person_id = NULL, match_state = 'unmatched'
+      WHERE external_id IN ('RG-SECEV', 'RG-TEAM')`).run();
+    const coordinator = await crm('/read/rebirth-follow-ups', 'coord1');
+    expect(coordinator.json.sources).toMatchObject([{ confirmedWithoutPerson: 0 }]);
+    const before = await crm('/read/rebirth-follow-ups', 'cfg1');
+    expect(before.json.sources).toMatchObject([{ environment: 'live', confirmedWithoutPerson: 2 }]);
+    expect(before.json.limited).toBe(true);
+    await fx!.db.prepare(`UPDATE crm_ext_bookings SET match_state = 'manual_unlinked'
+      WHERE external_id = 'RG-TEAM'`).run();
+    const after = await crm('/read/rebirth-follow-ups', 'cfg1');
+    expect(after.json.sources).toMatchObject([{ confirmedWithoutPerson: 1 }]);
+  });
+
   it('shows only mapped readable Rebirth milestones and independently gates My Work and finance summaries', async () => {
     await setup('on');
     await fx!.db.batch([

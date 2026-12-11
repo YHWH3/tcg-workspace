@@ -19,7 +19,6 @@ import {
   canAdvanceMessageStatus,
   computeOutboxBackoffMs,
   evaluateChannelWindow,
-  formatZohoPollCursor,
   isOptOutMessageText,
   isProviderCompatibleWithChannel,
   isRetryableAdapterError,
@@ -27,7 +26,6 @@ import {
   normalizeMetaScopedId,
   normalizeRfcMessageId,
   parseRfcReferences,
-  parseZohoPollCursor,
   type AdapterErrorClass,
   type ChannelAccountConfig,
   type ChannelHealthState,
@@ -1607,22 +1605,15 @@ export async function pollCrmChannelAccount(
 
   const ingest = await ingestChannelInboundEvents(env, account, pollRes.events, now);
 
-  // NEVER advance the polling cursor beyond durably processed events,
-  // and NEVER overwrite the live cursor during bounded historical backfill!
-  let nextCursor = account.poll_cursor;
-  if (opts.backfillStart === undefined) {
-    if (ingest.budgetExhausted || ingest.unprocessedCount > 0) {
-      const prevWatermark = parseZohoPollCursor(account.poll_cursor).watermarkTs;
-      if (ingest.lastProcessedReceivedAt !== null && ingest.lastProcessedReceivedAt > prevWatermark) {
-        nextCursor = formatZohoPollCursor({ watermarkTs: ingest.lastProcessedReceivedAt, offset: 0 });
-      }
-    } else {
-      nextCursor = pollRes.nextCursor ?? account.poll_cursor;
-    }
-  }
-
-  const nextHealth: ChannelHealthState = ingest.budgetExhausted ? 'degraded' : 'connected';
-  const lastErr = ingest.budgetExhausted ? 'poll_processing_budget_partial' : null;
+  // A page checkpoint is safe only once every returned message is durable.
+  // Replay a partial page at its original offset. filterSeen skips committed rows.
+  const partialPage = ingest.budgetExhausted || ingest.unprocessedCount > 0;
+  const nextCursor = opts.backfillStart !== undefined || partialPage
+    ? account.poll_cursor
+    : pollRes.nextCursor ?? account.poll_cursor;
+  const hasMore = partialPage || pollRes.more;
+  const lastErr = pollRes.incomplete?.detail ?? (partialPage ? 'poll_processing_budget_partial' : null);
+  const nextHealth: ChannelHealthState = lastErr ? 'degraded' : 'connected';
   await env.DB
     .prepare(
       `UPDATE crm_channel_accounts
@@ -1642,9 +1633,10 @@ export async function pollCrmChannelAccount(
     optOutsRecorded: ingest.optOutsRecorded,
     cursor: nextCursor,
     healthState: nextHealth,
-    hasMore: pollRes.more,
-    nextBackfillStart:
-      opts.backfillStart !== undefined && pollRes.more ? opts.backfillStart + effectiveLimit : null,
+    hasMore,
+    nextBackfillStart: opts.backfillStart !== undefined && hasMore
+      ? opts.backfillStart + (partialPage || pollRes.incomplete ? 0 : pollRes.pageSize ?? effectiveLimit)
+      : null,
   };
 }
 

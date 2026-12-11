@@ -150,6 +150,9 @@ export function RecordPanel({
   const [tlLoading, setTlLoading] = useState(false);
   const [tlError, setTlError] = useState<string | null>(null);
   const [tlPartial, setTlPartial] = useState(false);
+  const [timelineKind, setTimelineKind] = useState('');
+  const timelineKinds = [...new Set(tlItems.map((item) => item.kind))];
+  const visibleTimeline = timelineKind ? tlItems.filter((item) => item.kind === timelineKind) : tlItems;
   const timelineGeneration = useRef(0);
 
   const loadTimeline = useCallback(async (cursor?: string) => {
@@ -160,6 +163,7 @@ export function RecordPanel({
       const res = await fetchTimeline(record.id, cursor);
       if (generation !== timelineGeneration.current) return;
       setTlItems((prev) => (cursor ? [...prev, ...res.items] : res.items));
+      if (!cursor) setTimelineKind('');
       setTlNext(res.next);
       setTlPartial(res.partial);
     } catch (err) {
@@ -170,6 +174,7 @@ export function RecordPanel({
   }, [record.id]);
 
   useEffect(() => {
+    setTimelineKind('');
     setTlItems([]);
     setTlNext(null);
     setTlError(null);
@@ -1005,6 +1010,20 @@ export function RecordPanel({
                   Offline: live server timeline entries are unavailable until reconnected.
                 </p>
               )}
+              {tlItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span>Activity type</span>
+                    <select value={timelineKind} onChange={(e) => setTimelineKind(e.target.value)} className="crm-select !w-auto min-h-11">
+                      <option value="">All types</option>
+                      {timelineKinds.map((kind) => (
+                        <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <span role="status" className="text-[var(--crm-text-muted)]">{visibleTimeline.length} of {tlItems.length} loaded</span>
+                </div>
+              )}
               {tlPartial && (
                 <p className="rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] px-3 py-2 text-[11px] text-[var(--crm-text-muted)]">
                   Showing bounded recent history (older or inaccessible items omitted).
@@ -1023,7 +1042,7 @@ export function RecordPanel({
                 </p>
               ) : (
                 <ul className="space-y-2">
-                  {tlItems.map((item) => (
+                  {visibleTimeline.map((item) => (
                     <li
                       key={item.id}
                       className="border-t border-[var(--crm-border)] pt-3 text-xs"
@@ -1052,9 +1071,14 @@ export function RecordPanel({
                           <span>Open in Workspace</span>
                         </Link>
                       )}
+                      {item.kind === 'conversation' && item.conversationId && (
+                        <Link to={`/crm/conversations/${encodeURIComponent(item.conversationId)}`} className="crm-link inline-flex min-h-11 items-center">Open conversation</Link>
+                      )}
                       {item.kind === 'booking' && (
                         <Link
-                          to="/crm/bookings"
+                          to={typeof item.meta?.editionId === 'string' && typeof item.meta.bookingId === 'string'
+                            ? `/crm/bookings/${encodeURIComponent(item.meta.editionId)}?booking=${encodeURIComponent(item.meta.bookingId)}`
+                            : '/crm/bookings'}
                           className="mt-1.5 inline-flex items-center gap-1 font-medium text-[var(--crm-primary)] hover:underline"
                         >
                           <span>Open in Bookings</span>

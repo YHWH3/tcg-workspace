@@ -2204,6 +2204,9 @@ function upsertScreeningCommand(): CommandDefinition<UpsertScreeningInput, { scr
         .bind(pt.id)
         .first<ScreeningRow>();
 
+      if (input.expectedRev !== undefined && (existing?.rev ?? 0) !== input.expectedRev) {
+        return { kind: 'refuse', error: 'stale' };
+      }
       const nextRow: ScreeningRow = {
         participant_id: pt.id,
         booking_id: pt.booking_id,

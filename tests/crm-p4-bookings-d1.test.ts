@@ -74,6 +74,35 @@ async function callCrm(path: string, actor: string, body?: unknown) {
 }
 
 describe('S6 Editions & Bookings (D1 transactional integrity)', () => {
+  it('prioritises exact booking links even when conversations would otherwise fill My Work', async () => {
+    await setupBookingsFixture();
+    const now = Date.now();
+    await fx!.db.batch([
+      fx!.db.prepare(`INSERT INTO crm_editions
+        (id, event_record_id, programme_slug, title, state, created_by, created_at, updated_at)
+        VALUES ('ed-1','ev_thw_nov','tribal-habitat-workshop','November','open','owner1',1,1),
+               ('ed-2','ev_thw_dec','tribal-habitat-workshop','December','open','owner1',1,1)`),
+      fx!.db.prepare(`INSERT INTO crm_bookings
+        (id, edition_id, booker_person_id, state, seats, hold_expires_at, created_by, created_at, updated_at)
+        VALUES ('bk-expiring','ed-2','p_alice','held',1,?,'owner1',1,1),
+               ('bk-paid','ed-1','p_bob','paid_without_seat',1,NULL,'owner1',1,1)`).bind(now + 3600_000),
+      fx!.db.prepare(`INSERT INTO crm_conversations
+        (id, channel, subject, assignee_id, last_message_at, last_inbound_at, created_at, updated_at)
+        SELECT 'conv-' || key, 'email', 'Booking question', CASE WHEN key < 25 THEN 'owner1' ELSE NULL END, ?, ?, ?, ?
+        FROM json_each(?)`).bind(now, now, now, now, JSON.stringify(Array(50).fill(0))),
+    ]);
+    const home = await callCrm('/read/home', 'owner1');
+    expect(home.json).toMatchObject({ partial: true });
+    expect(home.json.today).toHaveLength(25);
+    expect(home.json.shared).toHaveLength(25);
+    expect((home.json.today as unknown[])[0]).toMatchObject({ kind: 'hold_expiring', route: '/crm/bookings/ed-2?booking=bk-expiring' });
+    expect((home.json.shared as unknown[])[0]).toMatchObject({ kind: 'paid_without_seat', route: '/crm/bookings/ed-1?booking=bk-paid' });
+    const timeline = await callCrm('/read/timeline?subject=p_alice', 'owner1');
+    expect(timeline.json.items).toContainEqual(expect.objectContaining({
+      kind: 'booking', meta: { editionId: 'ed-2', bookingId: 'bk-expiring' },
+    }));
+  });
+
   it('enforces unconfigured policy fail-closed, concurrent final-seat safety, inline hold expiry, waitlist offer/accept, group placeholders, transfer, attendance, and restricted screening', async () => {
     await setupBookingsFixture();
 
@@ -225,6 +254,7 @@ describe('S6 Editions & Bookings (D1 transactional integrity)', () => {
       requestId: 's6_scr_upsert',
       input: {
         participantId: grpParticipants[0]!.id,
+        expectedRev: 0,
         answers: { 'Any mobility considerations?': 'Needs ground-floor room' },
         evidenceNote: 'Self-reported form',
       },
@@ -236,12 +266,20 @@ describe('S6 Editions & Bookings (D1 transactional integrity)', () => {
       input: { participantId: grpParticipants[0]!.id, state: 'cleared', reviewNote: 'Ground-floor room confirmed' },
     });
     expect(scrReview.json).toMatchObject({ ok: true, result: { screening: { state: 'cleared' } } });
+    for (const expectedRev of [0, 1]) {
+      const stale = await callCrm('/commands/screening.upsert', 'lead1', {
+        requestId: `s6_scr_stale_${expectedRev}`,
+        input: { participantId: grpParticipants[0]!.id, answers: { 'Dietary needs?': 'None' }, expectedRev },
+      });
+      expect(stale.json).toMatchObject({ ok: false, error: 'stale' });
+    }
 
     const coordScrRead = await callCrm(`/read/booking/${grpBookingId}/screening`, 'coord1');
     expect(coordScrRead.status).toBe(403);
     const leadScrRead = await callCrm(`/read/booking/${grpBookingId}/screening`, 'lead1');
     expect(leadScrRead.status).toBe(200);
     expect((leadScrRead.json.items as unknown[]).length).toBe(1);
+    expect(leadScrRead.json.items).toMatchObject([{ state: 'cleared', answers: { 'Any mobility considerations?': 'Needs ground-floor room' } }]);
 
     // Ordinary booking detail MUST NOT leak screening text
     const bkDetail = await callCrm(`/read/booking/${grpBookingId}`, 'coord1');

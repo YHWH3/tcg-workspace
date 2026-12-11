@@ -243,6 +243,11 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         unassignedConversations: counts.unassignedConversations,
         partial: outcome.body.partial,
         merchantEvidenceCoverage: coverage,
+        followUpLinks: {
+          awaitingReply: `${ctx.origin}/crm/conversations?filter=needs_reply`,
+          unassigned: `${ctx.origin}/crm/conversations?filter=unassigned`,
+          submissions: `${ctx.origin}/forms/responses`,
+        },
         url: `${ctx.origin}/crm`,
       });
     },
@@ -279,7 +284,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
   server.registerTool(
     'crm_merchant_evidence_summary',
     {
-      description: 'Owner-only read-only summary of Razorpay merchant-wide evidence in original currencies, grouped by kind, currency, and source attribution (CRM-native, Rebirth, Patron, Unmatched, Conflict), plus Payment Page and settlement counts. Never exposes customer PII and remains separate from CRM ledger entries and verified bank receipts.',
+      description: 'Owner-only Razorpay observations by original currency. Use capturedMinor for captured funds, attemptedMinor for all attempts, processedMinor for processed refunds or provider settlements, and feesByCurrency for costs. Includes attribution counts and settlement gaps. No bank receipt or net revenue inference. Never add payment-level refund totals to refund observations.',
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },

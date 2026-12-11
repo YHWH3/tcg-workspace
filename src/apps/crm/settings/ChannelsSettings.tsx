@@ -22,7 +22,7 @@ import type {
   TemplateCategory,
   ZohoDataCenter,
 } from '../../../../shared/crm/channels';
-import { TEMPLATE_CATEGORIES, ZOHO_DATA_CENTERS } from '../../../../shared/crm/channels';
+import { TEMPLATE_CATEGORIES, ZOHO_DATA_CENTERS, parseZohoPollCursor } from '../../../../shared/crm/channels';
 import type { CrmStatus } from '../../../../shared/crm/contracts';
 import { accessClientStore } from '../../../core/accessClient';
 import { authStore } from '../../../core/auth';
@@ -225,7 +225,9 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
       const res = await pollChannelAccountNow({ accountId: acc.id }, { requestId: generateCrmRequestId() });
       if (res.ok) {
         setNotice(
-          `Polled "${acc.label}": ${res.result.ingested} ingested, ${res.result.duplicatesSkipped} skipped.`,
+          res.result.leased
+            ? `${acc.label} · ${res.result.ingested} new messages · ${res.result.duplicatesSkipped} already synced.${res.result.hasMore ? ' More messages are queued for the next poll.' : ''}`
+            : `${acc.label} is already syncing.`,
         );
         await loadOverview();
       } else {
@@ -515,7 +517,9 @@ export function ChannelsSettings({ status }: { status: CrmStatus }) {
                     </p>
                     {acc.provider === 'email_zoho' && (
                       <p className="text-[var(--crm-text-muted)]">
-                        Poll cursor: <span className="crm-tabular">{acc.pollCursor ?? 'none'}</span>
+                        {Object.values(parseZohoPollCursor(acc.pollCursor).folders ?? {}).some((folder) => folder.offset > 0)
+                          ? 'Catching up on earlier messages'
+                          : acc.config.readOnly !== false && acc.mode === 'production' ? 'Read-only mail sync' : 'Mail sync'}
                         {acc.lastPollAt ? (
                           <>
                             {' '}· Last poll:{' '}

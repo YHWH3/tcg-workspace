@@ -682,6 +682,7 @@ export type RecordAttendanceInput = z.infer<typeof RecordAttendanceInputSchema>;
 
 export const UpsertScreeningInputSchema = z.object({
   participantId: z.string().min(1).max(64),
+  expectedRev: z.number().int().nonnegative().optional(),
   answers: z.record(z.string().min(1).max(120), z.string().max(1000)),
   evidenceNote: z.string().trim().max(1000).nullable().optional(),
   state: z.enum(['requested', 'received']).default('received'),

@@ -101,7 +101,14 @@ export type AdapterInboundEvent =
     };
 
 export type AdapterPollOutcome =
-  | { ok: true; events: AdapterInboundEvent[]; nextCursor: string | null; more: boolean }
+  | {
+      ok: true;
+      events: AdapterInboundEvent[];
+      nextCursor: string | null;
+      more: boolean;
+      pageSize?: number;
+      incomplete?: { errorClass: AdapterErrorClass; detail: string };
+    }
   | { ok: false; errorClass: AdapterErrorClass; detail: string };
 
 export function parseChannelAccountConfig(raw: string | null | undefined): ChannelAccountConfig {

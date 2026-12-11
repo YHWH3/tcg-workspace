@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currencyMinorExponent } from './operations';
 
 /**
  * Finance-authorised Canara Bank statement reconciliation helper (read-only preview).
@@ -65,7 +66,6 @@ export interface BankReconciliationPreview {
   note: string;
 }
 
-const ZERO_DECIMAL_CURRENCIES = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
 const UTR_CANDIDATE_RE = /\b(?:AXISCN|HDFCN|ICICN|SBIN|CNRB|YESB|RATN|UTIB|KKBK|IDFB|BARB|PUNB|UBIN|IOBA|BKID)[A-Z0-9]{6,22}\b|\b[A-Z]{4}[0-9A-Z]{8,22}\b/gi;
 
 function parseCsvLines(raw: string): { headers: string[]; rows: Record<string, string>[] } {
@@ -127,7 +127,7 @@ function parseMinor(raw: string | undefined, currency: string): number | null {
   if (!cleaned || cleaned === '-' || cleaned === '0' || cleaned === '0.00') return null;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
-  const decimals = ZERO_DECIMAL_CURRENCIES.has(currency) ? 0 : 2;
+  const decimals = currencyMinorExponent(currency);
   const whole = match[1]!;
   const frac = match[2] ?? '';
   if (frac.length > decimals && !/^0+$/.test(frac.slice(decimals))) return null;
@@ -280,7 +280,18 @@ export function reconcileBankCreditsWithSettlements(
     }
     const settlement = matchingSettlements[0]!;
     matchedSettlementIds.add(settlement.id);
-    const currencyMatches = settlement.currency === 'XXX' || settlement.currency === credit.currency;
+    if (settlement.currency === 'XXX' || settlement.status !== 'processed') {
+      counts.ambiguous += 1;
+      items.push({
+        outcome: 'ambiguous_match',
+        utr: key,
+        bankCredit: credit,
+        providerSettlement: settlement,
+        detail: 'Verify the settlement currency and processed status before matching this credit.',
+      });
+      continue;
+    }
+    const currencyMatches = settlement.currency === credit.currency;
     if (currencyMatches && settlement.amountMinor === credit.creditMinor) {
       counts.exactMatches += 1;
       items.push({
@@ -288,9 +299,7 @@ export function reconcileBankCreditsWithSettlements(
         utr: key,
         bankCredit: credit,
         providerSettlement: settlement,
-        detail: settlement.currency === 'XXX'
-          ? 'Exact UTR and minor-unit amount match (settlement currency unavailable in gateway payload; verify currency).'
-          : 'Exact UTR, currency, and booked credit amount match.',
+        detail: 'Exact UTR, currency, and booked credit amount match.',
       });
     } else {
       counts.mismatches += 1;

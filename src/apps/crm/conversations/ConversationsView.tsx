@@ -1,6 +1,6 @@
 import { channelLabel } from '../../../../shared/crm/channelLabel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   BellOff,
   Bot,
@@ -67,10 +67,23 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   const { peopleDb, tasks } = useCrmDatabases();
   const people = tasks.filter((t) => !t.deleted && peopleDb && t.boardId === peopleDb.id && !t.parentId);
 
-  const [filter, setFilter] = useState<ConversationFilter>('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = FILTER_ORDER.find((item) => item === searchParams.get('filter')) ?? 'all';
   const [listQuery, setListQuery] = useState('');
-  const [channelFilter, setChannelFilter] = useState<string>('');
-  const [listData, setListData] = useState<ConversationsPageResponse | null>(null);
+  const channelFilter = CONVERSATION_CHANNELS.find((item) => item === searchParams.get('channel')) ?? '';
+  const listKey = `${filter}/${channelFilter}`;
+  const [listResult, setListResult] = useState<{ key: string; data: ConversationsPageResponse } | null>(null);
+  const listData = listResult?.key === listKey ? listResult.data : null;
+  const [listError, setListError] = useState<string | null>(null);
+  const listGeneration = useRef(0);
+  const currentList = useRef(listKey);
+  currentList.current = listKey;
+  function updateFilter(key: 'filter' | 'channel', value: string) {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
   const [listLoading, setListLoading] = useState(false);
   const [loadedDetail, setDetail] = useState<ConversationDetailResponse | null>(null);
   // Only ever show the thread the URL names. While another thread is loading, the previous
@@ -133,18 +146,31 @@ export function ConversationsView(_props: { status: CrmStatus }) {
 
   const [linkPersonId, setLinkPersonId] = useState('');
 
-  const loadList = useCallback(async () => {
-    if (isOffline) return;
+  const loadList = useCallback(async (cursor?: string) => {
+    if (isOffline || currentList.current !== listKey) return;
+    const generation = ++listGeneration.current;
     setListLoading(true);
+    setListError(null);
     try {
-      const res = await fetchConversations({ filter, channel: channelFilter || undefined });
-      setListData(res);
+      const res = await fetchConversations({ filter, channel: channelFilter || undefined, cursor });
+      if (generation !== listGeneration.current) return;
+      setListResult((previous) => {
+        if (!cursor || previous?.key !== listKey) return { key: listKey, data: res };
+        const items = new Map(previous.data.items.map((item) => [item.id, item]));
+        for (const item of res.items) items.set(item.id, item);
+        return { key: listKey, data: {
+          ...res, items: [...items.values()], counts: previous.data.counts,
+          partial: previous.data.partial || res.partial,
+        } };
+      });
     } catch (err) {
-      setError(describeCommandError(err));
+      if (generation !== listGeneration.current) return;
+      setListResult(null);
+      setListError(describeCommandError(err));
     } finally {
-      setListLoading(false);
+      if (generation === listGeneration.current) setListLoading(false);
     }
-  }, [isOffline, filter, channelFilter]);
+  }, [isOffline, listKey, filter, channelFilter]);
 
   const loadDetail = useCallback(async () => {
     if (!conversationId || isOffline) {
@@ -175,6 +201,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
 
   useEffect(() => {
     void loadList();
+    return () => { listGeneration.current += 1; };
   }, [loadList]);
 
   useEffect(() => {
@@ -184,6 +211,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   const handleSendOrNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail || !draftText.trim() || busyAction || isOffline) return;
+    if (composerMode === 'reply' && !detail.canSend) return;
     setBusyAction(true);
     setError(null);
     setNotice(null);
@@ -448,7 +476,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
 
   const q = listQuery.trim().toLowerCase();
   const visibleItems = (listData?.items ?? []).filter(
-    (c) => !q || [c.subject, c.personName ?? '', c.preview ?? '', c.assigneeName ?? ''].some((v) => v.toLowerCase().includes(q)),
+    (c) => !q || [c.subject, c.personName ?? '', c.lastSender ?? '', c.preview ?? '', c.assigneeName ?? ''].some((v) => v.toLowerCase().includes(q)),
   );
 
   return (
@@ -493,7 +521,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 aria-label="Filter by channel"
                 className="crm-select !w-auto !text-xs"
                 value={channelFilter}
-                onChange={(e) => setChannelFilter(e.target.value)}
+                onChange={(e) => updateFilter('channel', e.target.value)}
               >
                 <option value="">All channels</option>
                 {CONVERSATION_CHANNELS.map((c) => (
@@ -509,7 +537,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 const count = listData?.counts[f];
                 const active = filter === f;
                 return (
-                  <button key={f} type="button" role="tab" aria-selected={active} onClick={() => setFilter(f)} className="crm-tab">
+                  <button key={f} type="button" role="tab" aria-selected={active} onClick={() => updateFilter('filter', f)} className="crm-tab">
                     {FILTER_LABELS[f]}
                     {count !== undefined && count > 0 && <span className="crm-count">{count}</span>}
                   </button>
@@ -519,6 +547,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
           </div>
 
           <div role="region" aria-label="Conversation threads" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            {listError && <p role="alert" className="p-4 text-xs text-[var(--crm-err-text)]">{listError}</p>}
             {filter === 'notifications' && (
               <p className="border-b border-[var(--crm-border)] px-4 py-2 text-xs text-[var(--crm-text-muted)]">
                 Automated mail (sign-in alerts, receipts, provider notices). Still open, never hidden; reassign or close as usual.
@@ -526,7 +555,9 @@ export function ConversationsView(_props: { status: CrmStatus }) {
             )}
             {/* `listLoading` starts false, so the first paint used to claim "Nothing here" before
                 the first fetch had even begun. No data and no verdict yet means loading. */}
-            {!listData && !isOffline && !error ? (
+            {!listData && isOffline ? (
+              <p role="status" className="p-4 text-xs">Connect to load conversations.</p>
+            ) : !listData && listError ? null : !listData ? (
               <div className="space-y-px p-2" aria-hidden="true">
                 {[0, 1, 2, 3].map((i) => (
                   <div key={i} className="crm-skeleton h-16 w-full" />
@@ -534,9 +565,9 @@ export function ConversationsView(_props: { status: CrmStatus }) {
               </div>
             ) : !visibleItems.length ? (
               <div className="px-6 py-12 text-center">
-                <p className="text-[13px] font-medium">{listQuery ? 'No matches' : 'Nothing here'}</p>
-                <p className="mt-1 text-xs text-[var(--crm-text-muted)]">
-                  {listQuery ? 'Try a different name or subject.' : 'No conversations in this bucket yet.'}
+                <p className="text-[13px] font-medium">
+                  {listData.next || listData.partial ? 'No matches in the loaded conversations' :
+                    listQuery ? 'No matches' : filter === 'needs_reply' ? 'No replies pending' : 'No conversations here'}
                 </p>
               </div>
             ) : (
@@ -548,7 +579,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                   return (
                     <li key={c.id}>
                       <Link
-                        to={`/crm/conversations/${c.id}`}
+                        to={{ pathname: `/crm/conversations/${c.id}`, search: searchParams.toString() }}
                         aria-current={active ? 'page' : undefined}
                         className={`relative flex gap-3 border-b border-[var(--crm-border)] px-4 py-3 transition-colors hover:bg-[var(--crm-surface-2)] ${
                           active ? 'bg-[var(--crm-surface-2)] before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-[var(--crm-text)]' : ''
@@ -580,6 +611,14 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                               <ChannelIcon channel={c.channel} />
                               {channelLabel(c.channel)}
                             </span>
+                            {filter === 'needs_reply' && c.lastInboundAt !== null && (
+                              <span className="crm-chip">
+                                <Clock size={11} aria-hidden="true" />
+                                <time dateTime={new Date(c.lastInboundAt).toISOString()}>
+                                  Waiting since {new Date(c.lastInboundAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                                </time>
+                              </span>
+                            )}
                             {c.triage === 'notification' && <span className="crm-chip" title={c.triageReason}>Automated</span>}
                             {c.triage === 'uncertain' && <span className="crm-chip" data-tone="warn" title={c.triageReason}>Check: may be automated</span>}
                             {!c.personId && c.triage !== 'notification' && <span className="crm-chip" data-tone="warn">Unmatched</span>}
@@ -599,6 +638,17 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                   );
                 })}
               </ul>
+            )}
+            {listData?.next && (
+              <button type="button" className="crm-btn-secondary m-3 min-h-11" disabled={listLoading || isOffline}
+                onClick={() => void loadList(listData.next ?? undefined)}>
+                {listLoading ? 'Loading…' : 'Load more conversations'}
+              </button>
+            )}
+            {listData?.partial && (
+              <p role="status" className="px-4 py-2 text-xs text-[var(--crm-text-muted)]">
+                Counts cover part of the conversation history.
+              </p>
             )}
           </div>
         </aside>
@@ -623,7 +673,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-5 py-3 text-xs">
                   <div className="flex min-w-0 items-center gap-2">
                     {isCompact && (
-                      <Link to="/crm/conversations" className="crm-btn-secondary !text-xs">
+                      <Link to={{ pathname: '/crm/conversations', search: searchParams.toString() }} className="crm-btn-secondary !text-xs">
                         Back
                       </Link>
                     )}
@@ -719,6 +769,7 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                   tabIndex={0}
                   className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5"
                 >
+                  {detail.earlierMessages && <p className="text-xs text-[var(--crm-text-muted)]">Showing the latest 200 messages.</p>}
                   {detail.messages.map((m) => {
                     const isNote = m.direction === 'note';
                     const isDraft = m.status === 'draft';
@@ -898,6 +949,9 @@ export function ConversationsView(_props: { status: CrmStatus }) {
                     </p>
                   )}
 
+                  {composerMode === 'reply' && detail.readOnlyMailbox && (
+                    <p className="text-xs text-[var(--crm-text-muted)]">Zoho Mail is read-only. Save a draft here or reply in Zoho Mail.</p>
+                  )}
                   {composerMode === 'reply' && detail.consentStatus === 'withdrawn' && (
                     <p className="flex items-center gap-1.5 text-xs text-[var(--crm-err-text)]">
                       <Lock size={13} aria-hidden="true" />
@@ -1103,9 +1157,10 @@ export function ConversationsView(_props: { status: CrmStatus }) {
   );
 }
 
-const FILTER_ORDER: ConversationFilter[] = ['all', 'mine', 'unassigned', 'unmatched', 'notifications', 'snoozed', 'closed'];
+const FILTER_ORDER: ConversationFilter[] = ['all', 'needs_reply', 'mine', 'unassigned', 'unmatched', 'notifications', 'snoozed', 'closed'];
 const FILTER_LABELS: Record<ConversationFilter, string> = {
   all: 'All',
+  needs_reply: 'Needs reply',
   mine: 'Mine',
   unassigned: 'Unassigned',
   unmatched: 'Unmatched',

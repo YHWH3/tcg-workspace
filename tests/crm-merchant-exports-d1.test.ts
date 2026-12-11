@@ -221,3 +221,41 @@ it('enforces owner-only protected CSV import for all 7 Razorpay report types and
     await ownerBridge.close();
   }
 });
+
+it('resolves missing currency before scaling and cannot regress financial evidence by re-uploading older files', async () => {
+  const { db } = fixture = await openAuditFixture([], {});
+  const opts = { historyStartSec: 1796000000, timeZoneOffsetMinutes: 330 };
+  const paymentsHeader = 'id,amount,currency,status,amount_refunded,captured,fee,tax,created_at\n';
+  const first = await importProtectedMerchantExport(db, 'live', {
+    ...opts, observedAt: 1796350000000,
+    paymentsCsv: paymentsHeader + 'pay_One,100,JPY,captured,50,1,,,1796310000',
+    refundsCsv: 'id,payment_id,amount,status,created_at\nrfnd_One,pay_One,50,processed,1796311000',
+  });
+  expect(first).toMatchObject({ paymentsImported: 1, refundsImported: 1 });
+  await importProtectedMerchantExport(db, 'live', {
+    ...opts, observedAt: 1796450000000,
+    paymentsCsv: paymentsHeader + 'pay_One,100,JPY,authorized,0,0,,,1796310000',
+    disputesCsv: 'id,payment_id,amount,status,created_at\ndisp_One,pay_One,60,open,1796311000',
+  });
+  expect(await db.prepare(`SELECT status, amount_minor, payment_captured, payment_refunded_minor, observed_at
+    FROM crm_merchant_evidence WHERE id = 'pay_One'`).first()).toEqual({
+    status: 'captured', amount_minor: 100, payment_captured: 1, payment_refunded_minor: 50, observed_at: 1796350000000,
+  });
+  expect(await db.prepare("SELECT currency, amount_minor FROM crm_merchant_evidence WHERE id='rfnd_One'").first())
+    .toEqual({ currency: 'JPY', amount_minor: 50 });
+  expect(await db.prepare("SELECT currency, amount_minor FROM crm_merchant_evidence WHERE id='disp_One'").first())
+    .toEqual({ currency: 'JPY', amount_minor: 60 });
+  const skipped = await importProtectedMerchantExport(db, 'live', {
+    ...opts, observedAt: 1796550000000,
+    refundsCsv: 'id,payment_id,amount,status,created_at\nrfnd_Unknown,pay_Unknown,50,processed,1796311000',
+  });
+  expect(skipped).toMatchObject({ refundsImported: 0, refundsSkipped: 1 });
+  expect(await db.prepare(`SELECT complete_through, last_success_at, last_error FROM crm_merchant_evidence_progress
+    WHERE mode='live' AND kind='refund' AND lane='history'`).first()).toEqual({
+    complete_through: null, last_success_at: 1796350000000, last_error: 'export_rows_skipped',
+  });
+  expect(parseExportAmountMinor('1.20', 'KWD')).toBe(1200);
+  expect(parseExportAmountMinor('1.23', 'XXX')).toBeNull();
+  expect(parseExportAmountMinor('7.00', 'ZZZ')).toBeNull();
+  expect(await db.prepare('SELECT COUNT(*) n FROM crm_ledger_entries').first('n')).toBe(0);
+});

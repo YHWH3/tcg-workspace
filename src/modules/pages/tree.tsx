@@ -60,12 +60,12 @@ export function PagesTree() {
             onClick={() => navigate(`/pages/${p.id}`)}
           >
             <button
-              className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-400 transition-transform hover:bg-neutral-200 dark:hover:bg-neutral-700', !kids.length && 'invisible', !isCollapsed && 'rotate-90')}
+              className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-400 transition-transform hover:bg-neutral-200 dark:hover:bg-neutral-700', !kids.length && 'invisible', !isCollapsed && 'rotate-90')}
               onClick={(e) => {
                 e.stopPropagation();
                 toggle(p.id);
               }}
-              aria-label="Toggle children"
+              aria-label={`Toggle children of ${p.title || 'Untitled'}`} aria-expanded={!isCollapsed}
             >
               <ChevronRight size={13} />
             </button>

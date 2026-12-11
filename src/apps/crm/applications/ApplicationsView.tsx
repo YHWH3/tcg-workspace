@@ -463,7 +463,8 @@ export function ApplicationsView({ status }: { status: CrmStatus }) {
           <div className="min-w-0">
             <h1 className="crm-h1">Applications</h1>
             <p className="mt-1 text-[13px] text-[var(--crm-text-muted)]">
-              Programme applications and enquiries received through the website.
+              Programme applications and enquiries received through the website.{' '}
+              <Link to="/forms/responses" className="underline underline-offset-2">View all form submissions</Link>
             </p>
           </div>
 

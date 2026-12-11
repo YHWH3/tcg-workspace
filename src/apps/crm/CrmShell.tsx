@@ -510,7 +510,7 @@ export default function CrmShell() {
           ) : (
             <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--crm-border)] bg-[var(--crm-surface)] px-5">
               <nav aria-label="Breadcrumb" data-tour="crm-breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
-                <Link to="/crm" className="text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]">CRM</Link>
+                <Link to="/crm" className="inline-flex min-h-8 items-center text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]">CRM</Link>
                 <span aria-hidden="true" className="text-[var(--crm-text-subtle)]">/</span>
                 <span aria-current="page" className="truncate font-medium">{routeLabel}</span>
               </nav>

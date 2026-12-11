@@ -31,6 +31,9 @@ import { pokeLive } from './sync';
 import { generateTemporaryPassword } from './totp';
 import { readSecretBinding } from './crm/adapters/types';
 import { websiteAuthority, websiteIntakeHealth } from './websiteAuthority';
+import { merchantWebhookConfigured } from './crm/merchantWebhooks';
+import { extBookingsEnabled } from './crm/externalBookings';
+import { isZohoProductionEnabled } from './crm/adapters/zohoMail';
 import { ingestConfigured } from './websiteIngest';
 
 type AdminCtx = Context<{
@@ -1730,56 +1733,58 @@ adminCenterApi.delete('/connected-apps/:grantId', async (c) => {
 
 adminCenterApi.get('/integrations', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const [zohoAcc, rebirthSrc, rebirthCount, quarantineCount, webIngestCount, webhookState, merchantPayments, zohoCounts, websiteGrant] = await Promise.all([
-    c.env.DB
-      .prepare(`SELECT id, external_id, mode, active, secret_name, health_state, poll_cursor, last_poll_at, last_error FROM crm_channel_accounts WHERE provider = 'email_zoho' LIMIT 1`)
-      .first<{
-        id: string;
-        external_id: string;
-        mode: string;
-        active: number;
-        secret_name: string | null;
-        health_state: string;
-        poll_cursor: string | null;
-        last_poll_at: number | null;
-        last_error: string | null;
-      }>()
-      .catch(() => null),
-    c.env.DB
-      .prepare(`SELECT state, last_received_at, last_applied_at, last_outcome FROM crm_ext_sources WHERE source_system = 'rebirth-booking' AND environment = 'live' LIMIT 1`)
-      .first<{ state: string; last_received_at: number | null; last_applied_at: number | null; last_outcome: string | null }>()
-      .catch(() => null),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_ext_bookings`).first<{ n: number }>().catch(() => ({ n: 0 })),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_ext_quarantine`).first<{ n: number }>().catch(() => ({ n: 0 })),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n, MAX(updated_at) AS last_at FROM website_ingest WHERE state = 'accepted'`).first<{ n: number; last_at: number | null }>().catch(() => ({ n: 0, last_at: null })),
-    c.env.DB
-      .prepare(`SELECT account_id, enabled_since, last_received_at, last_applied_at, last_event_name, applied_count, duplicate_count, conflict_count FROM crm_merchant_webhook_state WHERE mode = 'live' LIMIT 1`)
-      .first<{
-        account_id: string;
-        enabled_since: number | null;
-        last_received_at: number | null;
-        last_applied_at: number | null;
-        last_event_name: string | null;
-        applied_count: number;
-        duplicate_count: number;
-        conflict_count: number;
-      }>()
-      .catch(() => null),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM crm_merchant_evidence WHERE kind = 'payment'`).first<{ n: number }>().catch(() => ({ n: 0 })),
-    c.env.DB
-      .prepare(
-        `SELECT
-           SUM(CASE WHEN direction = 'inbound' THEN 1 ELSE 0 END) AS in_cnt,
-           SUM(CASE WHEN direction = 'outbound' THEN 1 ELSE 0 END) AS out_cnt,
-           MIN(CASE WHEN direction = 'inbound' THEN created_at END) AS oldest_in
-         FROM crm_messages`,
-      )
-      .first<{ in_cnt: number | null; out_cnt: number | null; oldest_in: number | null }>()
-      .catch(() => ({ in_cnt: 0, out_cnt: 0, oldest_in: null })),
-    // The same authority check the intake route runs: a switched-on flag is not proof forms can be filed.
-    websiteAuthority(c.env).catch(() => null),
+  const [stats, websiteGrant] = await Promise.all([
+    c.env.DB.batch([
+      c.env.DB.prepare(`SELECT id, external_id, active, health_state, last_poll_at, last_error, secret_name
+        FROM crm_channel_accounts WHERE provider = 'email_zoho' AND mode='production'
+        ORDER BY active DESC, updated_at DESC, id LIMIT 1`),
+      c.env.DB.prepare(`SELECT state, last_received_at, last_outcome FROM crm_ext_sources
+        WHERE source_system='rebirth-booking' AND environment='live'`),
+      c.env.DB.prepare(`SELECT
+        (SELECT count(*) FROM crm_ext_bookings WHERE source_system='rebirth-booking' AND environment='live') bookings,
+        (SELECT count(*) FROM crm_ext_attendees WHERE source_system='rebirth-booking' AND environment='live') attendees,
+        (SELECT count(*) FROM crm_ext_quarantine WHERE source_system='rebirth-booking' AND environment='live' AND state='open') unresolved,
+        (SELECT count(*) FROM crm_ext_bookings WHERE source_system='rebirth-booking' AND environment='live' AND status='confirmed' AND person_id IS NULL) unlinked,
+        (SELECT count(*) FROM crm_ext_payments WHERE source_system='rebirth-booking' AND environment='live') payments,
+        (SELECT count(*) FROM website_ingest WHERE state='accepted') accepted,
+        (SELECT max(updated_at) FROM website_ingest WHERE state='accepted') website_last,
+        (SELECT count(DISTINCT record_id) FROM website_ingest WHERE state='accepted' AND event LIKE 'patron.%') patrons,
+        (SELECT max(updated_at) FROM website_ingest WHERE state='accepted' AND event LIKE 'patron.%') patron_last,
+        (SELECT count(*) FROM crm_merchant_evidence WHERE kind='payment' AND mode='live') merchant_payments,
+        (SELECT count(*) FROM crm_merchant_payment_links WHERE mode='live') links,
+        (SELECT count(*) FROM crm_merchant_evidence WHERE mode='live' AND kind='settlement' AND currency='XXX') missing_currency,
+        (SELECT count(*) FROM crm_merchant_settlement_associations WHERE mode='live') associations`),
+      c.env.DB.prepare(`SELECT account_id, last_received_at, applied_count, conflict_count, mismatch_count
+        FROM crm_merchant_webhook_state WHERE mode='live'`),
+      c.env.DB.prepare(`SELECT e.channel_account_id, m.direction, COUNT(DISTINCT m.id) AS n
+        FROM crm_inbound_events e JOIN crm_messages m ON e.message_id=m.id
+        WHERE e.state='processed' AND e.channel='email' AND m.channel='email'
+        GROUP BY e.channel_account_id, m.direction`),
+    ]),
+    websiteAuthority(c.env),
   ]);
+  const zohoAcc = stats[0].results[0] as {
+    id: string; external_id: string; active: number; health_state: string; last_poll_at: number | null;
+    last_error: string | null; secret_name: string | null;
+  } | undefined;
+  const rebirthSrc = stats[1].results[0] as { state: string; last_received_at: number | null; last_outcome: string | null } | undefined;
+  const totals = stats[2].results[0] as Record<string, number>;
+  const webhookState = stats[3].results[0] as {
+    account_id: string; last_received_at: number | null; applied_count: number; conflict_count: number; mismatch_count: number;
+  } | undefined;
+  const mailCounts = stats[4].results as { channel_account_id: string; direction: string; n: number }[];
+  const mailCount = (direction: string) => mailCounts.find(row =>
+    row.channel_account_id === zohoAcc?.id && row.direction === direction)?.n ?? 0;
   const website = websiteIntakeHealth(ingestConfigured(c.env), !!websiteGrant);
+  const merchant = merchantWebhookConfigured(c.env, 'live');
+  const accountMismatch = Boolean(webhookState && merchant.accountId !== webhookState.account_id);
+  const webhookError = accountMismatch ? 'The configured account differs from the observed merchant.'
+    : webhookState?.conflict_count ? `${webhookState.conflict_count} conflicting deliveries need review.`
+    : webhookState?.mismatch_count ? `${webhookState.mismatch_count} deliveries had a different merchant account.` : null;
+  const zohoActive = isZohoProductionEnabled(c.env) && !!zohoAcc?.active;
+  const pollLate = zohoActive && (!zohoAcc.last_poll_at || Date.now() - zohoAcc.last_poll_at > 45 * 60_000);
+  const rebirthActive = extBookingsEnabled(c.env) && !!readSecretBinding(c.env, 'EXT_BOOKINGS_REBIRTH_LIVE_TOKEN');
+  const rebirthError = totals.unresolved ? `${totals.unresolved} unresolved quarantines` : null;
 
   const integrations: AdminIntegrationDto[] = [
     {
@@ -1790,13 +1795,13 @@ adminCenterApi.get('/integrations', async (c) => {
       connectedAccount: 'thecommongroundindia@gmail.com (tcg-form-relay)',
       purpose: 'Signed delivery of website contact, volunteer, internship, collaboration, and patron enquiries into Website inbox.',
       syncDirection: 'Inbound push (HMAC-SHA256 + 1-minute retry sweep)',
-      lastActivityAt: webIngestCount?.last_at ?? null,
+      lastActivityAt: totals.website_last,
       lastError: website.lastError,
-      historicalCoverage: 'Live signed intake active since 4 Dec 2026; 8/8 genuine pre-cutover website enquiries (Oct–Dec 2026) recovered from Zoho Mail.',
+      historicalCoverage: `${totals.accepted} accepted website deliveries. Earlier recovered enquiries are visible in Forms.`,
       grantedPermissions: 'Write Website inbox & People matches via owner-sponsored website_ingest_grant (space-core).',
       credentialBindings: [{ name: 'WEBSITE_INGEST_SECRET', bound: Boolean(readSecretBinding(c.env, 'WEBSITE_INGEST_SECRET')) }],
       adminUrl: 'https://dash.cloudflare.com/fb7a0c9c2a3a9e4eebb2bfc2b0707545',
-      internalRoute: '/crm/applications',
+      internalRoute: '/forms/responses',
       supportedActions: [
         { id: 'open_apps', label: 'Open Website enquiries', kind: 'open_route' },
         { id: 'open_cf', label: 'Cloudflare TCG', kind: 'open_external' },
@@ -1806,13 +1811,13 @@ adminCenterApi.get('/integrations', async (c) => {
       id: 'rebirth',
       name: 'Rebirth Booking System',
       category: 'bookings',
-      status: rebirthSrc?.state === 'active' ? 'connected' : 'disabled',
+      status: !rebirthActive || rebirthSrc?.state === 'paused' ? 'disabled' : rebirthError ? 'degraded' : rebirthSrc?.last_received_at ? 'connected' : 'armed',
       connectedAccount: 'bookings.thecommonground.living (tcg-booking-live)',
-      purpose: 'Authoritative read-only mirror of Rebirth bookings, attendees, capacity (50), and original-currency captures mapped to ev_rebirth_2026_27.',
+      purpose: 'Read-only copy of bookings, attendees, capacity and payment evidence from Rebirth.',
       syncDirection: 'Inbound push every 2 minutes (1-59/2 * * * *)',
       lastActivityAt: rebirthSrc?.last_received_at ?? null,
-      lastError: (quarantineCount?.n ?? 0) > 0 ? `${quarantineCount!.n} quarantined row(s)` : null,
-      historicalCoverage: `100% baseline reconciled (${rebirthCount?.n ?? 0} bookings, 27 attendees, 2 INR captures, 0 ledger writes).`,
+      lastError: rebirthError,
+      historicalCoverage: `${totals.bookings} bookings · ${totals.attendees} attendees · ${totals.payments} payments. ${totals.unlinked} confirmed bookings need a People link. Counts reflect records received by Workspace.`,
       grantedPermissions: 'Read-only import to server-only crm_ext_* tables; zero CRM ledger or native allocation writes.',
       credentialBindings: [{ name: 'EXT_BOOKINGS_REBIRTH_LIVE_TOKEN', bound: Boolean(readSecretBinding(c.env, 'EXT_BOOKINGS_REBIRTH_LIVE_TOKEN')) }],
       adminUrl: 'https://bookings.thecommonground.living/admin',
@@ -1826,13 +1831,13 @@ adminCenterApi.get('/integrations', async (c) => {
       id: 'patron',
       name: 'Patron Lifecycle & Checkout',
       category: 'bookings',
-      status: 'disabled',
-      connectedAccount: 'tcg-patrons D1 (tcg-form-relay)',
-      purpose: 'Patron application storage, signed lifecycle mirror, and payment identity mapping (migration 0059).',
+      status: website.status === 'connected' ? (totals.patrons ? 'connected' : 'armed') : website.status,
+      connectedAccount: 'Website form relay',
+      purpose: 'Patron applications, lifecycle changes and matched payment references.',
       syncDirection: 'Signed inbound lifecycle events (checkout currently OFF)',
-      lastActivityAt: null,
-      lastError: null,
-      historicalCoverage: 'Storage and receiver ready (0 live Patron applications); public checkout intentionally disabled (GATHERING_CHECKOUT=off).',
+      lastActivityAt: totals.patron_last,
+      lastError: website.lastError,
+      historicalCoverage: `${totals.patrons} Patron applications received. Public checkout is controlled separately on the website.`,
       grantedPermissions: 'Read-only mirror in CRM Patrons; checkout secrets intentionally unbound until separate launch approval.',
       credentialBindings: [{ name: 'WEBSITE_INGEST_SECRET', bound: Boolean(readSecretBinding(c.env, 'WEBSITE_INGEST_SECRET')) }],
       adminUrl: 'https://dash.cloudflare.com/fb7a0c9c2a3a9e4eebb2bfc2b0707545',
@@ -1843,13 +1848,13 @@ adminCenterApi.get('/integrations', async (c) => {
       id: 'razorpay',
       name: 'Razorpay Live Merchant Evidence',
       category: 'payments',
-      status: webhookState?.conflict_count ? 'degraded' : readSecretBinding(c.env, 'CRM_MERCHANT_WEBHOOK_SECRET') ? 'armed' : 'disabled',
-      connectedAccount: webhookState?.account_id ?? c.env.CRM_MERCHANT_WEBHOOK_ACCOUNT_ID ?? 'acc_U5IAPwIw2cJdKE',
+      status: !merchant.configured ? 'disabled' : webhookError ? 'degraded' : webhookState?.applied_count ? 'connected' : 'armed',
+      connectedAccount: merchant.accountId ?? 'No live account configured',
       purpose: 'Observation-only Live Mode merchant visibility (18 signed webhook events + 7-report protected CSV supplement). Strictly separate from CRM ledger and Rebirth webhook.',
       syncDirection: 'Inbound push webhook (POST /api/crm/merchant-webhooks/live) + owner CSV import',
-      lastActivityAt: webhookState?.last_received_at ?? webhookState?.enabled_since ?? null,
-      lastError: webhookState?.conflict_count ? `${webhookState.conflict_count} conflicting event ID(s) flagged` : null,
-      historicalCoverage: `Historical CSV baseline reconciled through 04 Dec 2026 00:55 IST (${merchantPayments?.n ?? 0} live payments, 10 links). Push webhook armed since 04 Dec 00:55 IST with ${webhookState?.applied_count ?? 0} deliveries applied yet — webhooks do NOT backfill history, Settlement Recon line items, Payment Page item attribution, or bank cash.`,
+      lastActivityAt: webhookState?.last_received_at ?? null,
+      lastError: webhookError,
+      historicalCoverage: `${webhookState?.applied_count ?? 0} deliveries applied · ${totals.merchant_payments} live payment attempts · ${totals.links} links · ${totals.associations} settlement associations. ${totals.missing_currency} settlements lack currency evidence. Bank credits require a matching statement.`,
       grantedPermissions: 'Owner-only read/import; zero Basic Live API keys; CRM_PAYMENT_TRANSPORT disabled under O-32.',
       credentialBindings: [
         { name: 'CRM_MERCHANT_WEBHOOK_SECRET', bound: Boolean(readSecretBinding(c.env, 'CRM_MERCHANT_WEBHOOK_SECRET')) },
@@ -1866,13 +1871,13 @@ adminCenterApi.get('/integrations', async (c) => {
       id: 'zoho_mail',
       name: 'Zoho Mail India (Read-Only Sync)',
       category: 'communications',
-      status: !zohoAcc ? 'disabled' : zohoAcc.health_state === 'connected' ? 'connected' : zohoAcc.health_state === 'error' ? 'error' : 'degraded',
+      status: !zohoActive ? 'disabled' : zohoAcc.health_state === 'error' ? 'error' : pollLate || zohoAcc.health_state !== 'connected' ? 'degraded' : 'connected',
       connectedAccount: zohoAcc?.external_id ?? 'contact@thecommonground.living',
       purpose: 'Read-only Inbox + Sent synchronisation into CRM Conversations with RFC 5322 threading and exact People matching.',
       syncDirection: 'Inbound pull every 15 minutes (*/15 * * * *) via mail.zoho.in + 50-minute OAUTH_KV token cache',
       lastActivityAt: zohoAcc?.last_poll_at ?? null,
-      lastError: zohoAcc?.last_error ?? null,
-      historicalCoverage: `PARTIAL Inbox history (${zohoCounts?.in_cnt ?? 0} recent Inbox messages back to 12 Oct 2026 out of 1,323+ unread/older items; pre-Oct Inbox not synced unless backfilled) + COMPLETE Sent history (${zohoCounts?.out_cnt ?? 0} messages back to 3 May 2025).`,
+      lastError: zohoAcc?.last_error ?? (pollLate ? 'No successful poll in the last 45 minutes.' : null),
+      historicalCoverage: `${mailCount('inbound')} received · ${mailCount('outbound')} sent messages imported. Older Inbox history is partial. Counts reflect this mailbox only.`,
       grantedPermissions: 'Least-privilege .READ scopes only (ZohoMail.accounts.READ, folders.READ, messages.READ); outbound sending double-blocked.',
       credentialBindings: [{ name: 'CRM_ZOHO_MAIL_OAUTH', bound: Boolean(readSecretBinding(c.env, 'CRM_ZOHO_MAIL_OAUTH')) }],
       adminUrl: 'https://mail.zoho.in/',
@@ -1889,7 +1894,7 @@ adminCenterApi.get('/integrations', async (c) => {
       category: 'ai',
       status: 'connected',
       connectedAccount: `${origin}/mcp (OAuth 2.1 + PKCE)`,
-      purpose: 'Scoped AI connector exposing 102 Workspace, CRM, Rebirth, Website, Zoho Conversations, and owner Razorpay summary tools.',
+      purpose: 'Scoped access to Workspace, CRM, Rebirth, Website, Conversations and the owner’s merchant summary.',
       syncDirection: 'On-demand scoped Streamable-HTTP MCP (AI_PROVIDER=none — zero paid hosted inference)',
       lastActivityAt: null,
       lastError: null,
@@ -1923,11 +1928,11 @@ adminCenterApi.get('/integrations', async (c) => {
       category: 'infrastructure',
       status: 'connected',
       connectedAccount: 'paulsameasow@gmail.com (Workspace) & thecommongroundindia@gmail.com (TCG / DNS)',
-      purpose: 'Hosts Workers, D1 databases, OAUTH_KV, LiveRoom DO, and authoritative DNS for thecommonground.living (GoDaddy registrar).',
+      purpose: 'Hosts the application, databases, connection storage, live updates and domain records.',
       syncDirection: 'Cloudflare Free runtime & scheduled triggers',
       lastActivityAt: null,
       lastError: null,
-      historicalCoverage: 'All 63 Workspace D1 migrations and scoped Rebirth/Patron migrations active.',
+      historicalCoverage: 'See System health for applied Workspace migrations. The website manages its own databases.',
       grantedPermissions: 'Managed directly in Cloudflare Dashboard and Wrangler OAuth (no Cloudflare API keys stored inside the app).',
       credentialBindings: [],
       adminUrl: 'https://dash.cloudflare.com/',

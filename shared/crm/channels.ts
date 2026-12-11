@@ -289,42 +289,41 @@ export function parseRawRfcHeaders(rawHeaders: string | null | undefined): {
   return { messageId, inReplyTo, references };
 }
 
-export interface ZohoPollCursor {
-  watermarkTs: number;
-  offset: number;
-}
+// Keep the last completed watermark fixed while traversing a newest-first folder.
+// The pending high-water mark becomes authoritative only after the final page.
+const ZohoFolderCursorSchema = z.object({
+  watermarkTs: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  highTs: z.number().int().nonnegative(),
+});
+export type ZohoFolderCursor = z.infer<typeof ZohoFolderCursorSchema>;
+const ZohoPollCursorSchema = z.object({
+  watermarkTs: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative().default(0),
+  folders: z.object({
+    inbound: ZohoFolderCursorSchema.optional(),
+    outbound: ZohoFolderCursorSchema.optional(),
+  }).optional(),
+});
+export type ZohoPollCursor = z.infer<typeof ZohoPollCursorSchema>;
 
 export function parseZohoPollCursor(raw: string | null | undefined): ZohoPollCursor {
   if (!raw) return { watermarkTs: 0, offset: 0 };
   const trimmed = raw.trim();
-  if (/^\d+$/.test(trimmed)) {
-    return { watermarkTs: Number(trimmed) || 0, offset: 0 };
+  if (/^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))) {
+    return { watermarkTs: Number(trimmed), offset: 0 };
   }
   try {
-    const p = JSON.parse(trimmed) as { watermarkTs?: unknown; offset?: unknown };
-    return {
-      watermarkTs:
-        typeof p.watermarkTs === 'number' && Number.isFinite(p.watermarkTs) && p.watermarkTs >= 0
-          ? Math.floor(p.watermarkTs)
-          : 0,
-      offset:
-        typeof p.offset === 'number' && Number.isFinite(p.offset) && p.offset >= 0
-          ? Math.floor(p.offset)
-          : 0,
-    };
-  } catch {
-    return { watermarkTs: 0, offset: 0 };
+    const parsed = ZohoPollCursorSchema.safeParse(JSON.parse(trimmed));
+    if (parsed.success) return parsed.data;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
   }
+  return { watermarkTs: 0, offset: 0 };
 }
 
 export function formatZohoPollCursor(cursor: ZohoPollCursor): string {
-  if (cursor.offset <= 0) {
-    return String(Math.max(0, Math.floor(cursor.watermarkTs)));
-  }
-  return JSON.stringify({
-    watermarkTs: Math.max(0, Math.floor(cursor.watermarkTs)),
-    offset: Math.max(0, Math.floor(cursor.offset)),
-  });
+  return cursor.folders || cursor.offset > 0 ? JSON.stringify(cursor) : String(cursor.watermarkTs);
 }
 
 /* ---------- Opt-Out Detection & Provider-Scoped Identity Normalization ---------- */

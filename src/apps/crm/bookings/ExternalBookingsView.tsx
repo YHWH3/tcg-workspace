@@ -13,6 +13,7 @@ import {
   EXT_SOURCES,
   EXT_STATUS_LABELS,
   formatExtMinor,
+  rebirthBookingPath,
   type ExtArrivalState,
   type ExtBookingDetailResponse,
   type ExtBookingDto,
@@ -128,11 +129,12 @@ function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: 
   );
 }
 
-type Filter = 'all' | 'action' | 'confirmed' | 'held' | 'closed';
+type Filter = 'all' | 'action' | 'unlinked' | 'confirmed' | 'held' | 'closed';
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'action', label: 'Needs action' },
   { id: 'confirmed', label: 'Confirmed' },
+  { id: 'unlinked', label: 'Confirmed without a person' },
   { id: 'held', label: 'Held' },
   { id: 'closed', label: 'Cancelled or expired' },
 ];
@@ -155,7 +157,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
   const [report, setReport] = useState<ExtEventReportResponse | null>(null);
   const [reviews, setReviews] = useState<ExtReviewsResponse | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
+  const filter = FILTERS.find((item) => item.id === params.get('filter'))?.id ?? 'all';
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,10 +200,12 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
   const bookings = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (list?.bookings ?? [])
-      .filter((b) => !eventId || b.sourceEventId === eventId)
+      .filter((b) => filter === 'unlinked' || !eventId || b.sourceEventId === eventId)
       .filter((b) => {
         if (filter === 'action') return b.indicators.length > 0;
         if (filter === 'confirmed') return b.status === 'confirmed';
+        if (filter === 'unlinked') return b.status === 'confirmed' && !b.personId
+          && (b.matchState === 'unmatched' || b.matchState === 'ambiguous');
         if (filter === 'held') return b.status === 'held' || b.status === 'exception';
         if (filter === 'closed') return b.status === 'cancelled' || b.status === 'expired';
         return true;
@@ -360,7 +364,12 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                if (f.id === 'all') next.delete('filter');
+                else next.set('filter', f.id);
+                setParams(next, { replace: true });
+              }}
               className={`min-h-11 rounded-lg border px-3 text-sm ${
                 filter === f.id ? 'border-[var(--crm-primary)] bg-[var(--crm-primary-soft)] text-[var(--crm-primary)]' : 'border-[var(--crm-border)]'
               }`}
@@ -376,6 +385,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
           </p>
         )}
         {!list && loading && <p role="status" className={muted}>Loading…</p>}
+        {filter === 'unlinked' && <p className={`text-xs ${muted}`}>Showing confirmed bookings across all events that need an identity review. Open a booking to check the lead and link a person.</p>}
         {list && bookings.length === 0 && <p className={muted}>No bookings match.</p>}
         <ul className="flex flex-col gap-2 md:hidden">
           {bookings.map((b) => (
@@ -448,7 +458,9 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
             setSelected(null);
             if (requestedBooking) {
               setEnvironment(environment);
-              setParams({}, { replace: true });
+              const next = new URLSearchParams(params);
+              next.delete('booking');
+              setParams(next, { replace: true });
             }
           }}
           onChanged={() => void load()}
@@ -1042,8 +1054,11 @@ function ReviewsPanel({ reviews, canConfigure, onChanged, onError }: { reviews: 
           <p className={`text-xs ${muted}`}>Matched only by exact email. Names alone never link people. Open a booking to link it.</p>
           <ul className="mt-1 flex flex-col gap-0.5">
             {reviews.identity.slice(0, 20).map((r) => (
-              <li key={r.externalId} className={muted}>
-                {r.leadName ?? 'No name'} · {r.leadEmail ?? 'no email'} · {r.matchState === 'ambiguous' ? 'several possible people' : 'no match'} · {r.externalId}
+              <li key={`${r.environment}:${r.externalId}`} className={muted}>
+                <Link className="crm-link inline-flex min-h-11 items-center" to={rebirthBookingPath(r.environment === 'test' ? 'test' : 'live', r.externalId)}>
+                  Review {r.environment === 'test' ? 'test ' : ''}booking {r.externalId}
+                </Link>
+                <p>{r.leadName ?? 'No name'} · {r.leadEmail ?? 'no email'} · {r.matchState === 'ambiguous' ? 'several possible people' : 'no match'}</p>
               </li>
             ))}
           </ul>
@@ -1133,7 +1148,9 @@ export function ExternalBookingsPersonTab({ personId }: { personId: string }) {
         {rows.map((b) => (
           <li key={`${b.environment}:${b.externalId}`} className="rounded-lg border border-[var(--crm-border)] p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-xs">{b.externalId}</span>
+              <Link to={rebirthBookingPath(b.environment, b.externalId)} className="crm-link inline-flex min-h-11 items-center break-all">
+                Open booking {b.externalId}
+              </Link>
               <StatusBadge status={b.status} />
             </div>
             <p className={`mt-1 text-xs ${muted}`}>

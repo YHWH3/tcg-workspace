@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const MERCHANT_EVIDENCE_KINDS = ['payment', 'refund', 'settlement', 'dispute'] as const;
 export const MerchantEvidenceKindSchema = z.enum(MERCHANT_EVIDENCE_KINDS);
-export const MerchantEvidenceSourceSchema = z.enum(['native', 'rebirth', 'patron', 'unmatched', 'conflict']);
+export const MerchantEvidenceSourceSchema = z.enum(['native', 'rebirth', 'patron', 'unmatched', 'conflict', 'settlement']);
 const CurrencySchema = z.string().regex(/^[A-Z]{3}$/);
 const MinorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const TimestampSchema = z.number().int().nonnegative().max(8_640_000_000_000_000);
@@ -25,6 +25,7 @@ export const MerchantEvidenceRowSchema = z.object({
   baseCurrency: CurrencySchema.nullable(),
   reference: IdentifierSchema.nullable(),
   settlementMatches: z.array(IdentifierSchema).optional(),
+  linkedTransactionCount: z.number().int().nonnegative().optional(),
   paymentLinkMatches: z.array(IdentifierSchema).optional(),
   paymentPageMatches: z.array(z.object({
     pageId: IdentifierSchema,
@@ -59,6 +60,33 @@ export const MerchantWebhookStatusSchema = z.object({
   limitations: z.array(z.string()),
 });
 
+const MerchantAmountSchema = z.object({
+  kind: MerchantEvidenceKindSchema,
+  currency: CurrencySchema,
+  count: z.number().int().nonnegative(),
+  capturedCount: z.number().int().nonnegative(),
+  amountMinor: MinorSchema.nullable(),
+  capturedMinor: MinorSchema.nullable(),
+  attemptedMinor: MinorSchema.nullable(),
+  authorizedMinor: MinorSchema.nullable(),
+  failedMinor: MinorSchema.nullable(),
+  pendingMinor: MinorSchema.nullable(),
+  processedMinor: MinorSchema.nullable(),
+  refundedMinor: MinorSchema.nullable(),
+  feeMinor: MinorSchema.nullable(),
+  taxMinor: MinorSchema.nullable(),
+  missingSettlementCount: z.number().int().nonnegative(),
+  unlinkedSettlementCount: z.number().int().nonnegative(),
+});
+
+const MerchantFeeSchema = z.object({
+  kind: MerchantEvidenceKindSchema,
+  currency: CurrencySchema,
+  feeMinor: MinorSchema.nullable(),
+  taxMinor: MinorSchema.nullable(),
+  count: z.number().int().nonnegative(),
+});
+
 export const MerchantEvidenceResponseSchema = z.object({
   mode: z.enum(['test', 'live']),
   streams: z.array(z.object({
@@ -80,6 +108,8 @@ export const MerchantEvidenceResponseSchema = z.object({
     createdAt: TimestampSchema,
     observedAt: TimestampSchema,
   })).optional(),
+  byKindAndCurrency: z.array(MerchantAmountSchema).optional(),
+  feesByCurrency: z.array(MerchantFeeSchema).optional(),
   rows: z.array(MerchantEvidenceRowSchema),
   nextCursor: z.string().nullable(),
 });
@@ -88,6 +118,7 @@ export const MerchantEvidenceFilterSchema = z.object({
   kind: MerchantEvidenceKindSchema.optional(),
   source: MerchantEvidenceSourceSchema.optional(),
   currency: CurrencySchema.optional(),
+  review: z.enum(['missing_settlement', 'unlinked_settlement', 'unknown_currency']).optional(),
   cursor: z.string().max(130).optional(),
 });
 
@@ -132,10 +163,12 @@ export const MerchantExportImportResponseSchema = z.object({
   disputesImported: z.number().int().nonnegative(),
   disputesSkipped: z.number().int().nonnegative(),
   disputesSha256: z.string().nullable(),
+  paymentPagesSkipped: z.number().int().nonnegative().optional(),
   paymentPagesAttributed: z.number().int().nonnegative(),
   paymentPagesUnresolved: z.number().int().nonnegative(),
   paymentPageCount: z.number().int().nonnegative(),
   paymentPagesSha256: z.string().nullable(),
+  paymentLinksSkipped: z.number().int().nonnegative().optional(),
   paymentLinksImported: z.number().int().nonnegative(),
   paymentLinksHasPaymentIdColumn: z.boolean().nullable(),
   paymentLinksSha256: z.string().nullable(),
@@ -143,20 +176,13 @@ export const MerchantExportImportResponseSchema = z.object({
 
 export const MerchantEvidenceSummarySchema = z.object({
   mode: z.enum(['test', 'live']),
-  byKindAndCurrency: z.array(z.object({
-    kind: MerchantEvidenceKindSchema,
-    currency: CurrencySchema,
-    count: z.number().int().nonnegative(),
-    capturedCount: z.number().int().nonnegative(),
-    amountMinor: MinorSchema,
-    refundedMinor: MinorSchema,
-    feeMinor: MinorSchema,
-    taxMinor: MinorSchema,
-  })),
+  byKindAndCurrency: z.array(MerchantAmountSchema),
+  feesByCurrency: z.array(MerchantFeeSchema),
   bySource: z.object({
     native: z.number().int().nonnegative(),
     rebirth: z.number().int().nonnegative(),
     patron: z.number().int().nonnegative(),
+    settlement: z.number().int().nonnegative(),
     unmatched: z.number().int().nonnegative(),
     conflict: z.number().int().nonnegative(),
   }),

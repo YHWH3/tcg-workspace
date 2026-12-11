@@ -17,9 +17,12 @@ import {
 } from 'lucide-react';
 import { isCrmProjectionKey, type CrmProjectionKey } from '../../../../shared/crm/projection';
 import { fieldsOf, formatNumber, propKey } from '../../../../shared/fields';
-import { applyView, type FieldKey, type ViewConfig } from '../../../../shared/views';
+import type { FieldKey, ViewConfig } from '../../../../shared/views';
+import { db } from '../../../core/db';
+import { isRelationField, linkRelation, relationValues } from '../../../core/links';
 import { useLayoutMode } from '../../../core/mobile';
 import {
+  applyView,
   availableFieldKeys,
   createRecord,
   defaultVisibleKeys,
@@ -38,10 +41,11 @@ import {
 } from '../../../core/records';
 import { mutate } from '../../../core/sync/engine';
 import { Popover } from '../../../core/ui';
+import { useUsers } from '../../../core/users';
 import { cn, todayISO } from '../../../core/utils';
 import { CellEditor, CellValue } from '../../../core/views/cells';
 import { workspaceCurrency } from '../../../core/workspaceLocale';
-import { columnIdFor, type BoardRow, type TaskRow } from '../../../modules/boards/api';
+import { columnIdFor, taskBoardId, type BoardRow, type TaskRow } from '../../../modules/boards/api';
 
 const MAX_EVALUATED_RECORDS = 5000;
 import { useCrmDatabases } from '../hooks/useCrmDatabases';
@@ -167,6 +171,7 @@ export function CrmGrid({
 }: CrmGridProps) {
   const layout = useLayoutMode();
   const isCompact = layout === 'compact';
+  const users = useUsers();
   const { views, tasks, links, recordsReady, viewsReady } = useCrmDatabases();
   const noun = recordNoun(board);
   const cols = stagesOf(board);
@@ -192,7 +197,8 @@ export function CrmGrid({
   const [searchText, setSearchText] = useState('');
   const [projectionHintKey, setProjectionHintKey] = useState<string | null>(null);
   const [quickAddDrafts, setQuickAddDrafts] = useState<Record<string, string>>({});
-  const [creatingGroup, setCreatingGroup] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
   const [localWidths, setLocalWidths] = useState<Record<string, number>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const gridContainerRef = useRef<HTMLDivElement>(null);
@@ -321,27 +327,69 @@ export function CrmGrid({
     return list;
   }, [board, cols.length]);
 
-  const handleQuickAdd = async (groupKey: string) => {
-    if (creatingGroup === groupKey) return;
-    const title = (quickAddDrafts[groupKey] ?? '').trim() || `New ${noun.toLowerCase()}`;
-    setCreatingGroup(groupKey);
+  const handleQuickAdd = async (groupKey?: string) => {
+    if (creating) return;
+    const draft = groupKey === undefined ? '' : quickAddDrafts[groupKey] ?? '';
+    const title = draft.trim() || `New ${noun.toLowerCase()}`;
+    setCreating(true);
+    setCreateError('');
     try {
       const groupBy = cfg.groupBy;
       const extra: Record<string, unknown> = {};
-      let statusOverride: string | null | undefined = undefined;
-      if (groupBy === 'status' && groupKey && cols.some((c) => c.id === groupKey)) {
-        statusOverride = groupKey;
+      let status: string | null | undefined;
+      if (groupBy === 'status' && groupKey !== undefined) {
+        if (groupKey && !cols.some((column) => column.id === groupKey)) {
+          setCreateError('Choose a current stage for this record.');
+          return;
+        }
+        status = groupKey || null;
       } else if (groupBy?.startsWith('p_') && groupKey) {
-        const fid = groupBy.slice(2);
-        const f = fieldsOf(board).find((x) => x.id === fid);
-        if (f?.type === 'multi_select') extra[propKey(fid)] = [groupKey];
-        else extra[propKey(fid)] = groupKey;
+        const field = fieldsOf(board).find((f) => f.id === groupBy.slice(2));
+        if (!field || (field.type === 'person' && !users.some((user) => user.id === groupKey && !user.disabled))
+          || ((field.type === 'select' || field.type === 'multi_select') && !field.options?.some((option) => option.id === groupKey))) {
+          setCreateError('This group is no longer available. Choose a current group.');
+          return;
+        }
+        extra[propKey(field.id)] = field.type === 'multi_select' ? [groupKey] : groupKey;
       }
-      const newId = await createRecord(board.id, { title, status: statusOverride, extra });
-      setQuickAddDrafts((prev) => ({ ...prev, [groupKey]: '' }));
+      let newId: string;
+      if (groupBy?.startsWith('rel_') && groupKey) {
+        const field = fieldsOf(board).find((f) => f.id === groupBy.slice(4));
+        if (!isRelationField(field)) {
+          setCreateError('This relationship has changed. Refresh the view and try again.');
+          return;
+        }
+        // Group headings can combine different records with the same title. Only reuse
+        // an existing link target when every row in the group identifies the same one.
+        const group = groups.find((item) => item.key === groupKey);
+        const pages = field.relation.target === 'pages';
+        const eligible = new Set(tasks.filter((task) => !task.deleted && !task.archived &&
+          taskBoardId(task) === field.relation.target).map((task) => task.id));
+        const targets = new Set(group?.rows.map((row) =>
+          relationValues(links, row.id, field).find((id) => pages || eligible.has(id))));
+        const [targetId] = targets;
+        if (!targetId || targets.size !== 1) {
+          setCreateError('This group has no unique link target. Add a record from the toolbar and choose its relationship.');
+          return;
+        }
+        newId = await db.transaction('rw', [db.boards, db.tasks, db.pages, db.links, db.outbox, db.blobs, db.accessQuarantine], async () => {
+          const target = await (pages ? db.pages : db.tasks).get(targetId);
+          if (!target || target.deleted || target.archived || (!pages && taskBoardId(target) !== field.relation.target)) {
+            throw new Error('The link target is no longer available.');
+          }
+          const id = await createRecord(board.id, { title });
+          await linkRelation(id, field, { type: pages ? 'page' : 'record', id: targetId });
+          return id;
+        });
+      } else {
+        newId = await createRecord(board.id, { title, status, extra });
+      }
+      if (groupKey !== undefined) setQuickAddDrafts((prev) => ({ ...prev, [groupKey]: '' }));
       onSelectRecord(newId);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Could not save this record. Try again.');
     } finally {
-      setCreatingGroup(null);
+      setCreating(false);
     }
   };
 
@@ -383,6 +431,7 @@ export function CrmGrid({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {createError && <p role="alert" className="text-sm text-[var(--crm-err-text)]">{createError}</p>}
       {/* Saved view bar + toolbar */}
       <div className="flex flex-col gap-3">
         <div className="flex items-end justify-between gap-3 border-b border-[var(--crm-border)]">
@@ -412,7 +461,8 @@ export function CrmGrid({
             <button
               type="button"
               className="crm-btn-primary"
-              onClick={() => void handleQuickAdd('__top__')}
+              disabled={creating}
+              onClick={() => void handleQuickAdd()}
             >
               <Plus size={14} aria-hidden="true" />
               <span>Add {noun.toLowerCase()}</span>
@@ -633,7 +683,8 @@ export function CrmGrid({
             <button
               type="button"
               className="crm-btn-primary"
-              onClick={() => void handleQuickAdd('__empty__')}
+              disabled={creating}
+              onClick={() => void handleQuickAdd()}
             >
               <Plus size={15} aria-hidden="true" />
               <span>Add {noun.toLowerCase()}</span>
@@ -727,6 +778,7 @@ export function CrmGrid({
                       <button
                         type="button"
                         className="crm-btn-secondary w-full !justify-start !text-xs"
+                        disabled={creating}
                         onClick={() => void handleQuickAdd(grp.key)}
                       >
                         <Plus size={14} aria-hidden="true" />
@@ -1027,7 +1079,7 @@ export function CrmGrid({
                               />
                               <button
                                 type="submit"
-                                disabled={creatingGroup === grp.key}
+                                disabled={creating}
                                 className="crm-btn-secondary !min-h-9 !px-3 !py-1 !text-xs"
                               >
                                 Add

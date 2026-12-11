@@ -864,6 +864,7 @@ export async function readTimeline(
       subtitle: `${seatsLabel(b.seats)} · ${b.state}${finance ? ` · ${b.payment_status}` : ''}`,
       actorName: null,
       linkToRecordId: b.event_record_id,
+      meta: { editionId: b.edition_id, bookingId: b.id },
     });
   }
   for (const m of p4MembershipsRes.results as unknown as {
@@ -1393,7 +1394,7 @@ export async function readCrmHome(
         subtitle: `${b.edition_title} · ${seatsLabel(b.seats)} · needs a person to review`,
         dueTs: b.updated_at,
         updatedTs: b.updated_at,
-        route: `/crm/bookings?edition=${encodeURIComponent(b.edition_id)}`,
+        route: `/crm/bookings/${encodeURIComponent(b.edition_id)}?booking=${encodeURIComponent(b.id)}`,
         urgency: 'high',
       });
     } else {
@@ -1404,7 +1405,7 @@ export async function readCrmHome(
         subtitle: `${b.edition_title} · ${seatsLabel(b.seats)}`,
         dueTs: b.hold_expires_at,
         updatedTs: b.updated_at,
-        route: `/crm/bookings?edition=${encodeURIComponent(b.edition_id)}`,
+        route: `/crm/bookings/${encodeURIComponent(b.edition_id)}?booking=${encodeURIComponent(b.id)}`,
         urgency: 'high',
       });
     }
@@ -1432,17 +1433,28 @@ export async function readCrmHome(
     }
   }
 
+  // Time-critical seat issues must stay visible even when approvals or inbox items fill a bucket.
+  const rank = (item: HomeWorkItemDto) => {
+    if (item.kind === 'paid_without_seat' || item.kind === 'hold_expiring') return 0;
+    return item.urgency === 'high' ? 1 : item.urgency === 'normal' ? 2 : 3;
+  };
+  for (const bucket of [today, shared, thisWeek]) {
+    bucket.sort((a, b) => rank(a) - rank(b) || (a.dueTs ?? a.updatedTs) - (b.dueTs ?? b.updatedTs));
+  }
+  const limit = 25;
+  partial ||= [today, shared, thisWeek, notifications].some((bucket) => bucket.length > limit);
+
   const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
 
   return {
     status: 200,
     body: {
-      today: today.slice(0, 25),
-      shared: shared.slice(0, 25),
-      thisWeek: thisWeek.slice(0, 25),
-      recently: recently.slice(0, 15),
-      notifications: notifications.slice(0, 25),
+      today: today.slice(0, limit),
+      shared: shared.slice(0, limit),
+      thisWeek: thisWeek.slice(0, limit),
+      recently,
+      notifications: notifications.slice(0, limit),
       counts: {
         ageingApplications,
         pendingApprovals: pendingApprovalsCount,

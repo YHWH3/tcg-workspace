@@ -20,6 +20,7 @@ export function FormOperations(){
  return <div className="h-full min-w-0 overflow-y-auto p-4 sm:p-6"><div className="mx-auto max-w-4xl space-y-5">
  <h1 className="text-2xl font-semibold">Forms operations</h1>
  <nav aria-label="Forms views" className="flex flex-wrap gap-2 border-b border-neutral-200 pb-2 dark:border-neutral-700">
+ <Link className={link} to="/forms/responses">All submissions</Link>
  {formId?<Link className={link} to={`/forms/${boardId}/${formId}`}>Builder</Link>:boardId?<Link className={link} to={`/forms/${boardId}`}>Forms</Link>:null}
  <span aria-current="page" className="inline-flex min-h-11 items-center rounded-lg bg-neutral-100 px-3 py-2 dark:bg-neutral-800">Operations</span>
  {boardId&&<Link className={link} to="/forms">All form operations</Link>}

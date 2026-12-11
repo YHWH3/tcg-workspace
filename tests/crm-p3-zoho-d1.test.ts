@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { crmApi } from '../worker/crm';
 import { pollCrmChannelAccount, processCrmOutbox, runCrmScheduledSweep } from '../worker/crm/channels';
 import { sendViaZohoMail } from '../worker/crm/adapters/zohoMail';
-import { ChannelsOverviewResponseSchema } from '../shared/crm/channels';
+import { ChannelsOverviewResponseSchema, parseZohoPollCursor } from '../shared/crm/channels';
 import { d1BudgetRemaining, withD1Budget } from '../worker/d1budget';
 import { openAuditFixture, ctx, type AuditFixture } from './audit-fixture';
 
@@ -639,7 +639,12 @@ describe('CRM S5 Zoho Mail Adapter, RFC 5322 Threading, Durable Polling & Outbox
 
     // First incremental poll ingests both Inbox + Sent and threads them into ONE conversation linked to person-a!
     const p1 = await pollCrmChannelAccount(fx!.env, accId, 1_700_000_050_000, { limit: 10, fetchFn: mockFetch });
-    expect(p1).toMatchObject({ ok: true, leased: true, ingested: 2, duplicatesSkipped: 0, cursor: '1700000020000' });
+    expect(p1).toMatchObject({ ok: true, leased: true, ingested: 2, duplicatesSkipped: 0 });
+    if (!p1.ok) throw new Error('Unexpected poll failure');
+    expect(parseZohoPollCursor(p1.cursor).folders).toMatchObject({
+      inbound: { watermarkTs: 1_700_000_010_000, offset: 0 },
+      outbound: { watermarkTs: 1_700_000_020_000, offset: 0 },
+    });
 
     const convs = (await fx!.db.prepare('SELECT id, person_id, unread_count, last_inbound_at, last_outbound_at FROM crm_conversations').all()).results as any[];
     expect(convs).toHaveLength(1);
@@ -660,6 +665,18 @@ describe('CRM S5 Zoho Mail Adapter, RFC 5322 Threading, Durable Polling & Outbox
       in_reply_to: '<in1@example.org>',
     });
 
+    const details = await reqCrm('/read/conversation/' + convs[0].id);
+    expect(await details.json()).toMatchObject({ readOnlyMailbox: true, canSend: false });
+    const queued = await reqCrm('/commands/message.send', {
+      method: 'POST',
+      actor: 'admin1',
+      body: { requestId: 'ro_queue', input: { conversationId: convs[0].id, deliveryMode: 'queued', bodyText: 'No outbound mail' } },
+    });
+    expect(await queued.json()).toMatchObject({ ok: false, error: 'provider_unavailable', detail: { reason: 'zoho_account_read_only' } });
+    expect(await fx!.db.prepare('SELECT count(*) n FROM crm_outbox').first('n')).toBe(0);
+    const awaiting = await reqCrm('/read/conversations?filter=needs_reply');
+    expect(await awaiting.json()).toMatchObject({ items: [], counts: { needs_reply: 0 } });
+
     // Second poll skips /content + /header subrequests completely for already-ingested messageIds!
     fetchedUrls.length = 0;
     const p2 = await pollCrmChannelAccount(fx!.env, accId, 1_700_000_060_000, { limit: 10, fetchFn: mockFetch });
@@ -673,6 +690,125 @@ describe('CRM S5 Zoho Mail Adapter, RFC 5322 Threading, Durable Polling & Outbox
       folder: 'inbox',
       fetchFn: mockFetch,
     });
-    expect(p3).toMatchObject({ ok: true, cursor: '1700000020000' });
+    expect(p3).toMatchObject({ ok: true, cursor: p1.cursor });
+  });
+
+  it('drains Inbox and Sent independently across a burst, including arrivals while paging', async () => {
+    const now = 1_700_000_000_000;
+    await setupMailbox(now);
+    const inbox = Array.from({ length: 11 }, (_, index) => now - index * 60_000);
+    const sent = [now - 45_000];
+    const offsets: string[] = [];
+    const fetchFn = mailboxFetch({ inbox, sent }, offsets);
+    for (let i = 0; i < 4; i++) {
+      const result = await pollCrmChannelAccount(withD1Budget(fx!.env, 45), 'zoho-burst', now + i * 900_000, { fetchFn, limit: 10 });
+      expect(result.ok).toBe(true);
+      if (i === 0) inbox.unshift(now + 60_000);
+    }
+    expect(offsets).toContain('inbox:6');
+    expect(offsets).toContain('inbox:11');
+    expect(offsets.filter((offset) => offset === 'sent:1')).toHaveLength(4);
+    expect(await fx!.db.prepare('SELECT count(*) n FROM crm_messages').first('n')).toBe(13);
+    const awaiting = await reqCrm('/read/conversations?filter=needs_reply');
+    expect(await awaiting.json()).toMatchObject({ counts: { all: 13, needs_reply: 12 } });
+  });
+
+  it('retains the live cursor on malformed lists and retries incomplete detail before deduplication', async () => {
+    const now = 1_700_000_000_000;
+    await setupMailbox(now);
+    const fetchFn = mailboxFetch({ inbox: [now, now - 1], sent: [] }, []);
+    const poll = (fetchFn: typeof fetch) => pollCrmChannelAccount(fx!.env, 'zoho-burst', now, { fetchFn, folder: 'inbox' });
+    const brokenList = await poll(async () => new Response('invalid json'));
+    expect(brokenList).toMatchObject({ ok: false, error: 'provider_unavailable' });
+    const failed = await poll(async (input) => String(input).includes('/messages/m' + now + '/')
+      ? new Response('', { status: 503 }) : fetchFn(input));
+    expect(failed).toMatchObject({ ok: true, ingested: 1, healthState: 'degraded', hasMore: true });
+    expect(await fx!.db.prepare('SELECT count(*) n FROM crm_messages WHERE body_text = ?').bind('Preview only').first('n')).toBe(0);
+    const recovered = await poll(fetchFn);
+    expect(recovered).toMatchObject({ ok: true, ingested: 1, healthState: 'connected', duplicatesSkipped: 1 });
+    expect(await fx!.db.prepare('SELECT count(*) n FROM crm_messages').first('n')).toBe(2);
+    expect(await fx!.db.prepare('SELECT last_error FROM crm_channel_accounts').first('last_error')).toBeNull();
+  });
+
+  it('paginates reply triage past the scan limit, excludes notifications and retains recent messages on long threads', async () => {
+    await setupFixture();
+    await fx!.db.prepare(`WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n<405)
+      INSERT INTO crm_conversations (id,channel,subject,state,last_inbound_at,last_message_at,rev,created_at,updated_at)
+      SELECT 'mail'||n,'email','Reply please','open',n,n,1,n,n FROM counter`).run();
+    await fx!.db.prepare(`WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n<201)
+      INSERT INTO crm_messages (id,conversation_id,direction,status,channel,sender_endpoint,body_text,created_at,updated_at)
+      SELECT 'notice'||n,'mail405','inbound','received','email','noreply@example.org','Notice '||n,n,n FROM counter`).run();
+    const thread = await reqCrm('/read/conversation/mail405');
+    const threadData = await thread.json() as { earlierMessages: boolean; messages: { bodyText: string }[] };
+    expect(threadData.earlierMessages).toBe(true);
+    expect(threadData.messages).toHaveLength(200);
+    expect(threadData.messages.at(-1)?.bodyText).toBe('Notice 201');
+
+    let cursor: string | null = null;
+    const all = new Set<string>();
+    for (let page = 0; page < 12; page++) {
+      const response = await reqCrm('/read/conversations?filter=needs_reply&channel=email' +
+        (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      const result = await response.json() as { items: { id: string }[]; next: string | null };
+      for (const item of result.items) all.add(item.id);
+      cursor = result.next;
+      if (!cursor) break;
+    }
+    expect(all.has('mail405')).toBe(false);
+    expect(all.size).toBe(404);
+    expect(all.has('mail1')).toBe(true);
+    expect(cursor).toBeNull();
+  });
+
+  it('retries the same backfill page if the D1 budget prevented complete durable ingestion', async () => {
+    const now = 1_700_000_000_000;
+    await setupMailbox(now);
+    const fetchFn = mailboxFetch({ inbox: Array.from({ length: 26 }, (_, i) => now - i * 60_000), sent: [] }, []);
+    const first = await pollCrmChannelAccount(withD1Budget(fx!.env, 12), 'zoho-burst', now, {
+      fetchFn, backfillStart: 3, folder: 'inbox', limit: 20,
+    });
+    expect(first).toMatchObject({ ok: true, nextBackfillStart: 3, hasMore: true, healthState: 'degraded' });
+    const next = await pollCrmChannelAccount(fx!.env, 'zoho-burst', now + 900_000, {
+      fetchFn, backfillStart: 3, folder: 'inbox', limit: 20,
+    });
+    expect(next).toMatchObject({ ok: true, nextBackfillStart: 13, hasMore: true, cursor: String(now - 3600_000) });
+    expect(await fx!.db.prepare('SELECT count(*) n FROM crm_messages').first('n')).toBe(10);
   });
 });
+
+async function setupMailbox(now: number) {
+  await setupFixture({ localTest: false, extraEnv: {
+    CRM_ZOHO_MAIL_ENABLED: 'true', CRM_ZOHO_MAIL_OAUTH: JSON.stringify({ accessToken: 'fixture' }),
+  } });
+  await fx!.db.prepare(`INSERT INTO crm_channel_accounts (
+    id, channel, provider, label, external_id, mode, active, secret_name, config_json, poll_cursor,
+    health_state, rev, created_by, created_at, updated_at)
+    VALUES ('zoho-burst','email','email_zoho','Mailbox','desk@example.org','production',1,
+    'CRM_ZOHO_MAIL_OAUTH',?,?,'connected',1,'owner1',100,100)`)
+    .bind(JSON.stringify({ dataCenter: 'in', zohoAccountId: 'desk', folderId: 'inbox',
+      sentFolderId: 'sent', pollSentCopies: true, readOnly: true }), String(now - 3600_000)).run();
+}
+
+function mailboxFetch(folders: { inbox: number[]; sent: number[] }, offsets: string[]): typeof fetch {
+  return async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/messages/view')) {
+      const folderId = url.searchParams.get('folderId') === 'sent' ? 'sent' : 'inbox';
+      const start = Number(url.searchParams.get('start'));
+      const limit = Number(url.searchParams.get('limit'));
+      offsets.push(folderId + ':' + start);
+      const rows = folders[folderId].slice(start - 1, start - 1 + limit);
+      return Response.json({ data: rows.map((receivedTime) => ({
+        messageId: 'm' + receivedTime, folderId, receivedTime, sentDateInGMT: '', subject: 'Question',
+        references: null, headerMessageId: '', inReplyTo: null,
+        fromAddress: folderId === 'inbox' ? 'person@example.org' : 'desk@example.org',
+        toAddress: folderId === 'sent' ? 'person@example.org' : 'desk@example.org',
+        summary: 'Preview only',
+      })) });
+    }
+    if (url.pathname.endsWith('/header')) {
+      return Response.json({ data: { headerContent: 'Message-ID: <' + url.pathname.split('/').at(-2) + '@example.org>' } });
+    }
+    return Response.json({ data: { content: '<p>Complete content</p>' } });
+  };
+}

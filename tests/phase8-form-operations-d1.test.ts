@@ -144,3 +144,20 @@ it('rejects configuration changes and graph races before serializing operational
   db=afterProjection(async()=>{await applyChanges(f.env,'alice',[{id:'record-new',collection:'tasks',patch:{status:'done'},ts:now}],{serverTs:true});},2);
   const response=await read('/f1/operations','alice',{...f.env,DB:db});expect(response.status).toBe(409);expect(await response.json()).toEqual({error:'form_operations_sources_changed',retryable:true});
 });
+
+it('lists only accepted response references in the current destination and never returns source payloads', async () => {
+  await seed(true);
+  const response = await read('/responses/index');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const page = await response.json() as { items: { recordId: string; sequence: number }[]; next: number | null };
+  expect(page.items.map(item => item.recordId)).toEqual(['record-old', 'record-done', 'record-new']);
+  expect(page.next).toBeNull();
+  expect(JSON.stringify(page)).not.toContain('NEVER_COPY');
+  expect((await read('/responses/index?before=-1')).status).toBe(400);
+  const older = await read('/responses/index?before=' + page.items[1]!.sequence);
+  expect(await older.json()).toMatchObject({ items: [{ recordId: 'record-new' }] });
+  await f.db.prepare("INSERT INTO space_members(space_id,user_id,role) VALUES('space-core','bob','viewer')").run();
+  expect(await (await read('/responses/index', 'bob')).json()).toEqual({ items: [], next: null });
+  expect((await formsApi.request('/responses/index', {}, f.env)).status).toBe(401);
+});

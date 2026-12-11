@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   AlertCircle,
@@ -13,6 +13,7 @@ import {
   Ticket,
   UserRoundX,
 } from 'lucide-react';
+import { CRM_CAPABILITIES } from '../../../shared/crm/capabilities';
 import type { CrmStatus } from '../../../shared/crm/contracts';
 import type { HomeSummaryResponse, HomeWorkItemDto } from '../../../shared/crm/programmes';
 import { PERMISSION_PROTOCOL } from '../../../shared/protocol';
@@ -49,6 +50,11 @@ const DAY = 86_400_000;
 
 /** "Overdue 3 days", "Due today", "2 h ago" — short, scannable relative time. */
 function whenLabel(item: HomeWorkItemDto, now: number): { text: string; tone: Tone } {
+  if (item.kind === 'hold_expiring' && item.dueTs) {
+    const minutes = Math.ceil((item.dueTs - now) / 60_000);
+    if (minutes <= 0) return { text: 'Check hold', tone: 'err' };
+    return { text: minutes < 60 ? `${minutes} min left` : `${Math.floor(minutes / 60)} h ${minutes % 60} min left`, tone: 'err' };
+  }
   if (item.kind === 'followup_overdue' && item.dueTs) {
     const days = Math.max(1, Math.round((now - item.dueTs) / DAY));
     return { text: `Overdue ${days} day${days === 1 ? '' : 's'}`, tone: 'err' };
@@ -126,7 +132,7 @@ function AttentionSection({ group, now, limit = 6 }: { group: AttentionGroup; no
         ))}
       </ul>
       {group.items.length > limit && (
-        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]">
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 min-h-11 px-2 text-xs font-medium text-[var(--crm-text-muted)] hover:text-[var(--crm-text)]">
           {expanded ? 'Show fewer' : `Show all ${group.items.length}`}
         </button>
       )}
@@ -165,24 +171,37 @@ export function CrmHome({ status }: { status: CrmStatus }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const generation = useRef(0);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const loadHome = useCallback(async () => {
     if (isOffline) return;
+    const request = ++generation.current;
+    setRefreshKey(request);
     setLoading(true);
     setLoadFailed(false);
     try {
-      setHome(await fetchCrmHome());
+      const work = await fetchCrmHome();
+      if (request !== generation.current) return;
+      setHome(work);
       setNow(Date.now());
     } catch {
-      setLoadFailed(true);
+      if (request === generation.current) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }, [isOffline]);
 
   useEffect(() => {
     void loadHome();
+    return () => { generation.current += 1; };
   }, [loadHome]);
+
+  useEffect(() => {
+    if (!home?.today.some((item) => item.kind === 'hold_expiring')) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [home]);
 
   // Group by operational significance, not by data source.
   const groups = useMemo<AttentionGroup[]>(() => {
@@ -194,11 +213,11 @@ export function CrmHome({ status }: { status: CrmStatus }) {
     const isConv = (i: HomeWorkItemDto) => i.kind === 'conversation_unanswered';
     const isFollow = (k: HomeWorkItemDto['kind']) => k === 'followup_overdue' || k === 'followup_due';
     const list: AttentionGroup[] = [
+      { id: 'bookings', title: 'Bookings needing action', hint: 'Paid without a seat and expiring holds', icon: Ticket, items: pick((i) => i.kind === 'paid_without_seat').concat(pick((i) => i.kind === 'hold_expiring')) },
       { id: 'replies', title: 'Awaiting your reply', hint: 'Conversations assigned to you', icon: Inbox, items: pick((i) => isConv(i) && !sharedIds.has(i.id)) },
       { id: 'enquiries', title: 'New conversations', hint: 'Unassigned; nobody has picked these up yet', icon: UserRoundX, items: pick((i) => isConv(i) && sharedIds.has(i.id)) },
       { id: 'overdue', title: 'Overdue follow-ups', hint: 'Past their due date', icon: AlertCircle, items: pick((i) => i.kind === 'followup_overdue') },
       { id: 'reviews', title: 'Approvals and reviews', hint: 'Waiting on a decision', icon: ClipboardCheck, items: pick((i) => i.kind === 'approval_pending' || i.kind === 'application_ageing') },
-      { id: 'bookings', title: 'Bookings needing action', hint: 'Paid without a seat and expiring holds', icon: Ticket, items: pick((i) => i.kind === 'paid_without_seat').concat(pick((i) => i.kind === 'hold_expiring')) },
       { id: 'due', title: 'Due soon', hint: 'Follow-ups due today and this week', icon: CalendarClock, items: pick((i) => i.kind === 'followup_due') },
       { id: 'renewals', title: 'Membership renewals', hint: 'Renewals coming due', icon: Repeat, items: pick((i) => i.kind === 'membership_renewal_due') },
     ];
@@ -231,9 +250,13 @@ export function CrmHome({ status }: { status: CrmStatus }) {
                 : loadFailed
                   ? 'Could not load your work.'
                   : 'Loading your work…'
+              : isOffline || loadFailed
+                ? 'Showing the last loaded work list.'
+              : home.partial
+                ? `Showing ${attentionTotal} item${attentionTotal === 1 ? '' : 's'} from a partial work list.`
               : attentionTotal === 0
                 ? 'Nothing needs your attention right now.'
-                : `${attentionTotal} item${attentionTotal === 1 ? '' : 's'} need attention`}
+                : `${attentionTotal} item${attentionTotal === 1 ? ' needs' : 's need'} attention`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +293,7 @@ export function CrmHome({ status }: { status: CrmStatus }) {
           </h2>
           {home?.partial && (
             <p className="text-xs text-[var(--crm-text-muted)]">
-              Partial view: capped recent records scanned. Visit individual databases for complete lists.
+              Some items may be missing. Open the relevant section to review its full list.
             </p>
           )}
 
@@ -296,7 +319,7 @@ export function CrmHome({ status }: { status: CrmStatus }) {
             </div>
           )}
 
-          {home && groups.length === 0 && (
+          {home && !home.partial && !loadFailed && !isOffline && groups.length === 0 && (
             <div className="rounded-md border border-dashed border-[var(--crm-border-strong)] px-6 py-10 text-center">
               <p className="text-sm font-medium">You're all caught up</p>
               <p className="mx-auto mt-1 max-w-sm text-[13px] text-[var(--crm-text-muted)]">
@@ -342,17 +365,15 @@ export function CrmHome({ status }: { status: CrmStatus }) {
                 <GlanceRow label="Pending approvals" value={home.counts.pendingApprovals} to="/crm/applications" tone={home.counts.pendingApprovals ? 'warn' : undefined} />
                 <GlanceRow label="Ageing applications" value={home.counts.ageingApplications} to="/crm/applications" tone={home.counts.ageingApplications ? 'warn' : undefined} />
                 <GlanceRow label="Due follow-ups" value={home.counts.dueFollowUps} to="/crm/activities" />
-                <GlanceRow label="Awaiting reply" value={home.counts.unansweredConversations} to="/crm/conversations" />
-                <GlanceRow
-                  label="Unassigned"
-                  value={home.counts.unassignedConversations + home.counts.unassignedFollowUps}
-                  to="/crm/conversations"
-                />
+                <GlanceRow label="Awaiting reply" value={home.counts.unansweredConversations} to="/crm/conversations?filter=needs_reply" />
+                <GlanceRow label="Unassigned conversations" value={home.counts.unassignedConversations} to="/crm/conversations?filter=unassigned" />
+                <GlanceRow label="Unassigned follow-ups" value={home.counts.unassignedFollowUps} to="/crm/activities" />
+                <GlanceRow label="Booking alerts shown" value={groups.find((group) => group.id === 'bookings')?.items.length ?? 0} to="/crm/bookings" />
               </ul>
             </section>
           )}
 
-          {status.externalBookings && <RebirthFollowUps />}
+          {status.externalBookings && (refreshKey > 0 || isOffline) && <RebirthFollowUps key={refreshKey} />}
 
           {home && home.recently.length > 0 && (
             <section aria-labelledby="home-recent">
@@ -377,10 +398,10 @@ export function CrmHome({ status }: { status: CrmStatus }) {
               Your CRM access
             </h2>
             <p className="text-[13px] text-[var(--crm-text-muted)]">
-              {status.owner ? 'Owner' : 'Member'} · <span className="tabular-nums">{status.capabilities.length} of 13 enabled</span>
+              {status.owner ? 'Owner' : 'Member'} · <span className="tabular-nums">{new Set(status.capabilities.map((grant) => grant.capability)).size} of {CRM_CAPABILITIES.length} enabled</span>
             </p>
             {canManage && (
-              <Link to="/crm/settings/access" className="crm-link mt-1 inline-block text-[13px]">
+              <Link to="/crm/settings/access" className="crm-link mt-1 inline-flex min-h-11 items-center text-[13px]">
                 Manage accounts and capabilities
               </Link>
             )}

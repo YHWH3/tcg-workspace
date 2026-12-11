@@ -1,3 +1,5 @@
+import { currencyMinorExponent } from '../../shared/crm/operations';
+import { merchantObservationMerge } from './merchantMerge';
 import { sha256Hex } from '../password';
 import type { MerchantMode } from './merchantProvider';
 
@@ -11,8 +13,8 @@ const ORDER_ID_RE = /^order_[A-Za-z0-9]{1,80}$/;
 const REFERENCE_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 const STATUS_RE = /^[a-z_]{1,40}$/;
-const ZERO_DECIMAL_CURRENCIES = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
-
+// Construct once per isolate. Unknown ISO-like strings otherwise silently default to two decimal places.
+const supportedCurrencies = new Set(Intl.supportedValuesOf('currency'));
 /** Strict RFC-4180 CSV parser supporting quoted fields, embedded commas/newlines, and escaped quotes. */
 export function parseCsvTable(raw: string): { headers: string[]; rows: Record<string, string>[] } {
   const text = raw.replace(/^\uFEFF/, '');
@@ -51,6 +53,7 @@ export function parseCsvTable(raw: string): { headers: string[]; rows: Record<st
       field += ch;
     }
   }
+  if (inQuotes) throw new Error('invalid_csv_quotes');
   if (field.length > 0 || row.length > 0) {
     row.push(field);
     if (row.some((cell) => cell.length > 0)) matrix.push(row);
@@ -73,11 +76,14 @@ export function parseCsvTable(raw: string): { headers: string[]; rows: Record<st
 
 /** Exact decimal-to-minor integer conversion (zero floating-point drift). */
 export function parseExportAmountMinor(raw: string | undefined, currency: string): number | null {
-  const cleaned = (raw ?? '').trim().replaceAll(',', '');
+  const text = (raw ?? '').trim();
+  if (text.includes(',') && !/^\d{1,3}(?:,\d{2})*(?:,\d{3})+(?:\.\d+)?$/.test(text)) return null;
+  const cleaned = text.replaceAll(',', '');
   if (!cleaned) return null;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
-  const decimals = ZERO_DECIMAL_CURRENCIES.has(currency) ? 0 : 2;
+  if (!supportedCurrencies.has(currency)) return null;
+  const decimals = currencyMinorExponent(currency);
   const whole = match[1]!;
   const frac = match[2] ?? '';
   if (frac.length > decimals) {
@@ -169,10 +175,18 @@ export async function parseRazorpayPaymentsExport(
     seen.add(id);
     const status = STATUS_RE.test(statusRaw) ? statusRaw : null;
     const capRaw = (row['captured'] ?? '').toLowerCase();
-    const paymentCaptured = capRaw === '1' || capRaw === 'true' ? true : capRaw === '0' || capRaw === 'false' ? false : null;
+    const paymentCaptured = capRaw === '1' || capRaw === 'true' ? true
+      : capRaw === '0' || capRaw === 'false' ? false
+      : status === 'captured' || status === 'refunded' ? true : null;
+    if ((paymentCaptured === false && (status === 'captured' || status === 'refunded'))
+      || (paymentCaptured && (status === 'authorized' || status === 'failed' || status === 'created'))) {
+      skippedRows++;
+      continue;
+    }
     const refundedMinor = parseExportAmountMinor(row['amount_refunded'], currency);
-    const feeMinor = parseExportAmountMinor(row['fee'], 'INR');
-    const taxMinor = parseExportAmountMinor(row['tax'], 'INR');
+    const feeCode = (row['fee_currency'] || row['base_currency'] || (currency === 'INR' ? 'INR' : '')).toUpperCase();
+    const feeMinor = parseExportAmountMinor(row['fee'], feeCode);
+    const taxMinor = parseExportAmountMinor(row['tax'], feeCode);
     const orderId = row['order_id'] && ORDER_ID_RE.test(row['order_id']) ? row['order_id'] : null;
     rows.push({
       id,
@@ -184,7 +198,7 @@ export async function parseRazorpayPaymentsExport(
       paymentRefundedMinor: refundedMinor,
       feeMinor,
       taxMinor,
-      feeCurrency: feeMinor === null && taxMinor === null ? null : (currency === 'INR' ? 'INR' : null),
+      feeCurrency: feeMinor === null && taxMinor === null ? null : feeCode,
       reference: orderId,
       createdAt,
       observedAt: opts.observedAt,
@@ -377,7 +391,7 @@ export interface NormalizedExportSettlementRecon {
 /** Strictly PII-stripping Razorpay Refunds CSV parser. */
 export async function parseRazorpayRefundsExport(
   csvText: string,
-  opts: { timeZoneOffsetMinutes: number; observedAt: number },
+  opts: { timeZoneOffsetMinutes: number; observedAt: number; paymentCurrencies?: ReadonlyMap<string, string> },
 ): Promise<{ sha256: string; rows: NormalizedExportEvidenceRow[]; skippedRows: number }> {
   const sha256 = await sha256Hex(csvText);
   const { headers, rows: rawRows } = parseCsvTable(csvText);
@@ -393,8 +407,13 @@ export async function parseRazorpayRefundsExport(
     const paymentIdRaw = row['payment_id'] ?? row['payment id'] ?? '';
     const paymentId = PAYMENT_ID_RE.test(paymentIdRaw) ? paymentIdRaw : null;
     const currencyRaw = (row['currency'] ?? '').toUpperCase();
-    const currency = CURRENCY_RE.test(currencyRaw) ? currencyRaw : 'XXX';
-    const amountMinor = parseExportAmountMinor(row['amount'], currency === 'XXX' ? 'INR' : currency);
+    const paymentCurrency = paymentId ? opts.paymentCurrencies?.get(paymentId) : undefined;
+    if (paymentCurrency && currencyRaw && currencyRaw !== paymentCurrency) {
+      skippedRows++;
+      continue;
+    }
+    const currency = currencyRaw || paymentCurrency || 'XXX';
+    const amountMinor = parseExportAmountMinor(row['amount'], currency);
     const createdAt = parseDashboardTimestampMs(row['created_at'], opts.timeZoneOffsetMinutes);
     const statusRaw = (row['status'] ?? '').toLowerCase();
     const status = STATUS_RE.test(statusRaw) ? statusRaw : null;
@@ -441,7 +460,7 @@ export async function parseRazorpaySettlementsExport(
     const id = row[idCol] ?? '';
     const currencyRaw = (row['currency'] ?? '').toUpperCase();
     const currency = CURRENCY_RE.test(currencyRaw) ? currencyRaw : 'XXX';
-    const amountMinor = parseExportAmountMinor(row['amount'], currency === 'XXX' ? 'INR' : currency);
+    const amountMinor = parseExportAmountMinor(row['amount'], currency);
     const createdAt = parseDashboardTimestampMs(row['created_at'], opts.timeZoneOffsetMinutes);
     const statusRaw = (row['status'] ?? '').toLowerCase();
     const status = STATUS_RE.test(statusRaw) ? statusRaw : null;
@@ -450,8 +469,9 @@ export async function parseRazorpaySettlementsExport(
       continue;
     }
     seen.add(id);
-    const feeMinor = parseExportAmountMinor(row['fees'] || row['fee'], 'INR');
-    const taxMinor = parseExportAmountMinor(row['tax'], 'INR');
+    const feeCode = (row['fee_currency'] || currency).toUpperCase();
+    const feeMinor = parseExportAmountMinor(row['fees'] || row['fee'], feeCode);
+    const taxMinor = parseExportAmountMinor(row['tax'], feeCode);
     const utrRaw = row['utr'] ?? '';
     const reference = REFERENCE_RE.test(utrRaw) ? utrRaw : null;
     rows.push({
@@ -463,7 +483,7 @@ export async function parseRazorpaySettlementsExport(
       amountMinor,
       feeMinor,
       taxMinor,
-      feeCurrency: feeMinor === null && taxMinor === null ? null : (currency === 'INR' ? 'INR' : null),
+      feeCurrency: feeMinor === null && taxMinor === null ? null : feeCode,
       reference,
       createdAt,
       observedAt: opts.observedAt,
@@ -515,7 +535,7 @@ export async function parseRazorpaySettlementReconExport(
 /** Strictly PII-stripping Razorpay Disputes CSV parser. */
 export async function parseRazorpayDisputesExport(
   csvText: string,
-  opts: { timeZoneOffsetMinutes: number; observedAt: number },
+  opts: { timeZoneOffsetMinutes: number; observedAt: number; paymentCurrencies?: ReadonlyMap<string, string> },
 ): Promise<{ sha256: string; rows: NormalizedExportEvidenceRow[]; skippedRows: number }> {
   const sha256 = await sha256Hex(csvText);
   const { headers, rows: rawRows } = parseCsvTable(csvText);
@@ -531,8 +551,13 @@ export async function parseRazorpayDisputesExport(
     const paymentIdRaw = row['payment_id'] ?? row['payment id'] ?? '';
     const paymentId = PAYMENT_ID_RE.test(paymentIdRaw) ? paymentIdRaw : null;
     const currencyRaw = (row['currency'] ?? '').toUpperCase();
-    const currency = CURRENCY_RE.test(currencyRaw) ? currencyRaw : 'XXX';
-    const amountMinor = parseExportAmountMinor(row['amount'], currency === 'XXX' ? 'INR' : currency);
+    const paymentCurrency = paymentId ? opts.paymentCurrencies?.get(paymentId) : undefined;
+    if (paymentCurrency && currencyRaw && currencyRaw !== paymentCurrency) {
+      skippedRows++;
+      continue;
+    }
+    const currency = currencyRaw || paymentCurrency || 'XXX';
+    const amountMinor = parseExportAmountMinor(row['amount'], currency);
     const createdAt = parseDashboardTimestampMs(row['created_at'], opts.timeZoneOffsetMinutes);
     const statusRaw = (row['status'] ?? '').toLowerCase();
     const status = STATUS_RE.test(statusRaw) ? statusRaw : null;
@@ -580,14 +605,30 @@ export async function importProtectedMerchantExport(
   },
 ) {
   const observedAt = input.observedAt ?? Date.now();
-  const observedSec = Math.floor(observedAt / 1000);
   const stmts: D1PreparedStatement[] = [];
 
   const payments = input.paymentsCsv?.trim()
     ? await parseRazorpayPaymentsExport(input.paymentsCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt })
     : null;
+  // Resolve scale before converting any decimal. One bounded database query
+  // covers all payment identities across both exports, including an older capture.
+  const paymentCurrencies = new Map(payments?.rows.map(row => [row.id, row.currency]));
+  const linkedIds = new Set<string>();
+  for (const csv of [input.refundsCsv, input.disputesCsv]) {
+    if (!csv?.trim()) continue;
+    for (const row of parseCsvTable(csv).rows) {
+      const id = row['payment_id'] ?? row['payment id'];
+      if (id && PAYMENT_ID_RE.test(id)) linkedIds.add(id);
+    }
+  }
+  if (linkedIds.size) {
+    const matches = await db.prepare(`SELECT id, currency FROM crm_merchant_evidence
+      WHERE mode = ? AND kind = 'payment' AND currency <> 'XXX' AND id IN (SELECT value FROM json_each(?))`)
+      .bind(mode, JSON.stringify([...linkedIds])).all<{ id: string; currency: string }>();
+    for (const match of matches.results) paymentCurrencies.set(match.id, match.currency);
+  }
   const refunds = input.refundsCsv?.trim()
-    ? await parseRazorpayRefundsExport(input.refundsCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt })
+    ? await parseRazorpayRefundsExport(input.refundsCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt, paymentCurrencies })
     : null;
   const settlements = input.settlementsCsv?.trim()
     ? await parseRazorpaySettlementsExport(input.settlementsCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt })
@@ -596,7 +637,7 @@ export async function importProtectedMerchantExport(
     ? await parseRazorpaySettlementReconExport(input.settlementReconCsv, observedAt)
     : null;
   const disputes = input.disputesCsv?.trim()
-    ? await parseRazorpayDisputesExport(input.disputesCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt })
+    ? await parseRazorpayDisputesExport(input.disputesCsv, { timeZoneOffsetMinutes: input.timeZoneOffsetMinutes, observedAt, paymentCurrencies })
     : null;
   const paymentPages = input.paymentPagesCsv?.trim()
     ? await parseRazorpayPaymentPagesExport(input.paymentPagesCsv, observedAt)
@@ -616,18 +657,7 @@ export async function importProtectedMerchantExport(
           value ->> '$.paymentRefundedMinor', value ->> '$.feeMinor', value ->> '$.taxMinor',
           value ->> '$.feeCurrency', NULL, NULL, value ->> '$.reference', value ->> '$.createdAt', value ->> '$.observedAt'
         FROM json_each(?) WHERE true
-        ON CONFLICT (mode, kind, id) DO UPDATE SET
-          status = COALESCE(excluded.status, status),
-          currency = CASE WHEN excluded.currency = 'XXX' THEN currency ELSE excluded.currency END,
-          amount_minor = excluded.amount_minor,
-          payment_captured = COALESCE(excluded.payment_captured, payment_captured),
-          payment_refunded_minor = COALESCE(excluded.payment_refunded_minor, payment_refunded_minor),
-          fee_minor = COALESCE(excluded.fee_minor, fee_minor),
-          tax_minor = COALESCE(excluded.tax_minor, tax_minor),
-          fee_currency = COALESCE(excluded.fee_currency, fee_currency),
-          reference = COALESCE(excluded.reference, reference),
-          observed_at = excluded.observed_at
-        WHERE excluded.observed_at >= crm_merchant_evidence.observed_at`)
+        ${merchantObservationMerge('dashboard')}`)
         .bind(mode, JSON.stringify(payments.rows)),
     );
   }
@@ -647,17 +677,7 @@ export async function importProtectedMerchantExport(
           value ->> '$.feeMinor', value ->> '$.taxMinor', value ->> '$.feeCurrency',
           NULL, NULL, value ->> '$.reference', value ->> '$.createdAt', value ->> '$.observedAt'
         FROM json_each(?) WHERE true
-        ON CONFLICT (mode, kind, id) DO UPDATE SET
-          payment_id = COALESCE(excluded.payment_id, payment_id),
-          status = COALESCE(excluded.status, status),
-          currency = CASE WHEN excluded.currency = 'XXX' THEN currency ELSE excluded.currency END,
-          amount_minor = excluded.amount_minor,
-          fee_minor = COALESCE(excluded.fee_minor, fee_minor),
-          tax_minor = COALESCE(excluded.tax_minor, tax_minor),
-          fee_currency = COALESCE(excluded.fee_currency, fee_currency),
-          reference = COALESCE(excluded.reference, reference),
-          observed_at = excluded.observed_at
-        WHERE excluded.observed_at >= crm_merchant_evidence.observed_at`)
+        ${merchantObservationMerge('dashboard')}`)
         .bind(mode, JSON.stringify(genericRows)),
     );
   }
@@ -692,7 +712,7 @@ export async function importProtectedMerchantExport(
           page_title = COALESCE(excluded.page_title, page_title),
           item_amount_minor = COALESCE(excluded.item_amount_minor, item_amount_minor),
           total_amount_minor = COALESCE(excluded.total_amount_minor, total_amount_minor),
-          payment_status = COALESCE(excluded.payment_status, payment_status),
+          payment_status = COALESCE(payment_status, excluded.payment_status),
           export_sha256 = excluded.export_sha256,
           observed_at = excluded.observed_at
         WHERE excluded.observed_at >= crm_merchant_payment_page_associations.observed_at`)
@@ -711,51 +731,33 @@ export async function importProtectedMerchantExport(
           NULL, NULL, NULL, '[]', value ->> '$.createdAt', value ->> '$.expiresAt', value ->> '$.observedAt'
         FROM json_each(?) WHERE true
         ON CONFLICT (mode, id) DO UPDATE SET
-          status = excluded.status,
-          amount_paid_minor = excluded.amount_paid_minor,
+          status = CASE WHEN excluded.amount_paid_minor > amount_paid_minor THEN excluded.status ELSE status END,
+          amount_paid_minor = MAX(amount_paid_minor, excluded.amount_paid_minor),
           expires_at = COALESCE(excluded.expires_at, expires_at),
           observed_at = excluded.observed_at
-        WHERE excluded.observed_at >= crm_merchant_payment_links.observed_at`)
+        WHERE excluded.amount_minor = amount_minor AND excluded.currency = currency
+          AND excluded.amount_paid_minor > amount_paid_minor AND status <> 'paid' `)
         .bind(mode, JSON.stringify(paymentLinks.rows)),
     );
   }
 
-  if (typeof input.historyStartSec === 'number' && Number.isFinite(input.historyStartSec)) {
-    const primaryKinds: ('payment' | 'refund' | 'settlement' | 'dispute')[] = [];
-    if (payments) primaryKinds.push('payment');
-    if (refunds) primaryKinds.push('refund');
-    if (settlements) primaryKinds.push('settlement');
-    if (disputes) primaryKinds.push('dispute');
-    for (const kind of primaryKinds) {
-      stmts.push(
-        db.prepare(`INSERT INTO crm_merchant_evidence_progress (
-          mode, kind, lane, history_start, complete_through, last_success_at, last_error, failures)
-          VALUES (?, ?, 'history', ?, ?, ?, NULL, 0)
-          ON CONFLICT (mode, kind, lane) DO UPDATE SET
-            history_start = excluded.history_start,
-            complete_through = MAX(COALESCE(complete_through, 0), excluded.complete_through),
-            last_success_at = MAX(COALESCE(last_success_at, 0), excluded.last_success_at),
-            last_error = NULL,
-            failures = 0`)
-          .bind(mode, kind, input.historyStartSec, observedSec, observedAt),
-      );
-    }
-    const secondaryKinds: ('settlement_recon' | 'payment_link')[] = [];
-    if (settlementRecon) secondaryKinds.push('settlement_recon');
-    if (paymentLinks) secondaryKinds.push('payment_link');
-    for (const kind of secondaryKinds) {
-      stmts.push(
-        db.prepare(`INSERT INTO crm_merchant_source_progress (
-          mode, kind, lane, history_start, complete_through, last_success_at, last_error, failures)
-          VALUES (?, ?, 'history', ?, ?, ?, NULL, 0)
-          ON CONFLICT (mode, kind, lane) DO UPDATE SET
-            history_start = excluded.history_start,
-            complete_through = MAX(COALESCE(complete_through, 0), excluded.complete_through),
-            last_success_at = MAX(COALESCE(last_success_at, 0), excluded.last_success_at),
-            last_error = NULL,
-            failures = 0`)
-          .bind(mode, kind, input.historyStartSec, observedSec, observedAt),
-      );
+  // An upload proves receipt of this file only. It cannot attest to a
+  // contiguous provider history or clear a prior scan/credential error.
+  if (input.historyStartSec != null) {
+    const streams = { payment: payments, refund: refunds, settlement: settlements, dispute: disputes,
+      settlement_recon: settlementRecon, payment_link: paymentLinks };
+    for (const [kind, result] of Object.entries(streams)) {
+      if (!result) continue;
+      const table = kind === 'payment_link' || kind === 'settlement_recon'
+        ? 'crm_merchant_source_progress' : 'crm_merchant_evidence_progress';
+      const error = result.skippedRows ? 'export_rows_skipped' : result.rows.length ? null : 'export_no_rows';
+      stmts.push(db.prepare(`INSERT INTO ${table} (mode, kind, lane, history_start, last_success_at, last_error)
+        VALUES (?, ?, 'history', ?, ?, ?)
+        ON CONFLICT (mode, kind, lane) DO UPDATE SET
+          last_success_at = COALESCE(MAX(last_success_at, excluded.last_success_at), last_success_at, excluded.last_success_at),
+          last_error = CASE WHEN last_error IN ('export_rows_skipped', 'export_no_rows') OR last_error IS NULL
+            THEN excluded.last_error ELSE last_error END`)
+        .bind(mode, kind, input.historyStartSec, error ? null : observedAt, error));
     }
   }
 
@@ -777,10 +779,12 @@ export async function importProtectedMerchantExport(
     disputesImported: disputes?.rows.length ?? 0,
     disputesSkipped: disputes?.skippedRows ?? 0,
     disputesSha256: disputes?.sha256 ?? null,
+    paymentPagesSkipped: paymentPages?.skippedMalformed ?? 0,
     paymentPagesAttributed: paymentPages?.attributed.length ?? 0,
     paymentPagesUnresolved: paymentPages?.unresolvedWithoutPaymentId ?? 0,
     paymentPageCount: paymentPages?.distinctPageIds.length ?? 0,
     paymentPagesSha256: paymentPages?.sha256 ?? null,
+    paymentLinksSkipped: paymentLinks?.skippedRows ?? 0,
     paymentLinksImported: paymentLinks?.rows.length ?? 0,
     paymentLinksHasPaymentIdColumn: paymentLinks?.hasPaymentIdColumn ?? null,
     paymentLinksSha256: paymentLinks?.sha256 ?? null,

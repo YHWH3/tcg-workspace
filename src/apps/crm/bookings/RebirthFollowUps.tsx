@@ -42,6 +42,11 @@ function FollowUpsCard() {
                 <span className="font-medium text-[var(--crm-text)]">{source.environment === 'test' ? 'Test' : 'Live'}</span>
                 {' · '}{source.paused ? 'Sync paused' : source.lastAppliedAt ? `Last import ${new Date(source.lastAppliedAt).toLocaleString()}` : 'Waiting for the first import'}
                 {source.collectionPaused !== null && source.lastAppliedAt !== null && <span> · {source.collectionPaused} with collection paused</span>}
+                {!!source.confirmedWithoutPerson && (
+                  <Link to={`/crm/bookings/external?environment=${source.environment}&filter=unlinked`} className="crm-link flex min-h-11 items-center">
+                    Review {source.confirmedWithoutPerson} confirmed {source.confirmedWithoutPerson === 1 ? 'booking' : 'bookings'} without a linked person
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

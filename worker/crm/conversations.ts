@@ -1267,6 +1267,9 @@ function sendMessageCommand(): CommandDefinition<
 
       const account = await resolveChannelAccountForSend(env.DB, conv.channel, conv.channel_account_id);
       const accountConfig = parseChannelAccountConfig(account?.config_json);
+      if (account?.provider === 'email_zoho' && account.mode === 'production' && accountConfig.readOnly !== false) {
+        return { kind: 'refuse', error: 'provider_unavailable', detail: { reason: 'zoho_account_read_only' } };
+      }
       if (conv.channel_account_id && !account) {
         return { kind: 'refuse', error: 'provider_unavailable', detail: { reason: 'channel_account_not_found' } };
       }
@@ -1654,6 +1657,9 @@ function retryMessageCommand(): CommandDefinition<RetryMessageInput, { messageId
 
       const account = await resolveChannelAccountForSend(env.DB, conv.channel, conv.channel_account_id);
       const accountConfig = parseChannelAccountConfig(account?.config_json);
+      if (account?.provider === 'email_zoho' && account.mode === 'production' && accountConfig.readOnly !== false) {
+        return { kind: 'refuse', error: 'provider_unavailable', detail: { reason: 'zoho_account_read_only' } };
+      }
       if (!account && !isLocalTestSimulatedMode(env)) {
         return { kind: 'refuse', error: 'provider_unavailable' };
       }
@@ -2025,9 +2031,12 @@ export async function readConversations(
                 (SELECT substr(m.body_text, 1, 160) FROM crm_messages m
                   WHERE m.conversation_id = c.id AND m.direction IN ('inbound', 'outbound')
                   ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_preview
-         FROM crm_conversations c ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?`,
+         FROM crm_conversations c
+         WHERE (?1 IS NULL OR c.channel = ?1)
+           AND (?2 IS NULL OR (c.last_message_at, c.id) < (?2, ?3))
+         ORDER BY c.last_message_at DESC, c.id DESC LIMIT ?4`,
       )
-      .bind(CONV_SCAN_LIMIT + 1),
+      .bind(opts.channel || null, parsedCursor?.ts ?? null, parsedCursor?.id ?? null, CONV_SCAN_LIMIT + 1),
     env.DB.prepare(`SELECT id, name FROM users`),
   ]);
 
@@ -2055,7 +2064,8 @@ export async function readConversations(
   ];
   const readableLinked = await loadReadableTaskRecords(env, gate, linkedIds);
 
-  const counts = { all: 0, unassigned: 0, mine: 0, unmatched: 0, snoozed: 0, closed: 0, notifications: 0 };
+  const counts = { all: 0, unassigned: 0, mine: 0, unmatched: 0, snoozed: 0, closed: 0, notifications: 0, needs_reply: 0 };
+  const awaitingReply = new Set<string>();
   const visible: typeof rows = [];
   const triageById = new Map<string, TriageResult>();
   for (const r of rows) {
@@ -2077,18 +2087,23 @@ export async function readConversations(
     const triage = classifyConversation({ channel: r.channel, senderEndpoint: r.last_sender, subject: r.subject });
     triageById.set(r.id, triage);
     if (r.state === 'open' && triage.kind === 'notification') counts.notifications += 1;
+    if (r.state === 'open' && triage.kind !== 'notification' && r.last_inbound_at !== null &&
+        (r.last_outbound_at === null || r.last_inbound_at > r.last_outbound_at)) {
+      awaitingReply.add(r.id);
+    }
   }
+  counts.needs_reply = awaitingReply.size;
 
   const finalAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { gate });
   if (!finalAuth.ok) return { status: finalAuth.status, body: finalAuth.body };
 
   const filter: ConversationFilter =
-    opts.filter === 'unassigned' || opts.filter === 'mine' || opts.filter === 'unmatched' || opts.filter === 'snoozed' || opts.filter === 'closed' || opts.filter === 'notifications'
+    opts.filter === 'needs_reply' || opts.filter === 'unassigned' || opts.filter === 'mine' || opts.filter === 'unmatched' || opts.filter === 'snoozed' || opts.filter === 'closed' || opts.filter === 'notifications'
       ? opts.filter
       : 'all';
 
   const channelFiltered = visible.filter((r) => {
-    if (opts.channel && r.channel !== opts.channel) return false;
+    if (filter === 'needs_reply') return awaitingReply.has(r.id);
     if (filter === 'unassigned') return r.state === 'open' && !r.assignee_id;
     if (filter === 'mine') return r.state === 'open' && r.assignee_id === actorId;
     if (filter === 'unmatched') return r.state === 'open' && !r.person_id;
@@ -2098,18 +2113,12 @@ export async function readConversations(
     return r.state !== 'spam';
   });
 
-  const afterCursor = parsedCursor
-    ? channelFiltered.filter(
-        (c) =>
-          c.last_message_at < parsedCursor!.ts ||
-          (c.last_message_at === parsedCursor!.ts && c.id < parsedCursor!.id),
-      )
-    : channelFiltered;
-
-  const hasMore = afterCursor.length > CONV_PAGE_LIMIT;
-  const pageRows = afterCursor.slice(0, CONV_PAGE_LIMIT);
-  const last = pageRows[pageRows.length - 1];
-  const next = hasMore && last ? encodeTimeIdCursor(last.last_message_at, last.id) : null;
+  const pageRows = channelFiltered.slice(0, CONV_PAGE_LIMIT);
+  // A cursor must name a readable row, even when scanning through a sparse
+  // filter. Continue past the first bounded scan without exposing hidden IDs.
+  const last = channelFiltered.length > CONV_PAGE_LIMIT ? pageRows.at(-1)
+    : rawConvs.length > CONV_SCAN_LIMIT ? visible.at(-1) : null;
+  const next = last ? encodeTimeIdCursor(last.last_message_at, last.id) : null;
   const now = Date.now();
 
   return {
@@ -2196,8 +2205,8 @@ export async function readConversationDetail(
          FROM crm_messages m
          LEFT JOIN users u ON u.id = m.author_user_id
          WHERE m.conversation_id = ?
-         ORDER BY m.created_at ASC, m.id ASC
-         LIMIT 200`,
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 201`,
       )
       .bind(conv.id)
       .all<MsgRow>(),
@@ -2253,8 +2262,10 @@ export async function readConversationDetail(
   const transportReady =
     channelAccountMode === 'production' ||
     (channelAccountMode === 'simulated' && isLocalTestSimulatedMode(env));
+  const readOnlyMailbox = channelAcc?.provider === 'email_zoho' && channelAccountMode === 'production'
+    && channelAccountCfg.readOnly !== false;
   const canSend =
-    isDigitalSendChannel(conv.channel) &&
+    !readOnlyMailbox && isDigitalSendChannel(conv.channel) &&
     evaluateCapability(finalAuth.actor, sendCapabilityForChannel(conv.channel), '*') &&
     transportReady;
 
@@ -2267,7 +2278,9 @@ export async function readConversationDetail(
         humanAgentApproved: Boolean(channelAccountCfg.humanAgentApproved),
         now,
       }),
-      messages: msgsRes.results.map(mapMsgRow),
+      messages: msgsRes.results.slice(0, 200).reverse().map(mapMsgRow),
+      earlierMessages: msgsRes.results.length > 200,
+      readOnlyMailbox,
       personEndpoints,
       consentStatus: consentInfo.consentStatus,
       verifiedFacts,

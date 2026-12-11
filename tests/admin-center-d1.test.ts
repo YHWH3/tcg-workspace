@@ -349,3 +349,24 @@ describe('TCG Admin Center — server-side authorization, password lifecycle, no
     expect(disMfa.status).toBe(200);
   });
 });
+
+it('shows observed integration counts by live source and excludes resolved reviews and test observations', async () => {
+  await setup();
+  const { db } = fx!;
+  await db.batch([
+    db.prepare("INSERT INTO crm_ext_sources(source_system,environment,state,last_received_at) VALUES ('rebirth-booking','live','active',1234)"),
+    db.prepare(`INSERT INTO crm_ext_quarantine
+      (id,source_system,environment,external_id,revision,payload_hash,reason,received_at,state)
+      VALUES ('a','rebirth-booking','live','b',2,'hash','revision_conflict',12,'resolved'),
+             ('b','rebirth-booking','test','b',2,'hash','revision_conflict',12,'open')`),
+    db.prepare(`INSERT INTO crm_merchant_evidence(mode,kind,id,currency,amount_minor,created_at,observed_at)
+      VALUES ('live','payment','pay_A','INR',100,1,1),('test','payment','pay_B','INR',100,1,1)`),
+  ]);
+  const res = await reqAdmin('/integrations');
+  expect(res.status).toBe(200);
+  const { integrations } = await res.json() as { integrations: { id: string; historicalCoverage: string; lastError: string | null }[] };
+  const rebirth = integrations.find(item => item.id === 'rebirth')!;
+  expect(rebirth.historicalCoverage).toContain('0 attendees');
+  expect(rebirth.lastError).toBeNull();
+  expect(integrations.find(item => item.id === 'razorpay')?.historicalCoverage).toContain('1 live payment attempts');
+});

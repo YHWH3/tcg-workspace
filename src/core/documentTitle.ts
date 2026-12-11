@@ -21,6 +21,7 @@ export function useDocumentTitle(title: string | null | undefined, suffix = 'Wor
 
 /** Labels for Workspace routes that are not served by a module nav item. */
 const EXTRA_ROUTE_TITLES: Array<[string, string]> = [
+  ['/forms', 'Form operations'],
   ['/tasks', 'My tasks'],
   ['/settings', 'Settings'],
   ['/ai', 'AI'],

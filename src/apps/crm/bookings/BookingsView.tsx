@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -28,10 +28,11 @@ import {
   type CrmParticipantDto,
   type EditionDetailResponse,
   type EditionState,
-  type ScreeningState,
+  type ReviewScreeningInput,
 } from '../../../../shared/crm/operations';
 import { CRM_PROGRAMMES } from '../../../../shared/crm/programmes';
 import { authStore } from '../../../core/auth';
+import { useCrmStatus } from '../../../core/crmStatus';
 import { useLayoutMode } from '../../../core/mobile';
 import { recordTitle } from '../../../core/records';
 import { useStore } from '../../../core/store';
@@ -87,7 +88,13 @@ function stateBadgeStyle(state: BookingState | EditionState): { bg: string; fg: 
 }
 
 export function BookingsView({ status }: { status: CrmStatus }) {
+  const { revision } = useCrmStatus();
+  return <BookingsPage key={revision} status={status} />;
+}
+
+function BookingsPage({ status }: { status: CrmStatus }) {
   const { editionId: routeEditionId } = useParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const layout = useLayoutMode();
   const isOffline = !useStore(onlineStore);
@@ -114,8 +121,13 @@ export function BookingsView({ status }: { status: CrmStatus }) {
   }, [eventsDb, tasks]);
 
   const [editions, setEditions] = useState<CrmEditionDto[]>([]);
-  const [selectedEditionId, setSelectedEditionId] = useState<string>(routeEditionId ?? '');
-  const [editionDetail, setEditionDetail] = useState<EditionDetailResponse | null>(null);
+  // Retain links from older Home notifications while the canonical route uses :editionId.
+  const selectedEditionId = routeEditionId || params.get('edition') || editions[0]?.id || '';
+  const [loadedEdition, setEditionDetail] = useState<EditionDetailResponse | null>(null);
+  const editionDetail = loadedEdition?.edition.id === selectedEditionId ? loadedEdition : null;
+  const editionRequest = useRef(0);
+  const editionListRequest = useRef(0);
+  const currentEdition = useRef(selectedEditionId);
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,8 +143,15 @@ export function BookingsView({ status }: { status: CrmStatus }) {
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
 
   // Selected booking detail drawer/dialog
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
-  const [bookingDetail, setBookingDetail] = useState<BookingDetailResponse | null>(null);
+  const [openBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const requestedBookingId = params.get('booking');
+  const linkedBooking = requestedBookingId && editionDetail?.bookings.find((booking) => booking.id === requestedBookingId);
+  const selectedBookingId = openBookingId ?? (linkedBooking ? linkedBooking.id : null);
+  const [loadedBooking, setBookingDetail] = useState<BookingDetailResponse | null>(null);
+  const bookingDetail = loadedBooking?.booking.id === selectedBookingId ? loadedBooking : null;
+  const bookingRequest = useRef(0);
+  const currentBooking = useRef(selectedBookingId);
+  const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingDetailLoading, setBookingDetailLoading] = useState(false);
   const [screeningData, setScreeningData] = useState<BookingScreeningResponse | null>(null);
   const [screeningError, setScreeningError] = useState<string | null>(null);
@@ -168,61 +187,80 @@ export function BookingsView({ status }: { status: CrmStatus }) {
   const [partNameDraft, setPartNameDraft] = useState('');
   const [partPersonDraft, setPartPersonDraft] = useState('');
   const [screeningParticipantId, setScreeningParticipantId] = useState('');
-  const [screeningAnswerText, setScreeningAnswerText] = useState('');
-  const [screeningReviewState, setScreeningReviewState] = useState<ScreeningState>('cleared');
-  const [screeningReviewNote, setScreeningReviewNote] = useState('');
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answerRev, setAnswerRev] = useState(0);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, Pick<ReviewScreeningInput, 'state' | 'reviewNote'>>>({});
+  const questions = screeningData?.questions.length ? [...new Set(screeningData.questions)] : ['Screening response'];
+  const hasAnswer = questions.some((question) => Object.hasOwn(answers, question) && answers[question]!.trim());
 
-  // Clear all sensitive / session-bound state on account switch
   useEffect(() => {
-    setEditions([]);
-    setEditionDetail(null);
+    setOfflineIntents(listOfflineBookingIntents(uid));
+  }, [uid]);
+
+  useLayoutEffect(() => {
+    currentEdition.current = selectedEditionId;
+    setBookingModalOpen(false);
     setSelectedBookingId(null);
+    setEditionDetail(null);
+    setDetailLoading(false);
+    setBkParticipantNames('');
+    setBkNotes('');
+    setBkPreferWaitlist(false);
+    return () => {
+      currentEdition.current = '';
+      editionRequest.current += 1;
+    };
+  }, [selectedEditionId]);
+
+  useLayoutEffect(() => {
+    currentBooking.current = selectedBookingId;
     setBookingDetail(null);
+    setBookingError(null);
     setScreeningData(null);
     setScreeningError(null);
-    setError(null);
-    setNotice(null);
-    setOfflineIntents(listOfflineBookingIntents(uid));
-  }, [uid, status.owner, status.capabilities.length]);
-
-  useEffect(() => {
-    if (routeEditionId && routeEditionId !== selectedEditionId) {
-      setSelectedEditionId(routeEditionId);
-    }
-  }, [routeEditionId, selectedEditionId]);
+    setEditingParticipant(null);
+    setPartNameDraft('');
+    setPartPersonDraft('');
+    setCancelReason('');
+    setTransferTargetId('');
+    setScreeningParticipantId('');
+    setAnswers({});
+    setAnswerRev(0);
+    setReviewDrafts({});
+    return () => {
+      currentBooking.current = null;
+      bookingRequest.current += 1;
+    };
+  }, [selectedBookingId]);
 
   const loadEditions = useCallback(async () => {
     if (isOffline) return;
+    const request = ++editionListRequest.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetchEditions();
-      setEditions(res.items);
-      setSelectedEditionId((prev) => {
-        if (prev && res.items.some((e) => e.id === prev)) return prev;
-        return routeEditionId && res.items.some((e) => e.id === routeEditionId)
-          ? routeEditionId
-          : (res.items[0]?.id ?? '');
-      });
+      if (request === editionListRequest.current) setEditions(res.items);
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (request === editionListRequest.current && !isIdentityChangedError(err)) setError(describeCommandError(err));
     } finally {
-      setLoading(false);
+      if (request === editionListRequest.current) setLoading(false);
     }
-  }, [isOffline, routeEditionId]);
+  }, [isOffline]);
 
   const loadEditionDetail = useCallback(
     async (id: string) => {
-      if (!id || isOffline) return;
+      if (!id || isOffline || id !== currentEdition.current) return;
+      const request = ++editionRequest.current;
       setDetailLoading(true);
       setError(null);
       try {
         const res = await fetchEditionDetail(id);
-        setEditionDetail(res);
+        if (request === editionRequest.current) setEditionDetail(res);
       } catch (err) {
-        if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+        if (request === editionRequest.current && !isIdentityChangedError(err)) setError(describeCommandError(err));
       } finally {
-        setDetailLoading(false);
+        if (request === editionRequest.current) setDetailLoading(false);
       }
     },
     [isOffline],
@@ -230,25 +268,28 @@ export function BookingsView({ status }: { status: CrmStatus }) {
 
   const loadBookingDetail = useCallback(
     async (bookingId: string) => {
-      if (!bookingId || isOffline) return;
+      if (!bookingId || isOffline || bookingId !== currentBooking.current) return;
+      const request = ++bookingRequest.current;
       setBookingDetailLoading(true);
+      setBookingError(null);
       setScreeningData(null);
       setScreeningError(null);
       try {
         const detail = await fetchBookingDetail(bookingId);
+        if (request !== bookingRequest.current) return;
         setBookingDetail(detail);
         if (detail.canReadScreening) {
           try {
             const scr = await fetchBookingScreening(bookingId);
-            setScreeningData(scr);
+            if (request === bookingRequest.current) setScreeningData(scr);
           } catch (scrErr) {
-            if (!isIdentityChangedError(scrErr)) setScreeningError(describeCommandError(scrErr));
+            if (request === bookingRequest.current && !isIdentityChangedError(scrErr)) setScreeningError(describeCommandError(scrErr));
           }
         }
       } catch (err) {
-        if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+        if (request === bookingRequest.current && !isIdentityChangedError(err)) setBookingError(describeCommandError(err));
       } finally {
-        setBookingDetailLoading(false);
+        if (request === bookingRequest.current) setBookingDetailLoading(false);
       }
     },
     [isOffline],
@@ -256,21 +297,18 @@ export function BookingsView({ status }: { status: CrmStatus }) {
 
   useEffect(() => {
     void loadEditions();
+    return () => { editionListRequest.current += 1; };
   }, [loadEditions]);
 
   useEffect(() => {
-    if (selectedEditionId && !isOffline) {
-      void loadEditionDetail(selectedEditionId);
-    } else if (!selectedEditionId) {
-      setEditionDetail(null);
-    }
-  }, [selectedEditionId, isOffline, loadEditionDetail]);
+    if (selectedEditionId) void loadEditionDetail(selectedEditionId);
+    return () => { editionRequest.current += 1; };
+  }, [selectedEditionId, loadEditionDetail]);
 
   useEffect(() => {
-    if (selectedBookingId && !isOffline) {
-      void loadBookingDetail(selectedBookingId);
-    }
-  }, [selectedBookingId, isOffline, loadBookingDetail]);
+    if (selectedBookingId) void loadBookingDetail(selectedBookingId);
+    return () => { bookingRequest.current += 1; };
+  }, [selectedBookingId, loadBookingDetail]);
 
   const openCreateEdition = () => {
     setEditingEdition(null);
@@ -363,7 +401,6 @@ export function BookingsView({ status }: { status: CrmStatus }) {
       setEditionModalOpen(false);
       setNotice(`Saved edition "${res.result.edition.title}".`);
       await loadEditions();
-      setSelectedEditionId(res.result.edition.id);
       navigate(`/crm/bookings/${res.result.edition.id}`, { replace: true });
       await loadEditionDetail(res.result.edition.id);
     } catch (err) {
@@ -375,7 +412,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
 
   const handleRequestBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editionDetail) return;
+    if (!editionDetail || busy) return;
     const personId = bkPersonId.trim();
     const seats = Math.max(1, Number(bkSeats) || 1);
     const participantNames = bkParticipantNames
@@ -429,7 +466,7 @@ export function BookingsView({ status }: { status: CrmStatus }) {
       setNotice(`Booking created (${res.result.booking.state}).`);
       await loadEditions();
       await loadEditionDetail(editionDetail.edition.id);
-      setSelectedBookingId(res.result.booking.id);
+      if (currentEdition.current === editionDetail.edition.id) setSelectedBookingId(res.result.booking.id);
     } catch (err) {
       if (!isIdentityChangedError(err)) setError(describeCommandError(err));
     } finally {
@@ -546,50 +583,69 @@ export function BookingsView({ status }: { status: CrmStatus }) {
 
   const handleSaveScreening = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!screeningParticipantId || !screeningAnswerText.trim() || busy || isOffline) return;
+    if (!screeningParticipantId || !hasAnswer || busy || isOffline) return;
+    const request = bookingRequest.current;
     setBusy(true);
     setError(null);
     try {
-      const qKey = screeningData?.questions[0] ?? 'Screening response';
       const res = await upsertScreening({
         participantId: screeningParticipantId,
-        answers: { [qKey]: screeningAnswerText.trim() },
+        expectedRev: answerRev,
+        answers,
         state: 'received',
       });
+      if (request !== bookingRequest.current) return;
       if (!res.ok) {
-        setError(describeCommandError(res));
+        if (res.error === 'stale' && selectedBookingId) {
+          setError('This screening changed. Review the latest answers before saving again.');
+          setScreeningParticipantId('');
+          setAnswers({});
+          setAnswerRev(0);
+          await loadBookingDetail(selectedBookingId);
+        } else setError(describeCommandError(res));
         return;
       }
-      setScreeningAnswerText('');
+      setScreeningParticipantId('');
+      setAnswers({});
+      setAnswerRev(0);
       setNotice('Recorded restricted screening response.');
       if (selectedBookingId) await loadBookingDetail(selectedBookingId);
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (request === bookingRequest.current && !isIdentityChangedError(err)) setError(describeCommandError(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleReviewScreening = async (participantId: string, expectedRev: number) => {
-    if (!screeningReviewNote.trim() || busy || isOffline) return;
+    const draft = reviewDrafts[`${participantId}:${expectedRev}`];
+    if (!draft?.reviewNote.trim() || busy || isOffline) return;
+    const request = bookingRequest.current;
     setBusy(true);
     setError(null);
     try {
       const res = await reviewScreening({
         participantId,
-        state: screeningReviewState as 'reviewed' | 'cleared' | 'not_suitable',
-        reviewNote: screeningReviewNote.trim(),
+        state: draft.state,
+        reviewNote: draft.reviewNote.trim(),
         expectedRev,
       });
+      if (request !== bookingRequest.current) return;
       if (!res.ok) {
-        setError(describeCommandError(res));
+        if (res.error === 'stale' && selectedBookingId) {
+          setError('This screening changed. Review the latest answers before saving again.');
+          setScreeningParticipantId('');
+          setAnswers({});
+          setAnswerRev(0);
+          await loadBookingDetail(selectedBookingId);
+        } else setError(describeCommandError(res));
         return;
       }
-      setScreeningReviewNote('');
+      if (screeningParticipantId === participantId && answerRev === expectedRev) setAnswerRev(res.result.screening.rev);
       setNotice(`Screening marked ${res.result.screening.state}.`);
       if (selectedBookingId) await loadBookingDetail(selectedBookingId);
     } catch (err) {
-      if (!isIdentityChangedError(err)) setError(describeCommandError(err));
+      if (request === bookingRequest.current && !isIdentityChangedError(err)) setError(describeCommandError(err));
     } finally {
       setBusy(false);
     }
@@ -775,7 +831,6 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                   key={ed.id}
                   type="button"
                   onClick={() => {
-                    setSelectedEditionId(ed.id);
                     navigate(`/crm/bookings/${ed.id}`, { replace: true });
                   }}
                   aria-pressed={selected}
@@ -813,6 +868,10 @@ export function BookingsView({ status }: { status: CrmStatus }) {
         )}
       </section>
 
+      {detailLoading && !editionDetail && <p role="status">Loading edition…</p>}
+      {requestedBookingId && editionDetail && !linkedBooking && (
+        <p role="status">This booking is unavailable in the selected edition.</p>
+      )}
       {/* Active Edition Detail & Bookings */}
       {activeEdition && editionDetail && (
         <section aria-label="Selected edition bookings" className="space-y-4">
@@ -1290,14 +1349,24 @@ export function BookingsView({ status }: { status: CrmStatus }) {
           }
           onClose={() => {
             setSelectedBookingId(null);
-            setBookingDetail(null);
-            setScreeningData(null);
-            setEditingParticipant(null);
+            if (requestedBookingId) {
+              const next = new URLSearchParams(params);
+              next.delete('booking');
+              setParams(next, { replace: true });
+            }
           }}
         >
           <div data-app="crm" className="space-y-4 p-1 text-xs">
-            {bookingDetailLoading || !bookingDetail ? (
-              <p className="text-[var(--crm-text-muted)]">Loading booking detail…</p>
+            {error && <p role="alert" className="text-[var(--crm-err-text)]">{error}</p>}
+            {isOffline ? (
+              <p role="status">Reconnect to view this booking.</p>
+            ) : bookingError ? (
+              <div role="alert" className="space-y-2">
+                <p>{bookingError}</p>
+                <button type="button" onClick={() => void loadBookingDetail(selectedBookingId)} className="crm-btn-secondary">Retry</button>
+              </div>
+            ) : bookingDetailLoading || !bookingDetail ? (
+              <p role="status" className="text-[var(--crm-text-muted)]">Loading booking detail…</p>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--crm-border)] bg-[var(--crm-bg)] p-3">
@@ -1628,9 +1697,13 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                         <p className="text-[11px] text-[var(--crm-text-muted)]">
                           Stored exclusively in server-only restricted screening tables; never synced to Workspace, search, or AI projections.
                         </p>
-                        {screeningData?.items.map((scr) => (
-                          <div
+                        {screeningData?.items.map((scr) => {
+                          const key = `${scr.participantId}:${scr.rev}`;
+                          const draft = reviewDrafts[key] ?? { state: 'cleared', reviewNote: '' };
+                          return <div
                             key={scr.participantId}
+                            role="group"
+                            aria-label={bookingDetail.participants.find((p) => p.id === scr.participantId)?.displayName ?? scr.participantId}
                             className="space-y-2 rounded border border-[var(--crm-border)] bg-[var(--crm-bg)] p-2.5"
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -1654,8 +1727,9 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                               <select
                                 aria-label="Screening decision"
                                 className="crm-select !w-auto min-h-11"
-                                value={screeningReviewState}
-                                onChange={(e) => setScreeningReviewState(e.target.value as ScreeningState)}
+                                value={draft.state}
+                                disabled={busy}
+                                onChange={(e) => setReviewDrafts({ ...reviewDrafts, [key]: { ...draft, state: e.target.value as ReviewScreeningInput['state'] } })}
                               >
                                 <option value="reviewed">Reviewed</option>
                                 <option value="cleared">Cleared</option>
@@ -1664,22 +1738,24 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                               <input
                                 type="text"
                                 aria-label="Review note"
-                                className="crm-input min-h-11 min-w-[12rem] flex-1"
+                                className="crm-input min-h-11 min-w-0 flex-[1_1_12rem]"
                                 placeholder="Review note"
-                                value={screeningReviewNote}
-                                onChange={(e) => setScreeningReviewNote(e.target.value)}
+                                value={draft.reviewNote}
+                                disabled={busy}
+                                maxLength={1000}
+                                onChange={(e) => setReviewDrafts({ ...reviewDrafts, [key]: { ...draft, reviewNote: e.target.value } })}
                               />
                               <button
                                 type="button"
-                                disabled={!screeningReviewNote.trim() || busy || isOffline}
+                                disabled={!draft.reviewNote.trim() || busy || isOffline}
                                 onClick={() => void handleReviewScreening(scr.participantId, scr.rev)}
                                 className="crm-btn-primary min-h-11"
                               >
                                 Record review
                               </button>
                             </div>
-                          </div>
-                        ))}
+                          </div>;
+                        })}
 
                         <form onSubmit={(e) => void handleSaveScreening(e)} className="space-y-2 border-t border-[var(--crm-border)] pt-2">
                           <p className="font-medium">Record screening response</p>
@@ -1687,7 +1763,13 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                             aria-label="Screening participant"
                             className="crm-select min-h-11"
                             value={screeningParticipantId}
-                            onChange={(e) => setScreeningParticipantId(e.target.value)}
+                            disabled={busy}
+                            onChange={(e) => {
+                              const existing = screeningData?.items.find((item) => item.participantId === e.target.value);
+                              setScreeningParticipantId(e.target.value);
+                              setAnswerRev(existing?.rev ?? 0);
+                              setAnswers(existing?.answers ?? {});
+                            }}
                           >
                             <option value="">Select participant…</option>
                             {bookingDetail.participants.map((p) => (
@@ -1696,17 +1778,23 @@ export function BookingsView({ status }: { status: CrmStatus }) {
                               </option>
                             ))}
                           </select>
-                          <input
-                            type="text"
-                            aria-label={screeningData?.questions[0] ?? 'Screening response'}
-                            className="crm-input min-h-11"
-                            placeholder={screeningData?.questions[0] ?? 'Screening response'}
-                            value={screeningAnswerText}
-                            onChange={(e) => setScreeningAnswerText(e.target.value)}
-                          />
+                          {questions.map((question) => (
+                            <label key={question} className="block space-y-1">
+                              <span className="font-medium">{question}</span>
+                              <input
+                                type="text"
+                                aria-label={question}
+                                className="crm-input min-h-11"
+                                maxLength={1000}
+                                disabled={!screeningParticipantId || busy}
+                                value={Object.hasOwn(answers, question) ? answers[question] : ''}
+                                onChange={(e) => setAnswers({ ...answers, [question]: e.target.value })}
+                              />
+                            </label>
+                          ))}
                           <button
                             type="submit"
-                            disabled={!screeningParticipantId || !screeningAnswerText.trim() || busy || isOffline}
+                            disabled={!screeningParticipantId || !hasAnswer || busy || isOffline}
                             className="crm-btn-secondary min-h-11"
                           >
                             Save restricted screening

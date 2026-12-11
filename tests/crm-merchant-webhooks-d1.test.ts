@@ -1,4 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
+import { reconcileBankCreditsWithSettlements } from '../shared/crm/bankReconciliation';
+import { readFileSync } from 'node:fs';
 import { MerchantEvidenceResponseSchema, MerchantEvidenceSummarySchema } from '../shared/crm/merchantEvidence';
 import { crmApi } from '../worker/crm';
 import { computeHmacSha256Hex } from '../worker/crm/adapters/types';
@@ -152,7 +154,7 @@ it('verifies observation-only Razorpay merchant webhooks across all 5 event fami
     event: 'settlement.processed',
     created_at: 1796326200,
     payload: {
-      settlement: { entity: { id: 'setl_Wh1', amount: 366150, status: 'processed', fees: 7500, tax: 1350, utr: 'AXISCN202612040001', created_at: 1796326190 } },
+      settlement: { entity: { id: 'setl_Wh1', amount: 366150, currency: 'INR', status: 'processed', fees: 7500, tax: 1350, utr: 'AXISCN202612040001', created_at: 1796326190 } },
     },
   })).status).toBe(200);
 
@@ -356,4 +358,81 @@ it('guarantees atomic rollback on mid-batch failure, concurrent duplicate safety
     fee_minor: 10000,
     tax_minor: 1800,
   });
+});
+
+it('gives capture precedence over a later authorization in either delivery order and preserves costs by fee currency', async () => {
+  const secret = 'whsec_lifecycle_test_0123456789abcdef';
+  const { db, env, auth } = fixture = await openAuditFixture([{ id: 'owner', role: 'admin' }], {
+    CRM_ENABLED: 'true', WORKSPACE_ENV: 'local-test', CRM_MERCHANT_EVIDENCE_MODE: 'live',
+    CRM_MERCHANT_EVIDENCE_FROM: '2026-11-26', CRM_MERCHANT_WEBHOOK_ACCOUNT_ID: 'acc_TestMerchant01',
+    CRM_MERCHANT_WEBHOOK_SECRET: secret,
+  });
+  await db.prepare("UPDATE users SET workspace_role='owner' WHERE id='owner'").run();
+
+  for (const [id, sequence] of [
+    ['pay_OrderA', ['captured', 'authorized']],
+    ['pay_OrderB', ['authorized', 'captured']],
+    ['pay_Failed', ['failed']],
+  ] as const) {
+    for (const status of sequence) {
+      const captured = status === 'captured';
+      const response = await sendSignedWebhook(env, 'live', secret, `evt_${id}_${status}`, {
+        entity: 'event', event: 'payment.' + status, account_id: 'acc_TestMerchant01',
+        created_at: captured ? 1796532453 : 1796532454,
+        payload: { payment: { entity: { id, status, captured, amount: 3700, currency: 'EUR',
+          fee: captured ? 13785 : 0, tax: captured ? 2102 : 0, base_currency: 'INR', created_at: 1796532450 } } },
+      });
+      expect(response.status).toBe(200);
+    }
+  }
+  const response = await crmApi.request('/read/merchant-evidence/summary', { headers: auth('owner') }, env, ctx);
+  const summary = MerchantEvidenceSummarySchema.parse(await response.json());
+  expect(summary.byKindAndCurrency).toMatchObject([{
+    currency: 'EUR', amountMinor: 7400, capturedCount: 2, capturedMinor: 7400, attemptedMinor: 11100,
+    failedMinor: 3700, authorizedMinor: 0, feeMinor: null, taxMinor: null, missingSettlementCount: 2,
+  }]);
+  expect(summary.feesByCurrency).toMatchObject([{ kind: 'payment', currency: 'INR', feeMinor: 27570, taxMinor: 4204 }]);
+  const missing = await crmApi.request('/read/merchant-evidence?review=missing_settlement', { headers: auth('owner') }, env, ctx);
+  const data = MerchantEvidenceResponseSchema.parse(await missing.json());
+  expect(data.rows).toHaveLength(2);
+  for (const row of data.rows) {
+    expect(row).toMatchObject({ status: 'captured', paymentCaptured: true, feeMinor: 13785, taxMinor: 2102 });
+  }
+  expect(data.byKindAndCurrency).toMatchObject([{ count: 2, failedMinor: 0, attemptedMinor: 7400 }]);
+  expect(await db.prepare('SELECT COUNT(*) n FROM crm_ledger_entries').first('n')).toBe(0);
+});
+
+it('keeps unknown currencies and incomplete settlements out of exact bank matches', () => {
+  for (const [currency, status] of [['XXX', 'processed'], ['INR', 'pending']] as const) {
+    const result = reconcileBankCreditsWithSettlements('Bank fixture', 'INR', [{
+      rowIndex: 1, bookedDate: '2026-12-03', currency: 'INR', creditMinor: 1200, utr: 'TEST12345678', referenceSummary: '',
+    }], 0, [{ id: 'setl_One', amountMinor: 1200, currency, utr: 'TEST12345678', status, createdAt: 1 }]);
+    expect(result.counts).toMatchObject({ exactMatches: 0, ambiguous: 1 });
+  }
+});
+
+it('repairs only the pinned capture with both recorded provider events and matching Rebirth data, once', async () => {
+  const { db } = fixture = await openAuditFixture([], {});
+  const observed = Date.parse('2026-12-06T04:47:34Z');
+  const migration = readFileSync('migrations/0065_crm_merchant_capture_repair.sql', 'utf8').replace(/--[^\n]*/g, '').trim();
+  await db.batch([
+    db.prepare(`INSERT INTO crm_merchant_evidence
+      (mode,kind,id,payment_id,status,currency,amount_minor,payment_captured,fee_minor,tax_minor,fee_currency,created_at,observed_at)
+      VALUES ('live','payment','pay_Repair','pay_Repair','authorized','EUR',3700,1,0,0,'INR',1,?)`).bind(observed),
+    db.prepare(`INSERT INTO crm_ext_payments
+      (source_system,environment,payment_ref,external_id,kind,amount_minor,currency,fee_inr_paise,tax_inr_paise)
+      VALUES ('rebirth-booking','live','pay_Repair','booking1','online',3700,'EUR',13785,2102)`),
+    db.prepare(`INSERT INTO crm_merchant_webhook_events
+      (mode,event_key,event_name,account_id,entity_kind,entity_id,event_created_at,received_at,status)
+      VALUES ('live','evt_Auth','payment.authorized','acc_Fixture','payment','pay_Repair',?,2,'applied')`).bind(observed),
+  ]);
+  expect((await db.prepare(migration).run()).meta.changes).toBe(0);
+  await db.prepare(`INSERT INTO crm_merchant_webhook_events
+    (mode,event_key,event_name,account_id,entity_kind,entity_id,event_created_at,received_at,status)
+    VALUES ('live','evt_Capture','payment.captured','acc_Fixture','payment','pay_Repair',?,1,'applied')`).bind(observed - 1000).run();
+  expect((await db.prepare(migration).run()).meta.changes).toBe(1);
+  expect((await db.prepare(migration).run()).meta.changes).toBe(0);
+  expect(await db.prepare('SELECT status,fee_minor,tax_minor,fee_currency FROM crm_merchant_evidence').first())
+    .toEqual({ status: 'captured', fee_minor: 13785, tax_minor: 2102, fee_currency: 'INR' });
+  expect(await db.prepare('SELECT COUNT(*) n FROM crm_ledger_entries').first('n')).toBe(0);
 });

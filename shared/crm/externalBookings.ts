@@ -37,6 +37,7 @@ export const RebirthFollowUpsResponseSchema = z.object({
     paused: z.boolean(),
     lastAppliedAt: z.number().int().nullable(),
     collectionPaused: z.number().int().nonnegative().nullable(),
+    confirmedWithoutPerson: z.number().int().nonnegative().nullable().optional(),
   })),
   items: z.array(z.object({
     environment: z.enum(EXT_ENVIRONMENTS),

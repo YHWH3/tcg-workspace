@@ -1,3 +1,4 @@
+import { merchantObservationMerge } from './merchantMerge';
 import { z } from 'zod';
 import {
   MERCHANT_EVIDENCE_KINDS,
@@ -253,17 +254,7 @@ export async function runMerchantEvidenceSweep(env: Env, now = Date.now()): Prom
       FROM json_each(?) WHERE EXISTS (
         SELECT 1 FROM crm_merchant_evidence_progress WHERE mode = ? AND kind = ? AND lane = ? AND lease_token = ?
       ) AND EXISTS (SELECT 1 FROM crm_merchant_evidence_source WHERE mode = ? AND credential_fingerprint = ?)
-      ON CONFLICT (mode, kind, id) DO UPDATE SET
-        payment_id = COALESCE(excluded.payment_id, payment_id), status = COALESCE(excluded.status, status),
-        currency = CASE WHEN excluded.currency = 'XXX' THEN currency ELSE excluded.currency END,
-        amount_minor = excluded.amount_minor, payment_captured = COALESCE(excluded.payment_captured, payment_captured),
-        payment_refunded_minor = COALESCE(excluded.payment_refunded_minor, payment_refunded_minor),
-        fee_minor = COALESCE(excluded.fee_minor, fee_minor),
-        tax_minor = COALESCE(excluded.tax_minor, tax_minor), fee_currency = COALESCE(excluded.fee_currency, fee_currency),
-        base_amount_minor = COALESCE(excluded.base_amount_minor, base_amount_minor),
-        base_currency = COALESCE(excluded.base_currency, base_currency), reference = COALESCE(excluded.reference, reference),
-        observed_at = excluded.observed_at
-      WHERE excluded.observed_at >= crm_merchant_evidence.observed_at`)
+      ${merchantObservationMerge('provider')}`)
       .bind(mode, job.kind, JSON.stringify(rows), mode, job.kind, job.lane, token, mode, fingerprint),
     env.DB.prepare(`UPDATE crm_merchant_evidence_progress SET
       window_start = ?, window_end = ?, cycle_end = ?, page_offset = ?,
@@ -297,7 +288,7 @@ function merchantStreams(env: Env, rows: MerchantEvidenceResponse['streams']) {
     if (stream.historyStart !== null && stream.historyStart !== configuredStart * 1000) {
       return { ...stream, lastError: 'history_configuration_changed' };
     }
-    return stream;
+    return env.CRM_MERCHANT_EVIDENCE_MODE === 'live' ? { ...stream, completeThrough: null } : stream;
   });
 }
 
@@ -311,7 +302,7 @@ function secondaryMerchantStreams(env: Env, rows: MerchantSecondaryStream[]): Me
     if (row.historyStart !== null && row.historyStart !== configuredStart * 1000) {
       return { ...row, lastError: 'history_configuration_changed' };
     }
-    return row;
+    return env.CRM_MERCHANT_EVIDENCE_MODE === 'live' ? { ...row, completeThrough: null } : row;
   });
 }
 
@@ -330,6 +321,74 @@ export async function readMerchantCoverage(env: Env) {
     secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]),
     webhookStatus,
   } as const;
+}
+
+// Compute each observation once. Source matching and settlement links use
+// EXISTS or correlated counts, so multiple links cannot multiply amounts.
+const MERCHANT_CLASSIFICATION = `WITH matched AS (
+      SELECT e.*, COALESCE(NULLIF(e.currency,'XXX'), NULLIF(p.currency,'XXX'), 'XXX') original_currency,
+        EXISTS (SELECT 1 FROM crm_provider_payments pay JOIN crm_payment_accounts a ON a.id = pay.account_id
+          WHERE pay.provider = 'razorpay' AND pay.provider_payment_id = e.payment_id AND a.mode = e.mode) native_found,
+        EXISTS (SELECT 1 FROM crm_ext_payments x WHERE x.source_system = 'rebirth-booking' AND x.environment = e.mode
+          AND x.payment_ref = e.payment_id) rebirth_found,
+        EXISTS (SELECT 1 FROM crm_patron_payment_identities x
+          WHERE x.environment = e.mode AND x.payment_id = e.payment_id) patron_found
+      FROM crm_merchant_evidence e
+      LEFT JOIN crm_merchant_evidence p ON p.mode = e.mode AND p.kind = 'payment' AND p.id = e.payment_id
+      WHERE e.mode = ?
+    ), classified AS (
+      SELECT mode, kind, id, payment_id, status, original_currency AS currency, amount_minor, payment_captured, payment_refunded_minor,
+        fee_minor, tax_minor, fee_currency, base_amount_minor, base_currency, reference, created_at, observed_at,
+        CASE WHEN kind = 'settlement' THEN 'settlement'
+          WHEN native_found + rebirth_found + patron_found > 1 THEN 'conflict'
+          WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth'
+          WHEN patron_found THEN 'patron' ELSE 'unmatched' END AS source
+      FROM matched
+    ), reviewed AS (
+      SELECT classified.*,
+        CASE WHEN kind = 'settlement' THEN (
+          SELECT COUNT(*) FROM crm_merchant_settlement_associations a
+          JOIN crm_merchant_evidence line ON line.mode = a.mode AND line.kind = a.kind AND line.id = a.id
+          WHERE a.mode = classified.mode AND a.settlement_id = classified.id
+            AND (a.payment_id IS NULL OR a.payment_id = line.payment_id)
+        ) ELSE 0 END AS linked_transactions,
+        CASE WHEN (kind = 'payment' AND payment_captured = 1) OR (kind = 'refund' AND status = 'processed')
+          THEN NOT EXISTS (
+            SELECT 1 FROM crm_merchant_settlement_associations a
+            JOIN crm_merchant_evidence settlement ON settlement.mode = a.mode AND settlement.kind = 'settlement'
+              AND settlement.id = a.settlement_id AND settlement.status = 'processed'
+            WHERE a.mode = classified.mode AND a.kind = classified.kind AND a.id = classified.id
+              AND (a.payment_id IS NULL OR a.payment_id = classified.payment_id)
+          ) ELSE 0 END AS missing_settlement
+      FROM classified
+    )`;
+
+function merchantTotalsStatements(db: D1Database, bindings: (number | string)[], predicates: string[] = []) {
+  const where = predicates.length ? `WHERE ${predicates.join(' AND ')}` : '';
+  const totals = db.prepare(`${MERCHANT_CLASSIFICATION}
+    SELECT kind, currency, COUNT(*) AS count,
+      SUM(CASE WHEN kind = 'payment' AND payment_captured = 1 THEN 1 ELSE 0 END) AS capturedCount,
+      CASE WHEN currency <> 'XXX' THEN SUM(CASE WHEN kind <> 'payment' OR payment_captured = 1 THEN amount_minor ELSE 0 END) END AS amountMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(amount_minor) END AS attemptedMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(CASE WHEN payment_captured = 1 THEN amount_minor ELSE 0 END) END AS capturedMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(CASE WHEN COALESCE(payment_captured,0) = 0 AND status = 'authorized' THEN amount_minor ELSE 0 END) END AS authorizedMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(CASE WHEN COALESCE(payment_captured,0) = 0 AND status = 'failed' THEN amount_minor ELSE 0 END) END AS failedMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(CASE WHEN COALESCE(payment_captured,0) = 0 AND COALESCE(status,'') NOT IN ('authorized','failed') THEN amount_minor ELSE 0 END) END AS pendingMinor,
+      CASE WHEN kind IN ('settlement','refund') AND currency <> 'XXX' THEN SUM(CASE WHEN status = 'processed' THEN amount_minor ELSE 0 END) END AS processedMinor,
+      CASE WHEN kind = 'payment' AND currency <> 'XXX' THEN SUM(payment_refunded_minor) END AS refundedMinor,
+      SUM(CASE WHEN currency = fee_currency AND currency <> 'XXX' THEN fee_minor END) AS feeMinor,
+      SUM(CASE WHEN currency = fee_currency AND currency <> 'XXX' THEN tax_minor END) AS taxMinor,
+      SUM(missing_settlement) AS missingSettlementCount,
+      SUM(CASE WHEN kind = 'settlement' AND linked_transactions = 0 THEN 1 ELSE 0 END) AS unlinkedSettlementCount
+    FROM reviewed ${where}
+    GROUP BY kind, currency ORDER BY kind, currency`).bind(...bindings);
+  const costs = db.prepare(`${MERCHANT_CLASSIFICATION}
+    SELECT kind, COALESCE(fee_currency, 'XXX') AS currency, COUNT(*) AS count,
+      CASE WHEN fee_currency <> 'XXX' THEN SUM(fee_minor) END AS feeMinor,
+      CASE WHEN fee_currency <> 'XXX' THEN SUM(tax_minor) END AS taxMinor
+    FROM (SELECT * FROM reviewed ${where}) WHERE fee_minor IS NOT NULL OR tax_minor IS NOT NULL
+    GROUP BY kind, COALESCE(fee_currency, 'XXX') ORDER BY kind, currency`).bind(...bindings);
+  return [totals, costs];
 }
 
 export async function readMerchantEvidence(env: Env, actorId: string, tokenHash: string, filter: MerchantEvidenceFilter) {
@@ -354,51 +413,38 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
   if (filter.kind) { predicates.push('kind = ?'); bindings.push(filter.kind); }
   if (filter.currency) { predicates.push('currency = ?'); bindings.push(filter.currency); }
   if (filter.source) { predicates.push('source = ?'); bindings.push(filter.source); }
+  if (filter.review === 'missing_settlement') predicates.push('missing_settlement = 1');
+  if (filter.review === 'unlinked_settlement') predicates.push("kind = 'settlement' AND linked_transactions = 0");
+  if (filter.review === 'unknown_currency') predicates.push("currency = 'XXX'");
+  const totals = merchantTotalsStatements(env.DB, bindings, predicates);
   if (cursor) { predicates.push('(created_at,kind,id) < (?,?,?)'); bindings.push(...cursor); }
-  const [progress, secondary, paymentLinks, page] = await env.DB.batch([
+  const [progress, secondary, paymentLinks, byKindCurr, costs, page] = await env.DB.batch([
     merchantProgressStatement(env.DB, mode),
     merchantSourceProgressStatement(env.DB, mode),
     env.DB.prepare(`SELECT id, status, currency, amount_minor amountMinor, amount_paid_minor amountPaidMinor,
       accept_partial, created_at createdAt, observed_at observedAt FROM crm_merchant_payment_links
       WHERE mode = ? ORDER BY created_at DESC, id DESC LIMIT 10`).bind(mode),
-    env.DB.prepare(`WITH matched AS (
-      SELECT e.*, COALESCE(NULLIF(e.currency,'XXX'), NULLIF(p.currency,'XXX'), 'XXX') original_currency,
-        EXISTS (SELECT 1 FROM crm_provider_payments pay JOIN crm_payment_accounts a ON a.id = pay.account_id
-          WHERE pay.provider = 'razorpay' AND pay.provider_payment_id = e.payment_id AND a.mode = e.mode) native_found,
-        EXISTS (SELECT 1 FROM crm_ext_payments x WHERE x.source_system = 'rebirth-booking' AND x.environment = e.mode
-          AND x.payment_ref = e.payment_id) rebirth_found,
-        EXISTS (SELECT 1 FROM crm_patron_payment_identities x
-          WHERE x.environment = e.mode AND x.payment_id = e.payment_id) patron_found
-      FROM crm_merchant_evidence e
-      LEFT JOIN crm_merchant_evidence p ON p.mode = e.mode AND p.kind = 'payment' AND p.id = e.payment_id
-      WHERE e.mode = ?
-    ), classified AS (
-      SELECT mode, kind, id, payment_id, status, original_currency AS currency, amount_minor, payment_captured, payment_refunded_minor,
-        fee_minor, tax_minor, fee_currency, base_amount_minor, base_currency, reference, created_at, observed_at,
-        CASE WHEN native_found + rebirth_found + patron_found > 1 THEN 'conflict'
-          WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth'
-          WHEN patron_found THEN 'patron' ELSE 'unmatched' END AS source
-      FROM matched
-    )
-    SELECT id, kind, payment_id paymentId, source, status, currency, amount_minor amountMinor, payment_captured,
+    ...totals,
+    env.DB.prepare(`${MERCHANT_CLASSIFICATION}
+    SELECT id, kind, payment_id paymentId, linked_transactions linkedTransactionCount, source, status, currency, amount_minor amountMinor, payment_captured,
       payment_refunded_minor paymentRefundedMinor,
       fee_minor feeMinor, tax_minor taxMinor, fee_currency feeCurrency, base_amount_minor baseAmountMinor,
       base_currency baseCurrency, reference, created_at createdAt, observed_at observedAt,
       (SELECT json_group_array(settlement_id) FROM (
         SELECT settlement_id FROM crm_merchant_settlement_associations a
-        WHERE a.mode = classified.mode AND a.kind = classified.kind AND a.id = classified.id
-          AND (a.kind <> 'refund' OR a.payment_id IS NULL OR a.payment_id = classified.payment_id)
+        WHERE a.mode = reviewed.mode AND a.kind = reviewed.kind AND a.id = reviewed.id
+          AND (a.kind <> 'refund' OR a.payment_id IS NULL OR a.payment_id = reviewed.payment_id)
         ORDER BY settlement_id LIMIT 10
       )) settlement_matches,
       (SELECT json_group_array(link_id) FROM (
         SELECT link_id FROM crm_merchant_payment_link_associations l
-        WHERE l.mode = classified.mode AND l.payment_id = classified.payment_id ORDER BY link_id LIMIT 10
+        WHERE l.mode = reviewed.mode AND l.payment_id = reviewed.payment_id ORDER BY link_id LIMIT 10
       )) payment_link_matches,
       (SELECT json_group_array(json_object('pageId', payment_page_id, 'pageTitle', page_title, 'itemName', item_name)) FROM (
         SELECT payment_page_id, page_title, item_name FROM crm_merchant_payment_page_associations pp
-        WHERE pp.mode = classified.mode AND pp.payment_id = classified.payment_id ORDER BY payment_page_id, item_name LIMIT 10
+        WHERE pp.mode = reviewed.mode AND pp.payment_id = reviewed.payment_id ORDER BY payment_page_id, item_name LIMIT 10
       )) payment_page_matches
-    FROM classified ${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''}
+    FROM reviewed ${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''}
     ORDER BY created_at DESC, kind DESC, id DESC LIMIT ?`).bind(...bindings, LIST_LIMIT + 1),
   ]);
   const lastAuth = await finalizeCrmReadAuth(env, actorId, tokenHash, { requiredCap: 'crm.finance.read' });
@@ -420,7 +466,11 @@ export async function readMerchantEvidence(env: Env, actorId: string, tokenHash:
     .map(({ accept_partial, ...link }) => ({ ...link, acceptsPartial: accept_partial === 1 }));
   const secondaryStreams = secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]);
   const webhookStatus = await readMerchantWebhookStatus(env, mode);
-  const body = { mode, streams, secondaryStreams, webhookStatus, recentPaymentLinks, rows, nextCursor } satisfies MerchantEvidenceResponse;
+  const body: MerchantEvidenceResponse = {
+    mode, streams, secondaryStreams, webhookStatus, recentPaymentLinks, rows, nextCursor,
+    byKindAndCurrency: byKindCurr.results as MerchantEvidenceSummary['byKindAndCurrency'],
+    feesByCurrency: costs.results as MerchantEvidenceSummary['feesByCurrency'],
+  };
   return { status: 200, body } as const;
 }
 
@@ -483,43 +533,12 @@ export async function readMerchantEvidenceSummary(env: Env, actorId: string, tok
   if (!auth.ok) return auth;
   if (auth.actor.role !== 'owner') return FORBIDDEN;
 
-  const [progress, secondary, byKindCurr, bySource, counts] = await env.DB.batch([
+  const [progress, secondary, byKindCurr, costs, bySource, counts] = await env.DB.batch([
     merchantProgressStatement(env.DB, mode),
     merchantSourceProgressStatement(env.DB, mode),
-    env.DB.prepare(`WITH resolved AS (
-      SELECT e.kind, COALESCE(NULLIF(e.currency,'XXX'), NULLIF(p.currency,'XXX'), 'XXX') AS currency,
-        e.amount_minor, COALESCE(e.payment_captured, 0) AS payment_captured,
-        COALESCE(e.payment_refunded_minor, 0) AS payment_refunded_minor,
-        COALESCE(e.fee_minor, 0) AS fee_minor, COALESCE(e.tax_minor, 0) AS tax_minor
-      FROM crm_merchant_evidence e
-      LEFT JOIN crm_merchant_evidence p ON p.mode = e.mode AND p.kind = 'payment' AND p.id = e.payment_id
-      WHERE e.mode = ?
-    )
-    SELECT kind, currency, COUNT(*) AS count,
-      SUM(CASE WHEN kind = 'payment' AND payment_captured = 1 THEN 1 ELSE 0 END) AS capturedCount,
-      SUM(amount_minor) AS amountMinor,
-      SUM(payment_refunded_minor) AS refundedMinor,
-      SUM(fee_minor) AS feeMinor,
-      SUM(tax_minor) AS taxMinor
-    FROM resolved
-    GROUP BY kind, currency
-    ORDER BY kind, currency`).bind(mode),
-    env.DB.prepare(`WITH matched AS (
-      SELECT
-        EXISTS (SELECT 1 FROM crm_provider_payments pay JOIN crm_payment_accounts a ON a.id = pay.account_id
-          WHERE pay.provider = 'razorpay' AND pay.provider_payment_id = e.payment_id AND a.mode = e.mode) native_found,
-        EXISTS (SELECT 1 FROM crm_ext_payments x WHERE x.source_system = 'rebirth-booking' AND x.environment = e.mode
-          AND x.payment_ref = e.payment_id) rebirth_found,
-        EXISTS (SELECT 1 FROM crm_patron_payment_identities x
-          WHERE x.environment = e.mode AND x.payment_id = e.payment_id) patron_found
-      FROM crm_merchant_evidence e
-      WHERE e.mode = ?
-    )
-    SELECT CASE WHEN native_found + rebirth_found + patron_found > 1 THEN 'conflict'
-      WHEN native_found THEN 'native' WHEN rebirth_found THEN 'rebirth'
-      WHEN patron_found THEN 'patron' ELSE 'unmatched' END AS source,
-      COUNT(*) AS count
-    FROM matched GROUP BY source`).bind(mode),
+    ...merchantTotalsStatements(env.DB, [mode]),
+    env.DB.prepare(`${MERCHANT_CLASSIFICATION}
+      SELECT source, COUNT(*) AS count FROM classified GROUP BY source`).bind(mode),
     env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM crm_merchant_payment_page_associations WHERE mode = ?) AS paymentPageAssociations,
       (SELECT COUNT(*) FROM crm_merchant_payment_links WHERE mode = ?) AS paymentLinks,
@@ -530,7 +549,7 @@ export async function readMerchantEvidenceSummary(env: Env, actorId: string, tok
   if (!lastAuth.ok) return lastAuth;
   if (lastAuth.actor.role !== 'owner') return FORBIDDEN;
 
-  const sourceCounts = { native: 0, rebirth: 0, patron: 0, unmatched: 0, conflict: 0 };
+  const sourceCounts = { native: 0, rebirth: 0, patron: 0, settlement: 0, unmatched: 0, conflict: 0 };
   for (const row of bySource.results as { source: keyof typeof sourceCounts; count: number }[]) {
     if (row.source in sourceCounts) sourceCounts[row.source] = Number(row.count) || 0;
   }
@@ -539,16 +558,8 @@ export async function readMerchantEvidenceSummary(env: Env, actorId: string, tok
 
   const body: MerchantEvidenceSummary = {
     mode,
-    byKindAndCurrency: (byKindCurr.results as MerchantEvidenceSummary['byKindAndCurrency']).map((r) => ({
-      kind: r.kind,
-      currency: r.currency,
-      count: Number(r.count) || 0,
-      capturedCount: Number(r.capturedCount) || 0,
-      amountMinor: Number(r.amountMinor) || 0,
-      refundedMinor: Number(r.refundedMinor) || 0,
-      feeMinor: Number(r.feeMinor) || 0,
-      taxMinor: Number(r.taxMinor) || 0,
-    })),
+    byKindAndCurrency: byKindCurr.results as MerchantEvidenceSummary['byKindAndCurrency'],
+    feesByCurrency: costs.results as MerchantEvidenceSummary['feesByCurrency'],
     bySource: sourceCounts,
     paymentPageAssociations: Number(cRow.paymentPageAssociations) || 0,
     paymentLinks: Number(cRow.paymentLinks) || 0,
@@ -556,7 +567,7 @@ export async function readMerchantEvidenceSummary(env: Env, actorId: string, tok
     streams: merchantStreams(env, progress.results as MerchantEvidenceResponse['streams']),
     secondaryStreams: secondaryMerchantStreams(env, secondary.results as MerchantSecondaryStream[]),
     webhookStatus: await readMerchantWebhookStatus(env, mode),
-    note: 'Provider observations only in original currencies. Separate from CRM ledger entries and verified bank receipts.',
+    note: 'Provider observations only. Payment amountMinor equals capturedMinor. Use attemptedMinor for all attempts. Fees and tax are grouped separately by kind and fee currency. Refund totals can overlap refund events. Use processedMinor for processed refunds and settlements. Unknown currencies have no monetary totals. No verified bank receipts or revenue are inferred.',
   };
   return { status: 200, body } as const;
 }

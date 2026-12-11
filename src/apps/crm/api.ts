@@ -1049,6 +1049,8 @@ export function pollChannelAccountNow(
       optOutsRecorded: z.number().int().nonnegative(),
       cursor: z.string().nullable(),
       healthState: z.enum(['disconnected', 'connected', 'degraded', 'error']),
+      hasMore: z.boolean().optional(),
+      nextBackfillStart: z.number().int().positive().nullable().optional(),
     }).strict(),
     opts,
   );
@@ -1365,6 +1367,7 @@ export function fetchMerchantEvidence(filters: MerchantEvidenceFilter): Promise<
   if (filters.kind) qs.set('kind', filters.kind);
   if (filters.currency) qs.set('currency', filters.currency);
   if (filters.source) qs.set('source', filters.source);
+  if (filters.review) qs.set('review', filters.review);
   if (filters.cursor) qs.set('cursor', filters.cursor);
   const q = qs.toString();
   // Merchant evidence can be disabled independently of CRM access.

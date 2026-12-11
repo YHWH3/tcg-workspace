@@ -592,6 +592,44 @@ const operationsRoute:Handler<{Bindings:Bindings;Variables:{user:AuthUser}}>=asy
 formsApi.get('/operations',operationsRoute);
 formsApi.get('/:id/operations',operationsRoute);
 
+// Return only references to accepted records. Answers and attachments are
+// rendered from the same authorised Workspace records as the database view.
+formsApi.get('/responses/index', async (c) => {
+  const before = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+    .safeParse(c.req.query('before') ?? Number.MAX_SAFE_INTEGER);
+  if (!before.success) return c.json({ error: 'invalid_cursor' }, 400);
+  const { results } = await c.env.DB.prepare(`
+    SELECT s.rowid AS sequence, s.created_at AS receivedAt,
+      f.id AS formId, f.seq AS formRev, r.id AS recordId, r.seq AS recordRev,
+      b.id AS boardId, b.seq AS boardRev
+    FROM form_submissions s
+    JOIN records f ON f.id=s.form_id AND f.collection='forms'
+    JOIN records b ON b.id=json_extract(f.data,'$.databaseId') AND b.collection='boards'
+    JOIN records r ON r.id=s.record_id AND r.collection='tasks' AND json_extract(r.data,'$.boardId')=b.id
+    WHERE s.state='accepted' AND s.rowid < ?
+      AND COALESCE(json_extract(f.data,'$.deleted'),0)=0
+      AND COALESCE(json_extract(b.data,'$.deleted'),0)=0
+      AND COALESCE(json_extract(b.data,'$.archived'),0)=0
+      AND COALESCE(json_extract(r.data,'$.deleted'),0)=0
+    ORDER BY s.rowid DESC LIMIT 81`).bind(before.data).all<{
+      sequence: number; receivedAt: number; formId: string; formRev: number;
+      recordId: string; recordRev: number; boardId: string; boardRev: number;
+    }>();
+  const page = results.slice(0, 80);
+  const ids = page.flatMap(row => [row.formId, row.recordId, row.boardId]);
+  const gate = withReadGate(c.env, c.get('user').id).READ_GATE!;
+  const decision = await gate.decideEditable(ids);
+  const items = [];
+  for (const { sequence, receivedAt, formId, recordId, boardId, formRev, recordRev, boardRev } of page) {
+    if (!decision.editable.has(formId) || !decision.editable.has(boardId) || !decision.readable.has(recordId)) continue;
+    if (decision.revs.get(formId) !== formRev || decision.revs.get(boardId) !== boardRev ||
+        decision.revs.get(recordId) !== recordRev) return c.json({ error: 'form_sources_changed' }, 409);
+    items.push({ sequence, receivedAt, formId, recordId, boardId });
+  }
+  c.header('Cache-Control', 'no-store');
+  return c.json({ items, next: results.length > page.length ? page.at(-1)!.sequence : null });
+});
+
 /** Create or update a form config (upsert by body.id; always re-validates). */
 formsApi.post('/', async (c) => {
   const body = await c.req.json<{ id?: string } & Record<string, unknown>>().catch(() => null);

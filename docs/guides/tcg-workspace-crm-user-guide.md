@@ -40,6 +40,15 @@ Use the **App Switcher** in the top-left corner of the sidebar (on mobile, tap t
 
 ## 3. Working in TCG Workspace
 
+### Reviewing submissions in [Forms](https://workspace.teqlume-platform-ui.workers.dev/forms/responses)
+
+Open **Workspace → Forms**. On a phone, open **Menu** first. The newest submissions appear first.
+
+1. Use **Source** to distinguish website deliveries, website enquiries recovered through Zoho, and accepted Workspace forms. Narrow the list by form, status or owner. Search also looks inside the answers.
+2. Select a row to read the answers and history. **Open full record** takes you to the original record for attachments, assignment, due date and status. Current values can include team edits. Archived records have their own tab. Deleted records are excluded.
+3. **Response desk** opens the website workflow. **Form operations** shows Workspace processing, errors and links to the form builder. A form definition alone does not mean it has received responses.
+4. If the page says there are more submissions, load them before drawing conclusions from a search. Offline, synced website records remain available. Reconnect and refresh to verify Workspace receipts. Access follows the existing databases and form permissions.
+
 ### Pages & Knowledge Base
 - Create nested pages for meeting notes, programme playbooks, retreat handbooks, and creative briefs.
 - Type **`/`** inside a page to insert headings, checklists, callouts, images, audio memos, files, Google Drive embeds, or embedded task boards.
@@ -101,15 +110,17 @@ A visual walkthrough of every CRM screen, with pictures, is published separately
 
 ### Inbox (`/crm/conversations`)
 - Read threaded email conversations synced automatically from `contact@thecommonground.living` (Zoho Mail India).
-- Use the filters **All**, **Mine**, **Unassigned**, **Unmatched**, **Notifications**, **Snoozed** and **Closed** to narrow the list. Inside a conversation, **Assign teammate** hands it to a colleague and **Add internal note** leaves a note only the team sees.
+- Use the filters **All**, **Needs reply**, **Mine**, **Unassigned**, **Unmatched**, **Notifications**, **Snoozed** and **Closed** to narrow the list. Inside a conversation, **Assign teammate** hands it to a colleague and **Add internal note** leaves a note only the team sees.
 - Conversations are **read-only inside the CRM** so replies remain deliberate and human-sent from Zoho Mail, preserving consent and approval rules.
 
 ### Money & Financial Evidence (`/crm/money`)
 - Available only to accounts explicitly granted finance capabilities.
 - Separates three distinct kinds of financial information so figures are never conflated:
   1. **CRM operational ledger & payment requests** (native CRM obligations)
-  2. **Rebirth booking payment mirrors** (read-only from Rebirth, in original currencies: INR, JPY, USD)
+  2. **Rebirth booking payment mirrors** (read-only from Rebirth, in each original currency)
   3. **Razorpay merchant evidence** (owner-only read-only visibility from live webhooks and protected Razorpay CSV exports)
+
+Filter **Razorpay evidence** by source, currency and reconciliation issue. An attempted or authorised payment is not a capture. Check fees and taxes in their stated currency, separately from the payment currency. A settlement is provider evidence. Confirm bank receipts against statements and keep missing currencies under review.
 
 ### Working Reports (`/crm/reports`)
 All 11 operational reports respect your individual permissions and show original currencies without guessing conversions:

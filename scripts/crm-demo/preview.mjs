@@ -63,6 +63,8 @@ try {
     artifactDirectory: join(scratch, 'local-worker'),
     vars: {
       CRM_ENABLED: 'true',
+      CRM_MERCHANT_EVIDENCE_MODE: 'test',
+      CRM_MERCHANT_EVIDENCE_FROM: '2026-11-26',
       WORKSPACE_ENV: 'local-test',
       WEBSITE_INGEST_ENABLED: 'true',
       WEBSITE_INGEST_SECRET: ingestSecret,
@@ -587,6 +589,27 @@ try {
 
   const pushRes = await requestJson('/api/sync/push', { token: owner.token, body: { changes } });
   assert.ok(!pushRes.rejected && !(pushRes.rejectedItems?.length), `Demo push rejected: ${JSON.stringify(pushRes)}`);
+
+  if (serve) {
+    // Local fixture only. Include a native receipt alongside website submissions
+    // and an observation that cannot be mistaken for a posted ledger receipt.
+    await requestJson('/api/sync/push', { token: owner.token, body: { changes: [
+      { id: 'demo_response_board', collection: 'boards', ts: now, patch: {
+        name: 'Sample submissions', kind: 'records', columns: [{ id: 'new', name: 'New' }], fields: [],
+      } },
+      { id: 'demo_response_form', collection: 'forms', ts: now, patch: {
+        title: 'Sample registration', databaseId: 'demo_response_board', enabled: false,
+        fields: [{ fieldKey: 'title', label: 'Applicant' }], notifyUserIds: [], successMessage: 'Recorded',
+      } },
+      { id: 'demo_response_record', collection: 'tasks', ts: now, patch: {
+        boardId: 'demo_response_board', title: 'Fictional workshop applicant', status: 'new', createdAt: now,
+      } },
+    ] } });
+    await fixture.sql(`INSERT INTO form_submissions (submission_id,form_id,state,record_id,created_at)
+      VALUES ('demo_response','demo_response_form','accepted','demo_response_record',${now});
+      INSERT INTO crm_merchant_evidence (mode,kind,id,payment_id,status,currency,amount_minor,payment_captured,created_at,observed_at)
+      VALUES ('test','payment','pay_sample','pay_sample','captured','INR',10000,1,${now},${now});`);
+  }
 
   // Website ingest submissions
   const subLab = await ingestWebsiteEvent({

@@ -1467,7 +1467,7 @@ export async function readRebirthFollowUps(env: Env, actorId: string, tokenHash:
   const today = workspaceToday(Date.now(), timeZone);
   const limit = 150;
   type LinkedRow = RebirthLinkSnapshot & { environment: ExtEnvironment };
-  const [statuses, dueResult, financeResult] = await Promise.all([
+  const [statuses, dueResult, identityResult, financeResult] = await Promise.all([
     sourceStatuses(env),
     env.DB.prepare(`SELECT b.environment, b.external_id, b.revision, em.event_record_id, COALESCE(al.survivor_id, b.person_id) AS resolved_person_id,
       b.lead_name, c.assignee_id, c.follow_up_on
@@ -1479,6 +1479,14 @@ export async function readRebirthFollowUps(env: Env, actorId: string, tokenHash:
       ORDER BY c.follow_up_on, b.environment, b.external_id LIMIT ?`)
       .bind(DEFAULT_EXT_SOURCE, today, actorId, limit + 1)
       .all<LinkedRow & { lead_name: string | null; assignee_id: string | null; follow_up_on: string }>(),
+    env.DB.prepare(`SELECT b.environment, b.external_id, b.revision, em.event_record_id, NULL AS resolved_person_id
+      FROM crm_ext_bookings b
+      LEFT JOIN crm_ext_event_map em ON em.source_system = b.source_system AND em.environment = b.environment
+        AND em.source_event_id = b.source_event_id
+      WHERE b.source_system = ? AND b.status = 'confirmed' AND b.person_id IS NULL
+        AND b.match_state IN ('ambiguous', 'unmatched')
+      ORDER BY b.src_created_at DESC, b.environment, b.external_id LIMIT ?`)
+      .bind(DEFAULT_EXT_SOURCE, limit + 1).all<LinkedRow>(),
     finance ? env.DB.prepare(`WITH recent AS MATERIALIZED (
       SELECT b.environment, b.external_id, b.revision, em.event_record_id, COALESCE(al.survivor_id, b.person_id) AS resolved_person_id, b.exceptions_json
       ${BOOKING_LINKS} WHERE b.source_system = ? ORDER BY b.received_at DESC, b.environment, b.external_id LIMIT ?
@@ -1492,7 +1500,8 @@ export async function readRebirthFollowUps(env: Env, actorId: string, tokenHash:
   ]);
   const due = dueResult.results.slice(0, limit);
   const financeRows = financeResult?.results.slice(0, limit).filter((r) => r.collection_paused === 1) ?? [];
-  const rows = [...due, ...financeRows];
+  const identities = identityResult.results.slice(0, limit);
+  const rows = [...due, ...financeRows, ...identities];
   const v = await loadVisibility(env, gate, auth.actor, rows.map((r) => r.resolved_person_id), rows.map((r) => r.event_record_id));
   const current = new Map(await Promise.all(EXT_ENVIRONMENTS.map(async (environment) => [
     environment,
@@ -1504,12 +1513,14 @@ export async function readRebirthFollowUps(env: Env, actorId: string, tokenHash:
   const canSeeFinance = financeAt(auth.actor, final.actor);
   const visible = (r: LinkedRow) => current.get(r.environment) === true && linkedVisible(v, r.resolved_person_id, r.event_record_id);
   const visibleDue = due.filter(visible);
+  const visibleIdentities = identities.filter(visible);
   const paused = canSeeFinance ? financeRows.filter(visible) : [];
   return { status: 200, body: {
-    partial: dueResult.results.length > limit || (canSeeFinance && (financeResult?.results.length ?? 0) > limit),
-    limited: visibleDue.length < due.length || (canSeeFinance && paused.length < financeRows.length),
+    partial: dueResult.results.length > limit || identityResult.results.length > limit || (canSeeFinance && (financeResult?.results.length ?? 0) > limit),
+    limited: visibleDue.length < due.length || visibleIdentities.length < identities.length || (canSeeFinance && paused.length < financeRows.length),
     sources: statuses.filter((s) => s.source === DEFAULT_EXT_SOURCE).map((s) => ({
       environment: s.environment, paused: s.state === 'paused', lastAppliedAt: s.lastAppliedAt,
+      confirmedWithoutPerson: current.get(s.environment) ? visibleIdentities.filter((r) => r.environment === s.environment).length : null,
       collectionPaused: canSeeFinance && current.get(s.environment) ? paused.filter((r) => r.environment === s.environment).length : null,
     })),
     items: visibleDue.map((r) => {
