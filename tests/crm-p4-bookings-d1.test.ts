@@ -209,7 +209,13 @@ describe('S6 Editions & Bookings (D1 transactional integrity)', () => {
     const losers = [bobHold, caraHold].filter((r) => r.json.ok === false);
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
-    expect(losers[0]!.json.error).toBe('capacity_exceeded');
+    expect(losers[0]!.json).toMatchObject({
+      error: 'capacity_exceeded', detail: { availableSeats: 0, requestedSeats: 1 },
+    });
+    const allocations = await fx!.db.prepare(
+      "SELECT COUNT(*) AS n FROM crm_allocations WHERE booking_id IN (?,?) AND released_at IS NULL",
+    ).bind(bobBkId, caraBkId).first<number>('n');
+    expect(allocations).toBe(1);
 
     const winnerId = winners[0] === bobHold ? bobBkId : caraBkId;
     const loserId = winners[0] === bobHold ? caraBkId : bobBkId;

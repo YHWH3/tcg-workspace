@@ -455,7 +455,10 @@ export async function runCommand(args: {
           return { status: 200, body: makeCommandError('budget_exceeded') };
         }
       } else if (applyResult.conflicts && applyResult.conflicts.length > 0) {
-        return { status: 200, body: makeCommandError('stale') };
+        // A competing hold may update the event projection before the allocation
+        // fence runs. Use the same authenticated recovery path for both races.
+        if (def.name !== 'booking.hold') return { status: 200, body: makeCommandError('stale') };
+        fenceAborted = true;
       } else if (applyResult.rejected > 0) {
         const forbiddenReasons = new Set(['not_found_or_forbidden', 'read_only']);
         const staleReasons = new Set(['access_changed_retry', 'source_changed_refresh_preview']);

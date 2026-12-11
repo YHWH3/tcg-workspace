@@ -1041,17 +1041,13 @@ function holdBookingCommand(): CommandDefinition<HoldBookingInput, { booking: Cr
     },
     authorizeReplay: async (actor, input, _stored, { env }) =>
       (await authorizeBookingLinkedRecords(env, actor.id, input.bookingId)) !== null,
-    classifyFenceError: async ({ env, input }) => {
-      const bk = await env.DB
-        .prepare(`SELECT id, edition_id, seats, rev, state FROM crm_bookings WHERE id = ?`)
-        .bind(input.bookingId)
-        .first<Pick<BookingRow, 'id' | 'edition_id' | 'seats' | 'rev' | 'state'>>();
-      if (!bk) return { ok: false, error: 'not_found', retryable: false };
-      const ed = await env.DB
-        .prepare(`SELECT id, capacity, state FROM crm_editions WHERE id = ?`)
-        .bind(bk.edition_id)
-        .first<Pick<EditionRow, 'id' | 'capacity' | 'state'>>();
-      if (!ed || ed.state !== 'open' || ed.capacity === null) {
+    classifyFenceError: async ({ env, actor, input }) => {
+      const linked = await authorizeBookingLinkedRecords(env, actor.id, input.bookingId);
+      if (!linked) return { ok: false, error: 'not_found', retryable: false };
+      const { booking: bk, edition: ed } = linked;
+      if (input.expectedRev !== undefined && input.expectedRev !== bk.rev) return null;
+      if (!['request', 'expired', 'waitlisted'].includes(effectiveBookingState(bk, Date.now()))) return null;
+      if (ed.state !== 'open' || ed.capacity === null) {
         return { ok: false, error: 'stale', detail: { reason: 'edition_not_open' }, retryable: false };
       }
       const statsMap = await computeEditionSeatStats(env.DB, [ed.id], Date.now());
