@@ -8,6 +8,7 @@ import {registerSuggestionTools} from './aiSuggestions';
 import {registerAiWorkflows} from './aiWorkflows';
 import {registerAssistantTools,type ToolHandler} from './mcpAssistantTools';
 import {isEmbeddedAllowed} from '../shared/aiCapabilities';
+import {savesNewContentOnly,DURABLE_ADD_OPS} from '../shared/previewImpact';
 import {proposePreview,executePreview,previewUrl,PreviewError,type PreviewOp} from './aiPreviews';
 import {registerReadTools} from './mcpReadTools';
 import { loadConnection } from './connectorAccess';
@@ -124,7 +125,7 @@ class WriteConflict extends Error {
  * change set (activity rows excluded), and fail loudly on expectedRev
  * mismatches. `expect` caps at one atomic batch of expected ids.
  */
-export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string, number>; source?:'mcp'|'undo' } = {}): Promise<void> {
+export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string, number>; source?:'mcp'|'undo'; durable?:boolean } = {}): Promise<void> {
   if(c.env.MCP_PLAN){
     const merged=new Map<string,WriteOp>();for(const op of [...c.env.MCP_PLAN.ops,...ops]){const prior=merged.get(op.id);merged.set(op.id,{...op,patch:{...prior?.patch,...op.patch}});}
     const result=await applyChanges(c.env,c.userId,[...merged.values()].map(o=>({...o,ts:0})),{serverTs:true,expect:opts.expect,atomic:true});
@@ -137,9 +138,27 @@ export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string,
   let lease:string|null=null;
   // Large edits use a persisted plan: random IDs of split/append blocks must
   // survive a retry. Creation tools retain the documented 500-write ceiling.
-  if(ops.length>MAX_WRITE_RECORDS && ((opts.expect?.size??0)>0 || ['edit_page','edit_record_body','update_mood_items','layout_moodboard'].includes(c.cs?.tool??''))) {
+  if(opts.durable || ops.length>MAX_WRITE_RECORDS && ((opts.expect?.size??0)>0 || ['edit_page','edit_record_body','update_mood_items','layout_moodboard'].includes(c.cs?.tool??''))) {
     if(!c.cs?.requestId) throw new Error('multi-chunk edits require requestId for durable retry');
-    if(!['edit_page','edit_record_body','update_mood_items','layout_moodboard','delete_item','restore_item'].includes(c.cs.tool)) throw new Error('at most 500 writes for this tool; split the operation');
+    if(!opts.durable&&!['edit_page','edit_record_body','update_mood_items','layout_moodboard','delete_item','restore_item'].includes(c.cs.tool)) throw new Error('at most 500 writes for this tool; split the operation');
+    let done:Set<string>;
+    if(opts.durable&&!opts.expect?.size){
+      // Nothing to preflight: store or find the plan, claim it and read its
+      // progress in one call, so a large add fits a single request's budget.
+      lease=crypto.randomUUID();
+      const key=[c.userId,c.cs.requestId,c.cs.tool] as const,now=Date.now();
+      const [,claimed,stored,finished]=await c.env.DB.batch<Record<string,string>>([
+        c.env.DB.prepare('INSERT OR IGNORE INTO mcp_write_jobs(id,user_id,request_id,tool,plan,expectations,args_hash) VALUES(?,?,?,?,?,?,(SELECT args_hash FROM mcp_requests WHERE user_id=? AND request_id=?))').bind(c.cs.id,...key,JSON.stringify(ops),'[]',c.userId,c.cs.requestId),
+        c.env.DB.prepare('UPDATE mcp_write_jobs SET lease_id=?,lease_until=? WHERE user_id=? AND request_id=? AND tool=? AND cancelled=0 AND COALESCE(lease_until,0)<=?').bind(lease,now+120_000,...key,now),
+        c.env.DB.prepare('SELECT id,plan,expectations FROM mcp_write_jobs WHERE user_id=? AND request_id=? AND tool=?').bind(...key),
+        c.env.DB.prepare('SELECT record_id FROM mcp_write_done WHERE job_id=(SELECT id FROM mcp_write_jobs WHERE user_id=? AND request_id=? AND tool=?)').bind(...key),
+      ]);
+      job=(stored.results[0] as {id:string;plan:string;expectations:string}|undefined)??null;
+      if(!job) throw new Error('missing durable write plan');
+      if(!claimed.meta.changes) throw new Error('multi-chunk edit is running; retry');
+      c.cs.id=job.id;ops=JSON.parse(job.plan);
+      done=new Set(finished.results.map(r=>r.record_id));
+    } else {
     job=await c.env.DB.prepare('SELECT id,plan,expectations FROM mcp_write_jobs WHERE user_id=? AND request_id=? AND tool=?').bind(c.userId,c.cs.requestId,c.cs.tool).first();
     if(!job) {
       // Preflight every guarded revision before any chunk, including guards
@@ -155,7 +174,8 @@ export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string,
     lease=crypto.randomUUID();
     const claimed=await c.env.DB.prepare('UPDATE mcp_write_jobs SET lease_id=?,lease_until=? WHERE id=? AND cancelled=0 AND COALESCE(lease_until,0)<=?').bind(lease,Date.now()+120_000,job.id,Date.now()).run();
     if(!claimed.meta.changes) throw new Error('multi-chunk edit is running; retry');
-    const done=new Set((await c.env.DB.prepare('SELECT record_id FROM mcp_write_done WHERE job_id=?').bind(job.id).all<{record_id:string}>()).results.map(r=>r.record_id));
+    done=new Set((await c.env.DB.prepare('SELECT record_id FROM mcp_write_done WHERE job_id=?').bind(job.id).all<{record_id:string}>()).results.map(r=>r.record_id));
+    }
     ops=ops.filter(o=>!done.has(o.id));
   }
   try {
@@ -163,7 +183,7 @@ export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string,
       const chunk = ops.slice(i, i + MAX_WRITE_RECORDS);
       const ids=new Set(chunk.map(o=>o.id));
       const expect=new Map([...(opts.expect??[])].filter(([id])=>ids.has(id)));
-      if(job) await c.env.DB.prepare('UPDATE mcp_write_jobs SET lease_until=? WHERE id=? AND lease_id=?').bind(Date.now()+120_000,job.id,lease).run();
+      if(job&&i>0) await c.env.DB.prepare('UPDATE mcp_write_jobs SET lease_until=? WHERE id=? AND lease_id=?').bind(Date.now()+120_000,job.id,lease).run();
       const jobId=job?.id;
       const r = await applyChanges(c.env,c.userId,chunk.map(o=>({...o,ts:0})),{
         serverTs:true,expect,journal:c.cs??undefined,event:{source:opts.source??'mcp',ctx:c.ectx,changesetId:c.cs?.id},
@@ -178,6 +198,9 @@ export async function write(c: Ctx, ops: WriteOp[], opts: { expect?: Map<string,
       if(r.rejected) throw new Error((r.rejectedItems??[]).map(x=>x.reason).join('; ')||'write rejected');
       if(r.conflict) throw new Error('write conflict, retry');
     }
+    // Every row was journaled in its own save batch, and a finished plan needs
+    // no release: its lease simply lapses. Both spare calls on large adds.
+    if(opts.durable&&!opts.expect?.size&&c.cs){c.cs.journaled=true;lease=null;}
   } finally {
     if(job&&lease) await c.env.DB.prepare('UPDATE mcp_write_jobs SET lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=?').bind(job.id,lease).run().catch(()=>{});
   }
@@ -641,10 +664,18 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
     server.registerTool(name, { ...meta, inputSchema: meta.inputSchema.extend({ requestId: requestIdInput, previewId:z.string().max(64).optional(),workflowId:z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional() }) } as never, async (rawArgs: unknown) => {
       const args = rawArgs as z.infer<z.ZodObject<S>> & { requestId?: string };
       if(args.requestId!==undefined&&!/^[A-Za-z0-9_-]{1,64}$/.test(args.requestId))return err('requestId must be 1-64 chars of [A-Za-z0-9_-]');
+      type SavedJob={plan:string;expectations:string;args_hash:string|null};
+      let saved=null as SavedJob|null;
       if(args.requestId){
         // Preview identity outlives short-lived transport replay storage. A lost
         // response or cleanup must never turn the same request into new writes.
-        const retained=await ctx.env.DB.prepare('SELECT id,tool,args_hash,status,changeset_id,expires_at,impact_json FROM ai_previews WHERE user_id=? AND request_id=?').bind(ctx.userId,args.requestId).first<{id:string;tool:string;args_hash:string;status:string;changeset_id:string;expires_at:number;impact_json:string}>();
+        const [retainedRows,completedRows,savedRows]=await ctx.env.DB.batch([
+          ctx.env.DB.prepare('SELECT id,tool,args_hash,status,changeset_id,expires_at,impact_json FROM ai_previews WHERE user_id=? AND request_id=?').bind(ctx.userId,args.requestId),
+          ctx.env.DB.prepare("SELECT tool,args_hash,status FROM mcp_requests WHERE user_id=? AND request_id=? AND status='done'").bind(ctx.userId,args.requestId),
+          ctx.env.DB.prepare('SELECT plan,expectations,args_hash FROM mcp_write_jobs WHERE user_id=? AND request_id=? AND tool=?').bind(ctx.userId,args.requestId,name),
+        ]);
+        saved=(savedRows.results[0] as SavedJob|undefined)??null;
+        const retained=retainedRows.results[0] as {id:string;tool:string;args_hash:string;status:string;changeset_id:string;expires_at:number;impact_json:string}|undefined;
         if(retained){
           const canonical=Object.fromEntries(Object.entries(args as Record<string,unknown>).filter(([key])=>!['requestId','previewId','dryRun'].includes(key)));
           if(retained.tool!==name||retained.args_hash!==await argsHash({tool:name,args:canonical}))return err('requestId was already used with different arguments');
@@ -652,7 +683,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
           if(retained.status==='cancelled')return err('operation cancelled');
           return txt({previewId:retained.id,argsHash:retained.args_hash,status:retained.status,expiresAt:retained.expires_at,humanApprovalRequired:true,reviewUrl:previewUrl(ctx.origin,retained.id)});
         }
-        const completed=await ctx.env.DB.prepare("SELECT tool,args_hash,status FROM mcp_requests WHERE user_id=? AND request_id=? AND status='done'").bind(ctx.userId,args.requestId).first<{tool:string;args_hash:string;status:string}>();
+        const completed=completedRows.results[0] as {tool:string;args_hash:string;status:string}|undefined;
         if(completed){
           if(completed.tool!==name||completed.args_hash!==await argsHash(args))return err('requestId was already used with different arguments');
           const replay=await withIdempotency(ctx.env,ctx.userId,name,args.requestId,args,async()=>{throw new Error('completed request cannot run again');});
@@ -681,7 +712,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
         if(planned.isError)return planned;
         const merged=new Map<string,PreviewOp>();
         for(const op of ops){const previous=merged.get(op.id);merged.set(op.id,{...op,patch:{...previous?.patch,...op.patch}});}
-        const significant=(name==='update_board'&&(Array.isArray(input.columns)||Array.isArray(input.removeFields)&&input.removeFields.length>0||Array.isArray(input.updateFields)&&input.updateFields.length>0))||name==='update_field'&&typeof input.type==='string'||['delete_item','remove_field','remove_stage','create_from_template','install_template','convert_record','convert_idea_to_project','propose_website_triage'].includes(name)||merged.size>25||[...merged.values()].some(o=>o.patch.deleted===true);
+        const significant=(name==='update_board'&&(Array.isArray(input.columns)||Array.isArray(input.removeFields)&&input.removeFields.length>0||Array.isArray(input.updateFields)&&input.updateFields.length>0))||name==='update_field'&&typeof input.type==='string'||['delete_item','remove_field','remove_stage','create_from_template','install_template','convert_record','convert_idea_to_project','propose_website_triage'].includes(name)||merged.size>25&&!savesNewContentOnly(name,[...merged.values()],plannedRevisions,args.requestId)||[...merged.values()].some(o=>o.patch.deleted===true);
         if((significant||input.dryRun===true||ctx.assistant)&&merged.size){
           try {
             let payload:Record<string,unknown>={};try{payload=JSON.parse(planned.content[0].text);}catch{/* no metadata */}
@@ -713,8 +744,6 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
         const used = await rateLimitHit(ctx.env, 'mcp_write', ctx.userId, MCP_WRITE_WINDOW_MS);
         if (used > limit) return err(`write rate limit reached (${limit} write calls per ${MCP_WRITE_WINDOW_MS / 60_000} minutes); stop and tell the user rather than retrying`) as never;
       }
-      const saved = args.requestId ? await ctx.env.DB.prepare('SELECT plan,expectations,args_hash FROM mcp_write_jobs WHERE user_id=? AND request_id=? AND tool=?')
-        .bind(ctx.userId,args.requestId,name).first<{plan:string;expectations:string;args_hash:string|null}>() : null;
       // Validate retained operation identity before creating a fresh short-lived
       // idempotency row; a rejected reuse must not lock out the original retry.
       if(saved?.args_hash && saved.args_hash!==await argsHash(args)) return err('requestId was already used with different arguments in a durable operation');
@@ -736,7 +765,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
               if(!parent||parent.data.deleted) throw new Error('bulk edit parent is unavailable; restore it or undo the partial changeset');
             }
             const ops=JSON.parse(saved.plan) as WriteOp[];
-            await write(ctx,ops,{expect:new Map(JSON.parse(saved.expectations))});
+            await write(ctx,ops,{expect:new Map(JSON.parse(saved.expectations)),durable:true});
             res=txt({resumed:true,operation:name,updated:ops.length,
               ...(pageId?{id:pageId,url:pageUrl(ctx,pageId)}:{}),
               ...(recordId?{recordId}:{}),
@@ -747,7 +776,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
             // Commit exactly the validated plan, never rerun a stateful handler.
             const ops=captured.ops.map(o=>o.collection==='activity'?{...o,patch:{...o.patch,meta:{...(o.patch.meta as Record<string,unknown>??{}),changesetId:ctx.cs!.id}}}:o);
             const expect=new Map([...captured.expected].filter(([,rev])=>rev>=0));
-            await write(ctx,ops,{expect});res=captured.result;
+            await write(ctx,ops,{expect,durable:ops.length>DURABLE_ADD_OPS&&savesNewContentOnly(name,captured.ops,captured.expected,args.requestId)});res=captured.result;
           } else res=await handler(args);
           // Commit even on error results: any write that already landed must
           // stay undoable — no successful write without a change set (§4.2).

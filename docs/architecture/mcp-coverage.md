@@ -50,7 +50,8 @@ Short answer:
 Every write goes through `reg()` in `worker/mcp.ts`:
 - Each write gets a change set (undoable in Settings → Recent AI changes), activity attribution (`via <client>`) and optional `requestId` idempotency.
 - Writes accept an `expectedRev` guard, and most accept a `dryRun` preview.
-- Writes over 25 changes, deletions and other significant operations become a frozen preview. They run only after a signed-in person approves them in the Workspace.
+- Deletions, edits over 25 changes and other significant operations become a frozen preview. They run only after a signed-in person approves them in the Workspace.
+- Calls to `create_records`, `create_tasks` and `create_page` that only add new rows save directly, up to 400 changes. Over 100 changes they need a `requestId`, so an interrupted save resumes without duplicates. Undo covers them. The embedded assistant still proposes every write.
 
 ## Added in this change
 
@@ -104,7 +105,7 @@ There are two paths, and both work:
 - **`DOCUMENT_TEXT` is off by default**, and the release preflight requires it off (`document text conversion disabled`).
   - Turning it on needs separate approval: set `DOCUMENT_TEXT: "on"` in `wrangler.jsonc` vars.
   - It uses the existing `AI` binding. Cloudflare documents `toMarkdown` as free for most formats, and only image conversion uses billed models.
-- **Per-call ceilings:** at most 500 record writes per call. Writes over 25 changes need human approval.
+- **Per-call ceilings:** at most 500 record writes per call. Writes over 25 changes need human approval, except calls that only add new cards or pages.
 - **Project-health filters on the reverse side of a two-way relation** still read only the forward side (`worker/projectHealth.ts`), so such a filter never matches. `query_records`, `get_record` and `dashboard_snapshot` read both sides.
 - **Real third-party hosts are not verified here.** This document reports local tests only. No real ChatGPT or Claude connector session and no real Workers AI conversion were run.
 

@@ -175,12 +175,13 @@ describe('MCP coverage journey', () => {
     expect(kochi.fields.Suppliers).toEqual(['Northwind Paper']);
   });
 
-  it('routes a large import through a frozen preview and human approval', async () => {
+  it('adds a large import directly and replays the same request without duplicates', async () => {
     const records = Array.from({ length: 30 }, (_, i) => ({ title: `Imported supplier ${i + 1}`, stage: 'Prospect' }));
-    const pending = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' });
-    expect(pending.data).toMatchObject({ humanApprovalRequired: true });
-    const done = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' }, { human: true });
+    const done = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' });
     ok(done);
+    expect(done.data.humanApprovalRequired).toBeUndefined();
+    expect(done.data.created).toHaveLength(30);
+    ok(await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' }));
     const n = await fixture.db.prepare("SELECT COUNT(*) n FROM records WHERE collection='tasks' AND json_extract(data,'$.boardId')=? AND json_extract(data,'$.title') LIKE 'Imported supplier %'").bind(suppliersDb).first<{ n: number }>();
     expect(n?.n).toBe(30);
   });
@@ -316,25 +317,30 @@ describe('MCP coverage journey', () => {
       title: `Direct ${i}`, stage: 'Doing', relations: { Project: [projects.data.created[i % 2].id] }, body: 'One\n\nTwo',
     })) }, { env: { ...metered, CONNECTOR: { id: 'load-connector', version: 1 } } }));
     expect(before - d1BudgetRemaining(metered.DB)).toBeLessThanOrEqual(33);
-    await fixture.db.prepare("DELETE FROM ai_connections WHERE id='load-connector'").run();
 
     // By id, by title, a title shared with a task in the same call, and one unknown.
     const records = Array.from({ length: 48 }, (_, i) => ({
       title: i === 0 ? 'Upkeep' : `Load task ${i}`, stage: 'Doing',
       relations: { Project: [i % 2 ? gathering : 'Upkeep', ...(i === 3 ? ['No such project'] : [])] },
       ...(i === 5 ? { blockedBy: ['Load task 4'] } : {}),
-      body: `## Why\nReason ${i}\n\n## What to do\n- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Done when\nFinished.`,
+      body: `Reason ${i}\n\n- [ ] One\n- [ ] Two\n- [ ] Three`,
     }));
     const input = { databaseId: tasksDb, records, requestId: 'load-48-linked' };
-    const pending = await tool('create_records', input);
-    expect(pending.data, JSON.stringify(pending.data)).toMatchObject({ humanApprovalRequired: true });
-    expect(pending.data.impact.byCollection).toMatchObject({ tasks: 48, links: 49 });
-    const done = await tool('create_records', input, { human: true });
+    // New cards save straight from the chat, inside one real connector request.
+    await fixture.db.prepare("UPDATE access_state SET enabled=1 WHERE id=1").run();
+    const loadEnv = withD1Budget(fixture.env as Env, 45), loadBefore = d1BudgetRemaining(loadEnv.DB);
+    const done = await tool('create_records', input, { env: { ...loadEnv, CONNECTOR: { id: 'load-connector', version: 1 } } });
+    await fixture.db.prepare("UPDATE access_state SET enabled=0 WHERE id=1").run();
     ok(done);
+    expect(done.data.humanApprovalRequired).toBeUndefined();
+    expect(done.data.created).toHaveLength(48);
+    const spent = loadBefore - d1BudgetRemaining(loadEnv.DB);
+    expect(spent, `spent ${spent}`).toBeLessThanOrEqual(35);
     const links = (await fixture.db.prepare("SELECT json_extract(data,'$.kind') kind, json_extract(data,'$.toId') toId FROM records WHERE collection='links' AND (json_extract(data,'$.toId') IN (?,?) OR json_extract(data,'$.kind')='blocks')")
       .bind(gathering, projects.data.created[1].id).all<{ kind: string; toId: string }>()).results;
     expect(links.filter((l) => l.toId === gathering)).toHaveLength(26);
     expect(links.filter((l) => l.toId === projects.data.created[1].id)).toHaveLength(26);
     expect(links.filter((l) => l.kind === 'blocks')).toHaveLength(1);
+    await fixture.db.prepare("DELETE FROM ai_connections WHERE id='load-connector'").run();
   });
 });
