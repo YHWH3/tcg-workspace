@@ -20,6 +20,7 @@ import { PresenceStack } from '../../core/presence';
 import { Backlinks } from './Backlinks';
 import { SharePopover } from './Share';
 import { createPage, deletePage, renamePage, usePages, usePagesState, visiblePages, type PageRow } from './api';
+import { AutoTextarea } from '../../core/autoTextarea';
 import { BlockEditor } from './BlockEditor';
 import { SelectionAskAi } from './SelectionAskAi';
 import { AskAiMenu } from '../../core/assistant/AskAiMenu';
@@ -190,7 +191,7 @@ export function PageView() {
         </div>
       )}
 
-      <div className="mt-2 mb-4 flex items-start gap-2">
+      <div className="mt-2 mb-4 flex flex-wrap items-start gap-2">
         <Popover
           trigger={
             <button className="-ml-1 rounded-lg p-1 text-3xl leading-none transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800" aria-label="Change icon">
@@ -208,11 +209,10 @@ export function PageView() {
           )}
         </Popover>
 
-      <textarea
+      <AutoTextarea
         value={title}
-        rows={1}
         placeholder="Untitled"
-        className={cn('min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-3xl leading-10 font-bold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400')}
+        className={cn('min-w-0 grow basis-48 resize-none overflow-hidden bg-transparent text-3xl leading-10 font-bold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400')}
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);

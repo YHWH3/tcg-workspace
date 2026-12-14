@@ -33,7 +33,9 @@ test('Page presentation: formatted text, one row of numbers, no repeated list va
   await health(page,'Page presentation',info);
   // Editing reveals the markers, saves the exact text and hides them again.
   await editor.focus();await expect(editor.locator('.md-mark').first()).toBeVisible();
-  await editor.press('End');await editor.pressSequentially(' Then **rest**');await editor.press('Tab');
+  // End scrolls instead of moving the caret on macOS, so place it directly.
+  await editor.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);});
+  await editor.pressSequentially(' Then **rest**');await editor.press('Tab');
   await expect.poll(async()=>(await readRecord('present0-'+s))?.data.text).toBe(`Look at **Do now** and \`done\`, then @[page:${child}]. Then **rest**`);
   await expect(editor.locator('strong')).toHaveCount(2);await expect(editor.locator('.md-mark').first()).toBeHidden();
   await editor.locator('.mention').click();await expect(page).toHaveURL(new RegExp('/pages/'+child+'$'));

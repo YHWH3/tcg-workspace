@@ -9,7 +9,7 @@ import {ConflictIndicator} from '../ConflictReview';
  * (BlockEditor with parentType:'record') → attachments (+ 'Add Drive link')
  * → LinkedPanel → comments slot.
  */
-import { useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Archive, ArchiveRestore, ArrowRight, Calendar, ChevronDown, ChevronRight, CornerDownRight, Download, Link2, MoreHorizontal, Plus, Trash2, Users, X } from 'lucide-react';
@@ -22,6 +22,7 @@ import { useUsers } from '../users';
 import { cn } from '../utils';
 import { modules } from '../../modules';
 import { Slot } from '../../modules/slots';
+import { AutoTextarea } from '../autoTextarea';
 import { BlockEditor } from '../../modules/pages/BlockEditor';
 import { FieldRow } from '../../modules/boards/FieldValue';
 import { PresenceStack } from '../presence';
@@ -386,29 +387,6 @@ function SubRow({ rec, board, onOpen, onDetach }: { rec: TaskRow; board: BoardRo
       </Popover>
     </div>
   );
-}
-
-/** Grows to fit its text, so a long title is never cut off. */
-function AutoTextarea(props: React.ComponentProps<'textarea'>) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const fit = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  };
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    fit();
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth !== width) { width = el.clientWidth; fit(); }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return <textarea {...props} ref={ref} rows={1} onInput={fit} />;
 }
 
 function DepList({ title, ids, tasks, board, onRemove, picker }: { title: string; ids: string[]; tasks: TaskRow[]; board: BoardRow; onRemove: (id: string) => void; picker?: React.ReactNode }) {
