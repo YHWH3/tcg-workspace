@@ -130,7 +130,7 @@ export function CalendarView({ board, view, records }: { board: BoardRow; view: 
 
       <div className="min-h-0 flex-1 overflow-auto">
         {effMode === 'month' ? (
-          <div className="grid h-full grid-cols-7 auto-rows-fr">
+          <div className="grid h-full grid-cols-7 grid-rows-[auto] auto-rows-fr">
             {Array.from({length:7},(_,i)=>WDAYS[(weekStart+i+6)%7]).map((d) => (
               <div key={d} className="border-b border-neutral-200/70 px-1 py-1 text-center text-[10px] font-semibold uppercase text-neutral-600 dark:text-neutral-400 dark:border-neutral-800/70">
                 {d}
