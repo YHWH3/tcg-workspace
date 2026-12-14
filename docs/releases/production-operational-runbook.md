@@ -12,7 +12,7 @@
 
 | Service | Cloudflare Account | Live URL | Active Version ID | Git Commit | Cron Triggers |
 |---|---|---|---|---|---|
-| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `3781c178-aa30-43bc-911e-c93e57248dc4` at 100% on 12 December 2026. Previous version `4a26f441-96bf-4254-b67d-09e97b918817`, pre-release version `5c7ffb08-8a92-48ac-9a44-ec2ac939607f`. Preserve production variables on every deployment. | `YHWH3/tcg-workspace` main @ `de1397f` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
+| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `6b73c162-8b74-423b-be4c-21dcfca1baa4` (Google sign-in, source `8bb43e1`) at 100% on 14 December 2026. Previous version `3781c178-aa30-43bc-911e-c93e57248dc4`, before that `4a26f441-96bf-4254-b67d-09e97b918817`, pre-release version `5c7ffb08-8a92-48ac-9a44-ec2ac939607f`. Preserve production variables on every deployment. | `YHWH3/tcg-workspace` main @ `de1397f` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
 | **Rebirth Bookings (`tcg-booking-live`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://bookings.thecommonground.living` | `fb56132a-b83d-43e7-a5da-9c7253aad288` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (payment, untouched) · `1-59/2 * * * *` (Workspace sync) |
 | **Website Form Relay & Patrons (`tcg-form-relay`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://tcg-form-relay.thecommongroundindia.workers.dev` | `703ba52b-8416-4f9c-acd9-c66a13e182b8` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (durable delivery retry sweep) |
 
@@ -27,9 +27,9 @@
 ### Production Environment Configuration (`workspace`)
 
 - **Non-secret production vars (injected only via temporary deploy config, never committed to `wrangler.jsonc`):**
-  `FILE_STORAGE=d1`, `FILE_QUOTA_MB=450`, `CRM_ENABLED=true`, `EXT_BOOKINGS_ENABLED=true`, `WEBSITE_INGEST_ENABLED=true`, `WEBSITE_PATRON_PAYMENT_ENVIRONMENT=live`, `CRM_MERCHANT_EVIDENCE_MODE=live`, `CRM_MERCHANT_EVIDENCE_FROM=2026-11-26`, `CRM_MERCHANT_WEBHOOK_ACCOUNT_ID=acc_U5IAPwIw2cJdKE`, `CRM_ZOHO_MAIL_ENABLED=true`, `AI_PROVIDER=none`.
+  `FILE_STORAGE=d1`, `FILE_QUOTA_MB=450`, `CRM_ENABLED=true`, `EXT_BOOKINGS_ENABLED=true`, `WEBSITE_INGEST_ENABLED=true`, `WEBSITE_PATRON_PAYMENT_ENVIRONMENT=live`, `CRM_MERCHANT_EVIDENCE_MODE=live`, `CRM_MERCHANT_EVIDENCE_FROM=2026-11-26`, `CRM_MERCHANT_WEBHOOK_ACCOUNT_ID=acc_U5IAPwIw2cJdKE`, `CRM_ZOHO_MAIL_ENABLED=true`, `AI_PROVIDER=none`, `GOOGLE_CLIENT_ID` (public client id, Google Cloud project `tcg-workspace-517708`).
 - **Bound Worker secrets (names only — never stored in Git, D1, or logs):**
-  `CRM_MERCHANT_WEBHOOK_SECRET`, `CRM_ZOHO_MAIL_OAUTH`, `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN`, `WEBSITE_INGEST_SECRET`.
+  `CRM_MERCHANT_WEBHOOK_SECRET`, `CRM_ZOHO_MAIL_OAUTH`, `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN`, `WEBSITE_INGEST_SECRET`, `GOOGLE_SIGNIN_ACCOUNTS`.
 - **Intentionally absent / disabled:**
   `CRM_PAYMENT_TRANSPORT` (unset — native live payment creation OFF under O-32), `CRM_MERCHANT_EVIDENCE_KEYS` (unset — Basic Live Mode Razorpay API keys refused by design), `GATHERING_CHECKOUT=off` on `tcg-form-relay` (Patron checkout OFF).
 
@@ -76,6 +76,10 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
     ```bash
     security find-generic-password -a commongroundadmin -s workspace.teqlume-platform-ui.workers.dev -w
     ```
+- **Google sign-in:** `worker/googleAuth.ts`. Only addresses in the `GOOGLE_SIGNIN_ACCOUNTS` secret (`email=username`, comma separated) can sign in, and only to an account that already exists. It never creates users. No Google client secret is used.
+  - **Add a person:** create their Workspace account, rewrite the whole secret with every pair, and add their address under Google Auth Platform → Audience → Test users while the app is in Testing.
+  - **Remove a person:** rewrite the secret without them and disable the account or revoke its sessions. Changing the secret alone does not end existing sessions.
+  - Accounts with two-factor enabled must use their password and code. Sensitive admin actions still ask for the password.
 - **Rotate password:** Sign in to Workspace → Settings → Change password (rotates PBKDF2-SHA256 hash, revokes other sessions and OAuth grants, then update Keychain entry).
 
 ### Database Backups & Point-in-Time Recovery
