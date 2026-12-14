@@ -9,7 +9,7 @@ import {ConflictIndicator} from '../ConflictReview';
  * (BlockEditor with parentType:'record') → attachments (+ 'Add Drive link')
  * → LinkedPanel → comments slot.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Archive, ArchiveRestore, ArrowRight, Calendar, ChevronDown, ChevronRight, CornerDownRight, Download, Link2, MoreHorizontal, Plus, Trash2, Users, X } from 'lucide-react';
@@ -173,7 +173,7 @@ function RecordDetailInner({ rec, board, onClose }: { rec: TaskRow; board: Board
 
       <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {/* title */}
-        <input
+        <AutoTextarea
           key={rec.id + String(rec.title ?? '')}
           defaultValue={String(rec.title ?? '')}
           onChange={(e) => { titleRef.current = e.target.value; }}
@@ -183,12 +183,14 @@ function RecordDetailInner({ rec, board, onClose }: { rec: TaskRow; board: Board
             if (v !== String(rec.title ?? '')) void mutate('tasks', rec.id, { title: v });
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+            if (e.key === 'Enter' || e.key === 'Escape') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
           }}
-          title={String(rec.title??'')}
           placeholder={`${noun} title`}
           aria-label={`${noun} title`}
-          className="w-full bg-transparent text-xl font-semibold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400"
+          className="block w-full resize-none overflow-hidden bg-transparent text-xl font-semibold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400"
         />
 
         {parent && (
@@ -256,6 +258,17 @@ function RecordDetailInner({ rec, board, onClose }: { rec: TaskRow; board: Board
           )}
         </div>
 
+        {/* body blocks */}
+        <section>
+          <h3 className="mb-1.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400">{isRecord ? 'Body' : 'Description'}</h3>
+          <BlockEditor pageId={rec.id} compact />
+        </section>
+
+        {/* comments: next to the text they are about */}
+        <section className="-mx-4">
+          <Slot modules={modules} kind="taskDetail" props={{ taskId: rec.id }} />
+        </section>
+
         {/* sub-records */}
         <section>
           <div className="mb-1.5 flex items-center gap-1">
@@ -313,12 +326,6 @@ function RecordDetailInner({ rec, board, onClose }: { rec: TaskRow; board: Board
           <DepList title="Blocking" ids={blockingIds} tasks={tasks} board={board} onRemove={(id) => void removeDependency(rec.id, id)} />
         </section>
 
-        {/* body blocks */}
-        <section>
-          <h3 className="mb-1.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400">{isRecord ? 'Body' : 'Description'}</h3>
-          <BlockEditor pageId={rec.id} />
-        </section>
-
         {/* attachments + Drive link */}
         <section>
           <h3 className="mb-1.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400">Attachments</h3>
@@ -327,11 +334,6 @@ function RecordDetailInner({ rec, board, onClose }: { rec: TaskRow; board: Board
 
         {/* linked panel */}
         <LinkedPanel refType="record" refId={rec.id} board={board} />
-
-        {/* comments slot */}
-        <section>
-          <Slot modules={modules} kind="taskDetail" props={{ taskId: rec.id }} />
-        </section>
       </div>
 
       {moveOpen && <MoveRecordDialog rec={rec} board={board} tasks={tasks} onClose={() => setMoveOpen(false)} />}
@@ -386,9 +388,33 @@ function SubRow({ rec, board, onOpen, onDetach }: { rec: TaskRow; board: BoardRo
   );
 }
 
+/** Grows to fit its text, so a long title is never cut off. */
+function AutoTextarea(props: React.ComponentProps<'textarea'>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    fit();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== width) { width = el.clientWidth; fit(); }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <textarea {...props} ref={ref} rows={1} onInput={fit} />;
+}
+
 function DepList({ title, ids, tasks, board, onRemove, picker }: { title: string; ids: string[]; tasks: TaskRow[]; board: BoardRow; onRemove: (id: string) => void; picker?: React.ReactNode }) {
   const navigate = useNavigate();
   const resolve = useTokenResolver();
+  if (!ids.length && !picker) return null;
   return (
     <div>
       <div className="mb-1 flex items-center gap-2">

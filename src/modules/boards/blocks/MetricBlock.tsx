@@ -73,7 +73,7 @@ function MetricBlockInner({ block }: { block: LocalRow }) {
   return (
     <>
       <button
-        className="flex w-full flex-col items-start gap-0.5 rounded-lg px-1 py-1 text-left transition-colors hover:bg-neutral-50 focus-visible:bg-neutral-50 dark:hover:bg-neutral-800/60 dark:focus-visible:bg-neutral-800/60"
+        className="flex w-full flex-col items-start gap-0.5 rounded-lg px-1 py-1 text-left transition-colors hover:bg-neutral-200/50 focus-visible:bg-neutral-200/50 dark:hover:bg-neutral-800/60 dark:focus-visible:bg-neutral-800/60"
         onClick={() => setDrill(true)}
         data-testid="metric-total"
       >
@@ -99,6 +99,7 @@ function MetricBlock({ block }: MediaBlockProps) {
       block={block}
       icon={Hash}
       label="Metric"
+      frame="tile"
       config={
         <>
           <HeadingField value={str(block.heading)} onChange={(v) => saveBlockCfg(block, { heading: v ?? null })} />

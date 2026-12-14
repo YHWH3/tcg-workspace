@@ -290,12 +290,12 @@ export function DatabasePage({ recordId: propRecordId }: { recordId?: string }) 
 
       {/* record detail: desktop aside / mobile sheet */}
       {openRecordId && !detailOverlay && (
-        <aside className="w-[400px] shrink-0 overflow-y-auto border-l border-neutral-200/70 dark:border-neutral-800/70">
+        <aside className="w-[clamp(400px,40%,640px)] shrink-0 overflow-y-auto border-l border-neutral-200/70 dark:border-neutral-800/70">
           <RecordDetail recordId={openRecordId} board={board} onClose={closeDetail} />
         </aside>
       )}
       {openRecordId && detailOverlay && (
-        <Sheet onClose={closeDetail}>
+        <Sheet wide onClose={closeDetail}>
           <RecordDetail recordId={openRecordId} board={board} onClose={closeDetail} />
         </Sheet>
       )}

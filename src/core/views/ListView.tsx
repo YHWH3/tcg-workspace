@@ -19,7 +19,19 @@ import { useTokenResolver } from '../resolveMentions';
 import { renderPlain } from '../mentions';
 import { BulkRowCheckbox, useBulkSelection } from './bulk';
 
-export function ListView({ board, view, records }: { board: BoardRow; view: ViewRow; records: TaskRow[] }) {
+/** "Today" reads faster than a date when deciding what to do next. */
+function dueLabel(iso: string): string {
+  const today = todayISO();
+  if (iso === today) return 'Today';
+  const next = new Date(today + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return iso === next.toISOString().slice(0, 10) ? 'Tomorrow' : formatDate(iso);
+}
+
+/** Drawn at the end of every row already, so never repeated as a chip. */
+const ROW_END_KEYS = new Set(['title', 'dueDate', 'priority', 'assigneeId']);
+
+export function ListView({ board, view, records, embedded }: { board: BoardRow; view: ViewRow; records: TaskRow[]; /** On a page: no outer margins or box. */ embedded?: boolean }) {
   const tasks = useTasks();
   const links = useLinks();
   const navigate = useNavigate();
@@ -29,7 +41,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
   const resolve = useTokenResolver();
   const mobile = useIsMobile();
   const cfg = view.config ?? {};
-  const visible = (cfg.visible?.length ? cfg.visible : defaultVisibleKeys(board)).filter((k) => k !== 'title');
+  const visible = (cfg.visible?.length ? cfg.visible : defaultVisibleKeys(board)).filter((k) => !ROW_END_KEYS.has(k));
   const selection = useBulkSelection();
 
   const locale=useWorkspaceLocale();
@@ -43,7 +55,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
   };
 
   const renderRows = (list: TaskRow[]) => (
-    <div className="overflow-hidden rounded-xl border border-neutral-200/70 dark:border-neutral-800">
+    <div className={cn(embedded ? 'border-t border-neutral-200/70 dark:border-neutral-800' : 'overflow-hidden rounded-xl border border-neutral-200/70 dark:border-neutral-800')}>
       {list.map((r) => {
         const kids = subProgress(r, tasks, board);
         const blocked = isBlocked(r.id, edges, done);
@@ -54,7 +66,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
         return (
           <div
             key={r.id}
-            className="flex items-center gap-2 border-b border-neutral-100 px-3 py-2.5 last:border-0 dark:border-neutral-800"
+            className={cn('flex items-center gap-2 border-b border-neutral-100 dark:border-neutral-800', embedded ? 'py-0.5' : 'px-3 py-2.5 last:border-0')}
             onPointerDown={() => selection?.startLongPress(r.id)}
             onPointerUp={selection?.cancelLongPress}
             onPointerCancel={selection?.cancelLongPress}
@@ -85,7 +97,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
               </span>
             )}
             <span className="min-w-0 flex-1">
-              <span className={cn('block truncate', isDone && 'text-neutral-400 line-through')}>
+              <span className={cn('block', embedded ? 'line-clamp-2 break-words' : 'truncate', isDone && 'text-neutral-400 line-through')}>
                 {renderPlain(recordTitle(r), resolve)}
                 {blocked && <span className="ml-1.5 rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-500 dark:bg-red-950/40">blocked</span>}
               </span>
@@ -93,7 +105,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
             {!mobile && visible.slice(0, 4).map((k) => <CellValue key={k} board={board} rec={r} keyName={k} />)}
             {kids.total > 0 && <span className="text-[11px] text-neutral-400">{kids.done}/{kids.total}</span>}
             {prio && prio.id !== 'none' && <span className={cn('hidden text-[11px] sm:inline', prio.cls)}>{prio.label}</span>}
-            {r.dueDate && <span className={cn('text-[11px]', overdue ? 'font-medium text-red-500' : 'text-neutral-400')}>{formatDate(String(r.dueDate))}</span>}
+            {r.dueDate && <span className={cn('text-[11px]', overdue ? 'font-medium text-red-600 dark:text-red-400' : 'text-neutral-600 dark:text-neutral-400')}>{dueLabel(String(r.dueDate))}</span>}
             {assignee && <Avatar name={assignee.name} color={assignee.color} size={18} />}
             </button>
           </div>
@@ -103,7 +115,7 @@ export function ListView({ board, view, records }: { board: BoardRow; view: View
   );
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-4">
+    <div className={cn(!embedded && 'mx-auto max-w-3xl px-4 py-4')}>
       {groups
         ? groups.map((g) => (
             <div key={g.key} className="mb-4">

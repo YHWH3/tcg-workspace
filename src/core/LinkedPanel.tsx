@@ -2,7 +2,7 @@
  * LinkedPanel — the relationships surface on a record/page detail (spec
  * §4.5): each relation field (forward + reverse values), "Related" free
  * links, "Blocks / Blocked by" and "Mentioned in" (blocks containing
- * @[rec:id] / @[page:id] tokens). Empty groups collapse.
+ * @[rec:id] / @[page:id] tokens). Empty groups are hidden.
  */
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -128,13 +128,7 @@ export function LinkedPanel({ refType, refId, board }: { refType: 'record' | 'pa
 
 function Group({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
   const [open, setOpen] = useState(count > 0);
-  if (count === 0) {
-    return (
-      <div className="flex items-center gap-1 px-1 py-0.5">
-        <span className="text-xs text-neutral-600 dark:text-neutral-400">{label}</span>
-      </div>
-    );
-  }
+  if (count === 0) return null;
   return (
     <div>
       <button className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-xs text-neutral-500 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-900" onClick={() => setOpen((o) => !o)} aria-expanded={open}>

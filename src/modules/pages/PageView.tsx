@@ -77,17 +77,18 @@ export function PageView() {
   const navigate = useNavigate();
   // Distinguish an unresolved query from an evicted/missing row. Revocation
   // must produce an actionable empty state rather than an endless blank view.
-  const page = useLiveQuery(async () => pageId ? (await db.pages.get(pageId)) ?? null : null, [pageId]) as PageRow | null | undefined;
+  // Read together so a dashboard page opens at its own width, with no jump.
+  const loaded = useLiveQuery(async () => ({
+    page: pageId ? ((await db.pages.get(pageId)) ?? null) as PageRow | null : null,
+    dashboard: pageId ? (await db.blocks.where('pageId').equals(pageId).filter((b) => !b.deleted && DASHBOARD_BLOCK_TYPES.has(String(b.type))).count()) > 0 : false,
+  }), [pageId]);
+  const page = loaded?.page;
+  const isDashboard = loaded?.dashboard ?? false;
   const [title, setTitle] = useState('');
   const [focused, setFocused] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const debouncedRename = useRef(debounce((id: string, t: string) => void renamePage(id, t), 400));
   const editorRef = useRef<HTMLDivElement>(null);
-  const isDashboard = useLiveQuery(
-    async () => (pageId ? (await db.blocks.where('pageId').equals(pageId).filter((b) => !b.deleted && DASHBOARD_BLOCK_TYPES.has(String(b.type))).count()) > 0 : false),
-    [pageId],
-    false,
-  );
   useAssistantContext(pageId && page && !page.deleted ? { kind: 'page', id: pageId } : null);
   useDocumentTitle(page && !page.deleted ? String(page.title ?? '').trim() || 'Untitled page' : null);
 
@@ -108,7 +109,9 @@ export function PageView() {
 
   return (
     // Preserve ordinary inline margins when text enlarges, leaving room for title words.
-    <div className="mx-auto h-full max-w-3xl overflow-y-auto px-[20px] pb-16 pt-8 sm:px-[32px]">
+    // The whole pane scrolls; only the content column is centred.
+    <div className="h-full overflow-y-auto">
+    <div className={cn('mx-auto px-[20px] pb-16 pt-8 sm:px-[32px]', isDashboard ? 'max-w-5xl' : 'max-w-3xl')}>
       {!page.parentId&&<ReliabilityChip/>}
       <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-neutral-400">
@@ -187,10 +190,10 @@ export function PageView() {
         </div>
       )}
 
-      <div className="mb-2 flex items-start gap-2">
+      <div className="mt-2 mb-4 flex items-start gap-2">
         <Popover
           trigger={
-            <button className="rounded-lg p-1 text-3xl leading-none transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800" aria-label="Change icon">
+            <button className="-ml-1 rounded-lg p-1 text-3xl leading-none transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800" aria-label="Change icon">
               {String(page.icon ?? '📄')}
             </button>
           }
@@ -204,13 +207,12 @@ export function PageView() {
             />
           )}
         </Popover>
-      </div>
 
       <textarea
         value={title}
         rows={1}
         placeholder="Untitled"
-        className={cn('mb-4 w-full resize-none overflow-hidden bg-transparent text-4xl font-bold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400')}
+        className={cn('min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-3xl leading-10 font-bold tracking-tight outline-none placeholder:text-neutral-600 dark:placeholder:text-neutral-400')}
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);
@@ -230,6 +232,7 @@ export function PageView() {
           }
         }}
       />
+      </div>
 
       <div ref={editorRef}>
         <BlockEditor pageId={page.id} />
@@ -239,6 +242,7 @@ export function PageView() {
       <Backlinks pageId={page.id} />
       <Slot modules={modules} kind="pageFooter" props={{ pageId: page.id }} />
       {exportOpen && <PageExportDialog page={page} onClose={() => setExportOpen(false)} />}
+    </div>
     </div>
   );
 }
