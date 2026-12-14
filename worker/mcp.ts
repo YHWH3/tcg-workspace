@@ -4026,7 +4026,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       for (const t of records) {
         const id = uuid();
         idByTitle.set(t.title.toLowerCase(), id);
-        const colId = isTasks ? columnIdFor(board, t.stage ?? undefined) : colsOf(board)[0]?.id ?? 'todo';
+        const colId = columnIdFor(board, t.stage ?? undefined);
         const inCol = allTasks.filter((x) => columnIdFor(board, x.data.status) === colId).sort(byOrder);
         const fp = t.fields ? coerceFieldsInput(fields, t.fields) : { patch: {} as Record<string, unknown>, fields };
         fields = fp.fields;
@@ -4063,6 +4063,7 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       // second pass: parents, body blocks
       const parentOf = new Map(allTasks.map((t) => [t.id, (t.data.parentId as string | null) ?? null]));
       const { wouldCreateCycle, depthOf, subtreeHeight, MAX_DEPTH } = await import('../shared/tree');
+      await prefetchMarkdown(ctx, pending.map(({ t }) => t.body));
       for (const { id, t } of pending) {
         if (t.parent) {
           const pid = idByTitle.get(t.parent.toLowerCase()) ?? t.parent;
@@ -4080,44 +4081,79 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       if (fieldsMutated) ops.unshift({ collection: 'boards', id: a.databaseId, patch: { fields } });
       ops.push(...created.map((x) => activityOp(ctx.userId, ctx.clientName, 'created', 'task', x.id, x.title, ctx.cs?.id)));
       await write(ctx, ops);
-      // third pass: relations + dependencies via link collection (after rows exist)
+      // third pass: relations + dependencies via link collection (after rows exist).
+      // Binding calls stay flat: every reference is read together, and every link
+      // is written together, however many records the call names.
       const relFieldDefs = fieldsOf(board.data).concat(fields).filter((f) => f.type === 'relation');
+      const relationField = (name: string) => relFieldDefs.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const inThisDatabase = (target: string, ref: string) => (!target || target === a.databaseId ? idByTitle.get(ref.toLowerCase()) : undefined);
+      const refsByTarget = new Map<string, Set<string>>();
+      const want = (target: string, ref: string) => {
+        if (inThisDatabase(target, ref)) return;
+        const set = refsByTarget.get(target) ?? new Set<string>();
+        set.add(ref); refsByTarget.set(target, set);
+      };
+      for (const { t } of pending) {
+        for (const [fname, refs] of Object.entries(t.relations ?? {})) {
+          const f = relationField(fname);
+          if (f) for (const ref of refs) want(String(f.relation?.target ?? ''), ref);
+        }
+        for (const ref of t.blockedBy ?? []) want(a.databaseId, ref);
+      }
+      const refRows = await getRecs(ctx.env, [...new Set([...refsByTarget.values()].flatMap((set) => [...set]))].filter((ref) => ref && ref.length <= 64));
+      const titleIds = new Map<string, Map<string, string>>();
+      for (const [target, refs] of refsByTarget) {
+        const byTitle = new Map<string, string>();
+        titleIds.set(target, byTitle);
+        const unresolved = [...refs].filter((ref) => { const row = refRows.get(ref); return !row || row.data.deleted; });
+        if (!unresolved.length || !target || target === a.databaseId) continue;
+        if (target === 'pages') {
+          await loadTitleKeys(ctx, unresolved);
+          for (const ref of unresolved) { const hit = ctx.pageIdByTitle.get(ref.trim().toLowerCase())?.[0]; if (hit) byTitle.set(ref.toLowerCase(), hit); }
+        } else {
+          for (const row of live((await listBy(ctx.env, 'tasks', 'boardId', target)).map(toRec))) {
+            const key = String(row.data.title ?? '').toLowerCase();
+            if (!byTitle.has(key)) byTitle.set(key, row.id);
+          }
+        }
+      }
+      const { linkId } = await import('../shared/linkid');
+      const linkOps = new Map<string, WriteOp>();
+      const planLink = (kind: 'relation' | 'blocks', fieldId: string, fromId: string, toType: 'record' | 'page', toId: string) => {
+        const id = linkId(kind, fieldId, fromId, toId);
+        linkOps.set(id, { collection: 'links', id, patch: { fromType: 'record', fromId, toType, toId, kind, fieldId: fieldId || null, deleted: false, createdBy: ctx.userId, createdAt: Date.now() } });
+      };
       for (const { id, t } of pending) {
         for (const [fname, refs] of Object.entries(t.relations ?? {})) {
-          const f = relFieldDefs.find((x) => x.name.toLowerCase() === fname.toLowerCase());
+          const f = relationField(fname);
           if (!f) { ctx.warnings.push(`relation field "${fname}" not found — skipped`); continue; }
-          const primary = f.relation?.primary !== false ? f : undefined;
-          const fid = f.relation?.pairedFieldId && !f.relation.primary ? f.relation.pairedFieldId : f.id;
+          const target = String(f.relation?.target ?? '');
           const rev = !!(f.relation?.pairedFieldId && !f.relation.primary);
+          const fid = rev ? f.relation!.pairedFieldId! : f.id;
           for (const ref of refs) {
-            let toId = idByTitle.get(ref.toLowerCase());
-            let toType: 'record' | 'page' = 'record';
-            if (!toId) {
-              const pr = await resolveRecordRef(String(f.relation?.target ?? ''), ref, true);
-              if (pr) toId = pr.id;
-            }
-            if (!toId && f.relation?.target === 'pages') {
-              await loadTitleKeys(ctx, [ref]);
-              const byTitle = ctx.pageIdByTitle.get(ref.toLowerCase())?.[0];
-              const pg = (await getRec(ctx.env, ref)) ?? (byTitle ? await getRec(ctx.env, byTitle) : null);
-              if (pg) { toId = pg.id; toType = 'page'; }
-            }
+            const row = refRows.get(ref);
+            const byId = row && !row.data.deleted ? row : undefined;
+            const toId = inThisDatabase(target, ref) ?? byId?.id ?? titleIds.get(target)?.get(ref.toLowerCase());
             if (!toId) { ctx.warnings.push(`relation "${fname}": "${ref}" not found — skipped`); continue; }
-            if (f.relation && f.relation.target !== 'pages') {
-              const tr = await getRec(ctx.env, toId);
-              if (tr && String(tr.data.boardId ?? '') !== f.relation.target) { ctx.warnings.push(`relation "${fname}": "${ref}" is not in target database — skipped`); continue; }
+            // Title matches come from the target itself; an id can name anything.
+            if (byId && toId === byId.id && target && (target === 'pages' ? byId.collection !== 'pages' : String(byId.data.boardId ?? '') !== target)) {
+              ctx.warnings.push(`relation "${fname}": "${ref}" is not in target database — skipped`); continue;
             }
-            const [fid2, to2] = rev ? [toId, id] : [id, toId];
-            const l = await linkRec('relation', fid, 'record', fid2, rev ? 'record' : toType, to2);
-            void primary;
-            void l;
+            const toType = target === 'pages' ? 'page' : 'record';
+            if (rev) planLink('relation', fid, toId, 'record', id); else planLink('relation', fid, id, toType, toId);
           }
         }
         for (const ref of t.blockedBy ?? []) {
-          const bid = idByTitle.get(ref.toLowerCase()) ?? (await resolveRecordRef(a.databaseId, ref))?.id;
+          const row = refRows.get(ref);
+          const bid = inThisDatabase(a.databaseId, ref) ?? (row && !row.data.deleted ? row.id : undefined);
           if (!bid) { ctx.warnings.push(`blockedBy "${ref}" not found — skipped`); continue; }
-          await linkRec('blocks', '', 'record', bid, 'record', id);
+          planLink('blocks', '', bid, 'record', id);
         }
+      }
+      if (linkOps.size) {
+        const existing = await getRecs(ctx.env, [...linkOps.keys()]);
+        const missing = [...linkOps.values()].filter((op) => { const row = existing.get(op.id); return !row || row.data.deleted; });
+        if (missing.length) await write(ctx, missing);
       }
       return txt({ databaseId: a.databaseId, created, skipped, url: boardUrl(ctx, a.databaseId) });
     },

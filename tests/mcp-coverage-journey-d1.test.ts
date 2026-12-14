@@ -286,4 +286,45 @@ describe('MCP coverage journey', () => {
       await fixture.db.prepare('UPDATE access_state SET enabled=0 WHERE id=1').run();
     }
   });
+
+  it('creates 48 linked records with bodies inside one request budget and honours their stage', async () => {
+    const made = await tool('create_database', {
+      name: 'Load projects', kind: 'records', stages: [{ name: 'Idea' }, { name: 'Active' }], fields: [{ name: 'Objective', type: 'text' }],
+    });
+    ok(made);
+    const projectsDb = String(made.data.id ?? made.data.databaseId);
+    const tasksMade = await tool('create_database', {
+      name: 'Load tasks', kind: 'tasks', stages: [{ name: 'To do' }, { name: 'Doing' }],
+      fields: [{ name: 'Project', type: 'relation', target: projectsDb }],
+    });
+    ok(tasksMade);
+    const tasksDb = String(tasksMade.data.id ?? tasksMade.data.databaseId);
+
+    const projects = await tool('create_records', { databaseId: projectsDb, records: [{ title: 'Gathering', stage: 'Active' }, { title: 'Upkeep' }] });
+    ok(projects);
+    const gathering = projects.data.created[0].id as string;
+    const stageOf = async (id: string) => JSON.parse((await fixture.db.prepare('SELECT data FROM records WHERE id=?').bind(id).first<string>('data'))!).status as string;
+    const columns = JSON.parse((await fixture.db.prepare('SELECT data FROM records WHERE id=?').bind(projectsDb).first<string>('data'))!).columns as { id: string; name: string }[];
+    expect(await stageOf(gathering)).toBe(columns.find((c) => c.name === 'Active')!.id);
+    expect(await stageOf(projects.data.created[1].id)).toBe(columns[0].id);
+
+    // By id, by title, a title shared with a task in the same call, and one unknown.
+    const records = Array.from({ length: 48 }, (_, i) => ({
+      title: i === 0 ? 'Upkeep' : `Load task ${i}`, stage: 'Doing',
+      relations: { Project: [i % 2 ? gathering : 'Upkeep', ...(i === 3 ? ['No such project'] : [])] },
+      ...(i === 5 ? { blockedBy: ['Load task 4'] } : {}),
+      body: `## Why\nReason ${i}\n\n## What to do\n- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Done when\nFinished.`,
+    }));
+    const input = { databaseId: tasksDb, records, requestId: 'load-48-linked' };
+    const pending = await tool('create_records', input);
+    expect(pending.data, JSON.stringify(pending.data)).toMatchObject({ humanApprovalRequired: true });
+    expect(pending.data.impact.byCollection).toMatchObject({ tasks: 48, links: 49 });
+    const done = await tool('create_records', input, { human: true });
+    ok(done);
+    const links = (await fixture.db.prepare("SELECT json_extract(data,'$.kind') kind, json_extract(data,'$.toId') toId FROM records WHERE collection='links' AND (json_extract(data,'$.toId') IN (?,?) OR json_extract(data,'$.kind')='blocks')")
+      .bind(gathering, projects.data.created[1].id).all<{ kind: string; toId: string }>()).results;
+    expect(links.filter((l) => l.toId === gathering)).toHaveLength(24);
+    expect(links.filter((l) => l.toId === projects.data.created[1].id)).toHaveLength(24);
+    expect(links.filter((l) => l.kind === 'blocks')).toHaveLength(1);
+  });
 });
