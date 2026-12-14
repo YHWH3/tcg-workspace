@@ -4080,10 +4080,9 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       }
       if (fieldsMutated) ops.unshift({ collection: 'boards', id: a.databaseId, patch: { fields } });
       ops.push(...created.map((x) => activityOp(ctx.userId, ctx.clientName, 'created', 'task', x.id, x.title, ctx.cs?.id)));
-      await write(ctx, ops);
-      // third pass: relations + dependencies via link collection (after rows exist).
+      // third pass: relations + dependencies via the link collection, planned into the same write.
       // Binding calls stay flat: every reference is read together, and every link
-      // is written together, however many records the call names.
+      // is saved with the records, however many the call names.
       const relFieldDefs = fieldsOf(board.data).concat(fields).filter((f) => f.type === 'relation');
       const relationField = (name: string) => relFieldDefs.find((x) => x.name.toLowerCase() === name.toLowerCase());
       const inThisDatabase = (target: string, ref: string) => (!target || target === a.databaseId ? idByTitle.get(ref.toLowerCase()) : undefined);
@@ -4152,9 +4151,9 @@ export function createWorkspaceServer(ctx: Ctx): McpServer {
       }
       if (linkOps.size) {
         const existing = await getRecs(ctx.env, [...linkOps.keys()]);
-        const missing = [...linkOps.values()].filter((op) => { const row = existing.get(op.id); return !row || row.data.deleted; });
-        if (missing.length) await write(ctx, missing);
+        ops.push(...[...linkOps.values()].filter((op) => { const row = existing.get(op.id); return !row || row.data.deleted; }));
       }
+      await write(ctx, ops);
       return txt({ databaseId: a.databaseId, created, skipped, url: boardUrl(ctx, a.databaseId) });
     },
   );
