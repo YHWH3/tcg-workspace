@@ -1,20 +1,43 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api } from './api';
-import { signIn, signUp } from './auth';
+import { finishGoogleSignIn, signIn, signUp } from './auth';
 import { APP_NAME } from './config';
 import { Button, Field, Input, Spinner } from './ui';
 import { cn } from './utils';
 
 type Mode = 'login' | 'join';
 
+const GOOGLE_ERRORS: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled.',
+  expired: 'This sign-in took too long or was opened in another browser. Try again.',
+  not_allowed: 'This Google account does not have access. Choose another account or ask an administrator.',
+  mfa: 'This account uses two-factor verification. Sign in with your username, password and code.',
+  failed: 'Google sign-in could not be completed. Try again.',
+};
+
 export function AuthScreen() {
-  const [status, setStatus] = useState<{ needsBootstrap: boolean; seatsUsed?: number } | null>(null);
+  const [status, setStatus] = useState<{ needsBootstrap: boolean; seatsUsed?: number; googleSignIn?: boolean } | null>(null);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    api<{ needsBootstrap: boolean; seatsUsed: number }>('/api/auth/status')
+    api<{ needsBootstrap: boolean; seatsUsed: number; googleSignIn?: boolean }>('/api/auth/status')
       .then(setStatus)
       .catch(() => setOffline(true));
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(location.href), result = url.searchParams.get('google');
+    if (!result) return;
+    // Strip the marker first so a reload never repeats a finished attempt.
+    url.searchParams.delete('google');
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    if (result !== 'ok') return setGoogleError(GOOGLE_ERRORS[result] ?? GOOGLE_ERRORS.failed);
+    setFinishing(true);
+    finishGoogleSignIn()
+      .catch((e) => setGoogleError(e instanceof ApiError ? e.message : GOOGLE_ERRORS.failed))
+      .finally(() => setFinishing(false));
   }, []);
 
   if (offline) {
@@ -26,7 +49,7 @@ export function AuthScreen() {
       </Center>
     );
   }
-  if (!status) {
+  if (!status || finishing) {
     return (
       <Center>
         <Spinner size={20} />
@@ -34,7 +57,7 @@ export function AuthScreen() {
     );
   }
   if (status.needsBootstrap) return <BootstrapForm />;
-  return <LoginJoin seatsUsed={status.seatsUsed ?? 0} />;
+  return <LoginJoin seatsUsed={status.seatsUsed ?? 0} google={status.googleSignIn === true} googleError={googleError} />;
 }
 
 function Center({ children }: { children: React.ReactNode }) {
@@ -112,7 +135,19 @@ function BootstrapForm() {
   );
 }
 
-function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 48 48" className="h-4.5 w-4.5" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.5 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.4 13.7 17.7 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M47 24.6c0-1.6-.2-3.1-.4-4.6H24v9h12.9c-.6 3-2.3 5.5-4.8 7.2l7.7 6C44.4 38 47 32 47 24.6z" />
+      <path fill="#FBBC05" d="M10.5 28.6a14.5 14.5 0 0 1 0-9.2l-8-6.2a24 24 0 0 0 0 21.6l8-6.2z" />
+      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-8 6.2C6.5 42.6 14.6 48 24 48z" />
+    </svg>
+  );
+}
+
+function LoginJoin({ seatsUsed, google, googleError }: { seatsUsed: number; google: boolean; googleError: string | null }) {
+  const [leaving, setLeaving] = useState(false);
   const [mode, setMode] = useState<Mode>('login');
   const [username, setUsername] = useState('');
   const [name, setName] = useState('');
@@ -173,6 +208,29 @@ function LoginJoin({ seatsUsed }: { seatsUsed: number }) {
           </button>
         ))}
       </div>
+      {mode === 'login' && !mfaStep && (google || googleError) && (
+        <div className="flex w-full max-w-80 flex-col gap-3.5">
+          {googleError && (
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-400">{googleError}</p>
+          )}
+          {google && (
+            <>
+              <Button
+                variant="secondary"
+                className="h-10"
+                disabled={leaving}
+                onClick={() => {
+                  setLeaving(true);
+                  location.assign('/api/auth/google/start');
+                }}
+              >
+                {leaving ? <Spinner size={15} /> : <GoogleMark />} Continue with Google
+              </Button>
+              <p className="text-center text-xs text-neutral-500 dark:text-neutral-400">or use your workspace password</p>
+            </>
+          )}
+        </div>
+      )}
       <FormShell submitLabel={mode === 'login' ? (mfaStep ? 'Verify & sign in' : 'Sign in') : 'Join workspace'} busy={busy} error={error} onSubmit={submit}>
         {mode === 'join' && (
           <Field label="Invite code">

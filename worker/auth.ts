@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import type { Context, Next } from 'hono';
 import type { PublicUser } from '../shared/types';
 import { DEFAULT_AUTH_POLICY, validatePasswordPolicy, type AuthPolicyDto, type WorkspaceCanonicalRole } from '../shared/adminCenter';
+import { googleConfig } from './googleIdentity';
 import { hashPassword, inviteCode, newSalt, randomToken, sha256Hex, verifyPassword } from './password';
 import { clearLoginFailures, clientAddress, loginRetryAfter, recordLoginFailure, revokeAllGrants } from './ratelimit';
 import { buildTotpOtpauthUri, consumeRecoveryCode, generateRecoveryCodes, generateTotpSecret, verifyTotpCode } from './totp';
@@ -10,6 +11,10 @@ import { buildTotpOtpauthUri, consumeRecoveryCode, generateRecoveryCodes, genera
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 
 export interface Env {
+  /** Public Google OAuth client id. Google sign-in is off unless this and the accounts list are set. */
+  GOOGLE_CLIENT_ID?: string;
+  /** `email=username` pairs allowed to use Google sign-in. A secret only because it holds personal addresses. */
+  GOOGLE_SIGNIN_ACCOUNTS?: string;
   /** Server-created context, replaced at every request/cron boundary. */
   WORKSPACE_CONTEXT?: import('./workspaceSettings').WorkspaceContext;
   TURNSTILE_SECRET?: string;
@@ -362,16 +367,16 @@ function publicUser(u: {
   };
 }
 
-function deviceLabel(value: string | undefined): string {
+export function deviceLabel(value: string | undefined): string {
   return (value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 160) || 'Unknown device';
 }
-async function createSession(db: D1Database, userId: string, device: string): Promise<string | null> {
+export async function createSession(db: D1Database, userId: string, device: string, ttlMs = SESSION_TTL_MS): Promise<string | null> {
   const token = randomToken();
   const now = Date.now();
   const created = await db
     .prepare(`INSERT INTO sessions (token_hash,user_id,expires_at,created_at,id,device_label,last_seen_at)
       SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL)`)
-    .bind(await sha256Hex(token), userId, now + SESSION_TTL_MS, now, crypto.randomUUID(), device, now, userId)
+    .bind(await sha256Hex(token), userId, now + ttlMs, now, crypto.randomUUID(), device, now, userId)
     .run();
   return created.meta.changes === 1 ? token : null;
 }
@@ -385,7 +390,7 @@ export const auth = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>()
 
 auth.get('/status', async (c) => {
   const count = await userCount(c.env.DB);
-  return c.json({ needsBootstrap: count === 0, seatsUsed: await userCount(c.env.DB,true), seatsTotal: MAX_USERS });
+  return c.json({ needsBootstrap: count === 0, seatsUsed: await userCount(c.env.DB,true), seatsTotal: MAX_USERS, googleSignIn: googleConfig(c.env) !== null });
 });
 
 auth.post('/signup', async (c) => {

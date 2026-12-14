@@ -1,3 +1,4 @@
+import { googleAuthApi } from './googleAuth';
 import { isCrmEnabled } from './crm/rules';
 import {ideaConversionApi} from './ideaConversion';
 import {aiConfigApi} from './aiConfig';
@@ -96,6 +97,7 @@ app.route('/api/ai/previews',aiPreviewApi);
 app.route('/api/ideas',ideaConversionApi);
 app.route('/api/ai/suggestions',aiSuggestionsApi);
 app.route('/api/ai/digest',aiDigestApi);
+app.route('/api/auth/google', googleAuthApi);
 app.route('/api/auth', auth);
 app.route('/api/me/email', emailApi);
 app.route('/api/email', unsubscribeApi);
