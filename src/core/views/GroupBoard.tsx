@@ -1,3 +1,4 @@
+import { ScrollRow } from '../scrollRow';
 import {useWorkspaceLocale} from '../workspaceLocale';
 /**
  * GroupBoard — kanban grouped by a select/person field (view.config.groupBy
@@ -31,7 +32,7 @@ interface Group {
   rows: TaskRow[];
 }
 
-export function GroupBoard({ board, view, records }: { board: BoardRow; view: ViewRow; records: TaskRow[] }) {
+export function GroupBoard({ board, view, records, embedded }: { board: BoardRow; view: ViewRow; records: TaskRow[]; embedded?: boolean }) {
   const tasks = useTasks();
   const links = useLinks();
   const users = useUsers();
@@ -91,30 +92,37 @@ export function GroupBoard({ board, view, records }: { board: BoardRow; view: Vi
 
   return (
     <DndContext sensors={sensors} onDragStart={(e: DragStartEvent) => setActive(tasks.find((x) => x.id === e.active.id) ?? null)} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
-      <div className="flex h-full gap-3 overflow-x-auto px-4 py-4">
+      <ScrollRow className={cn('flex h-full items-start gap-3 overflow-x-auto', embedded ? 'py-1' : 'px-4 py-4')}>
         {groups.map((g) => (
-          <GroupColumn key={g.key || 'none'} board={board} view={view} group={g} onAdd={() => void createRecord(board.id, { extra: { [propKeyOf(field)]: field.type === 'multi_select' ? (g.key ? [g.key] : []) : g.key || null } })} onMove={(rec, k) => setGroup(rec, k)} groups={groups} />
+          <GroupColumn key={g.key || 'none'} embedded={embedded} board={board} view={view} group={g} onAdd={() => void createRecord(board.id, { extra: { [propKeyOf(field)]: field.type === 'multi_select' ? (g.key ? [g.key] : []) : g.key || null } })} onMove={(rec, k) => setGroup(rec, k)} groups={groups} />
         ))}
-      </div>
+      </ScrollRow>
       <DragOverlay>{active ? <div className="w-56 rounded-xl bg-white p-3 text-sm shadow-lg dark:bg-neutral-900">{recordTitle(active)}</div> : null}</DragOverlay>
     </DndContext>
   );
 }
 
-function GroupColumn({ board, view, group, groups, onAdd, onMove }: { board: BoardRow; view: ViewRow; group: Group; groups: Group[]; onAdd: () => void; onMove: (r: TaskRow, k: string) => void }) {
+function GroupColumn({ board, view, group, groups, onAdd, onMove, embedded }: { embedded?: boolean; board: BoardRow; view: ViewRow; group: Group; groups: Group[]; onAdd: () => void; onMove: (r: TaskRow, k: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: `g:${group.key}` });
+  const [all, setAll] = useState(false);
+  const shown = embedded && !all ? group.rows.slice(0, 5) : group.rows;
   return (
-    <div data-tour="board-column" className="flex w-64 shrink-0 flex-col">
+    <div data-tour="board-column" className={cn('flex shrink-0 flex-col', embedded ? 'w-60' : 'w-64')}>
       <h2 className="mb-1.5 flex min-w-0 items-center gap-2 px-1.5 text-sm">
         <span className="min-w-0 break-words rounded-md bg-neutral-100 px-2 py-1 font-semibold text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200 [overflow-wrap:anywhere]"
           style={fieldOptionStyle(group.color || '#737373')}>{group.label}</span>
         <span className="shrink-0 text-xs font-medium tabular-nums text-neutral-600 dark:text-neutral-400">{group.rows.length}</span>
       </h2>
       <div ref={setNodeRef} className={cn('min-h-24 flex-1 space-y-2 rounded-xl p-1 transition-colors', isOver && 'bg-blue-50/70 dark:bg-blue-950/30')}>
-        {group.rows.map((r) => (
+        {shown.map((r) => (
           <GroupCard key={r.id} board={board} view={view} rec={r} groups={groups} onMove={onMove} />
         ))}
       </div>
+      {shown.length < group.rows.length && (
+        <button onClick={() => setAll(true)} className="mt-1.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800">
+          Show {group.rows.length - shown.length} more
+        </button>
+      )}
       <button onClick={onAdd} className="mt-1.5 flex items-center gap-1 rounded-lg px-2 py-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800" style={{ minHeight: 40 }}>
         <Plus size={13} /> New
       </button>

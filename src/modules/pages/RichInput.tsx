@@ -186,6 +186,25 @@ export const RichInput = forwardRef<
   // Fill DOM when the text changes (mount, remote edits, type changes like
   // the markdown shortcuts resetting to ''). While composing (IME) the DOM
   // is the source of truth and must not be rebuilt.
+  // Like Notion: formatting marks (**, `, [..](..)) appear only around the
+  // formatted text the caret is in, never across the whole block.
+  useEffect(() => {
+    const onSel = () => {
+      const root = edRef.current;
+      if (!root) return;
+      const sel = window.getSelection();
+      const at = sel && sel.rangeCount > 0 && root.contains(sel.anchorNode) ? sel.anchorNode : null;
+      const keep = new Set<Element>();
+      for (let n: Node | null = at; n && n !== root; n = n.parentNode) {
+        if (n instanceof Element && n.querySelector(':scope > .md-mark')) keep.add(n);
+      }
+      root.querySelectorAll('[data-md-active]').forEach((el) => { if (!keep.has(el)) el.removeAttribute('data-md-active'); });
+      keep.forEach((el) => el.setAttribute('data-md-active', ''));
+    };
+    document.addEventListener('selectionchange', onSel);
+    return () => document.removeEventListener('selectionchange', onSel);
+  }, []);
+
   useEffect(() => {
     const el = edRef.current;
     if (!el) return;

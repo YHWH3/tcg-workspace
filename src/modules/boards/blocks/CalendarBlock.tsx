@@ -149,16 +149,17 @@ function CalendarBlockInner({ block, compact }: { block: LocalRow; compact: bool
                 sel === c.date && 'ring-1 ring-inset ring-blue-400',
               )}
               onClick={() => setSel(sel === c.date ? null : c.date)}
-              aria-label={`${formatDay(c.date)} — ${entries.length} record${entries.length === 1 ? '' : 's'}`}
               aria-pressed={sel === c.date}
             >
-              <span className={cn('w-fit rounded-full px-1 text-[10px] font-medium', c.date === today && 'bg-blue-600 text-white')}>{Number(c.date.slice(8))}</span>
+              {/* The spoken name says the day and how many records; the titles are shown when the day is picked. */}
+              <span className="sr-only">{`${formatDay(c.date)} — ${entries.length} record${entries.length === 1 ? '' : 's'}`}</span>
+              <span aria-hidden className={cn('w-fit rounded-full px-1 text-[10px] font-medium', c.date === today && 'bg-blue-600 text-white')}>{Number(c.date.slice(8))}</span>
               {entries.slice(0, 3).map((e) => (
-                <span key={e.rec.id} className="flex items-center gap-1 truncate rounded px-0.5 text-[10px] leading-tight" style={{ borderLeft: `2px solid ${e.color}` }}>
+                <span aria-hidden key={e.rec.id} className="flex items-center gap-1 truncate rounded px-0.5 text-[10px] leading-tight" style={{ borderLeft: `2px solid ${e.color}` }}>
                   <span className="truncate">{String(e.rec.title ?? 'Untitled')}</span>
                 </span>
               ))}
-              {entries.length > 3 && <span className="text-[9px] text-neutral-600 dark:text-neutral-400">+{entries.length - 3} more</span>}
+              {entries.length > 3 && <span aria-hidden className="text-[9px] text-neutral-600 dark:text-neutral-400">+{entries.length - 3} more</span>}
             </button>
           );
         })}

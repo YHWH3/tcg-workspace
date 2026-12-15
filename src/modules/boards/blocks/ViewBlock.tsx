@@ -36,9 +36,9 @@ function renderBlockView(board: BoardRow, view: ViewRow, records: TaskRow[]) {
     const groupBy = view.config?.groupBy;
     if (!groupBy || groupBy === 'status') {
       if (!cols.length) return <ListView embedded board={board} view={{ ...view, type: 'list' }} records={records} />;
-      return <Board board={board} tasks={records} />;
+      return <Board embedded board={board} tasks={records} />;
     }
-    return <GroupBoard board={board} view={view} records={records} />;
+    return <GroupBoard embedded board={board} view={view} records={records} />;
   }
   if (type === 'list') return <ListView embedded board={board} view={view} records={records} />;
   if (type === 'feed') return <FeedView key={view.id} board={board} view={view} records={records} />;

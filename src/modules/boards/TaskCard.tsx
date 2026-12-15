@@ -48,24 +48,27 @@ export function TaskCard({ task, board, overlay, hasMenu }: { task: TaskRow; boa
       )}
       <div className="px-2.5 pb-2 pt-2">
         <button type="button" className={cn('block w-full break-words text-left text-[13px] font-medium leading-5 [overflow-wrap:anywhere]', hasMenu && 'min-h-8 pe-10', isDone(task, board) && 'text-neutral-600 line-through dark:text-neutral-400')}>{String(task.title ?? '') || 'Untitled task'}</button>
-        <CardFooter audios={audios} fileCount={files.length} commentCount={commentCount} assignee={assignee} dueDate={task.dueDate} overdue={!!overdue} fieldChips={<FieldChips board={board} task={task} />} task={task} board={board} />
+        <CardFooter audios={audios} fileCount={files.length} commentCount={commentCount} assignee={assignee} dueDate={task.dueDate} overdue={!!overdue} fieldChips={<FieldChips board={board} task={task} />} dateChips={<FieldChips dates board={board} task={task} />} task={task} board={board} hasMenu={hasMenu} />
       </div>
     </div>
   );
 }
 
-function CardFooter({ audios, fileCount, commentCount, assignee, dueDate, overdue, fieldChips, task, board }: { audios: FileRow[]; fileCount: number; commentCount: number; assignee: { name: string; color?: string } | undefined; dueDate?: string | null; overdue: boolean; fieldChips?: ReactNode; task: TaskRow; board: BoardRow | undefined }) {
+function CardFooter({ audios, fileCount, commentCount, assignee, dueDate, overdue, fieldChips, dateChips, task, board, hasMenu }: { dateChips?: ReactNode; audios: FileRow[]; fileCount: number; commentCount: number; assignee: { name: string; color?: string } | undefined; dueDate?: string | null; overdue: boolean; fieldChips?: ReactNode; task: TaskRow; board: BoardRow | undefined; hasMenu?: boolean }) {
   const extras: ReactNode[] = [fieldChips];
   for (const a of audios.slice(0, 1)) extras.push(<AudioChip key={a.id} file={a} />);
   if (fileCount > audios.length) extras.push(<Chip key="files" icon={<FileText size={10} />} label={String(fileCount - audios.length)} />);
   if (commentCount > 0) extras.push(<Chip key="comments" icon={<MessageSquare size={10} />} label={String(commentCount)} />);
-  if (dueDate) extras.push(<Chip key="due" icon={<CalendarDays size={10} />} label={formatDate(String(dueDate))} danger={overdue} />);
-  if (extras.length === 0 && !assignee) return null;
+  const dates: ReactNode[] = [dateChips];
+  if (dueDate) dates.push(<span key="due" className={cn('inline-flex shrink-0 items-center gap-1 text-xs tabular-nums', overdue ? 'font-medium text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-400')}><CalendarDays size={11} />{formatDate(String(dueDate))}</span>);
+  if (extras.length === 0 && !dueDate && !dateChips && !assignee) return null;
   return (
     <div className="mt-1.5 flex items-center gap-1.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-1">{extras}</div>
-      <span className="flex-1" />
-      {board && <MoveToStage task={task} board={board} />}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        {extras}
+        <span className="ms-auto flex shrink-0 items-center gap-2">{dates}</span>
+      </div>
+      {board && !hasMenu && <MoveToStage task={task} board={board} />}
       {assignee && <Avatar name={assignee.name} color={assignee.color} size={18} />}
     </div>
   );
@@ -104,7 +107,7 @@ function MoveToStage({ task, board }: { task: TaskRow; board: BoardRow }) {
 
 function Chip({ icon, label, danger }: { icon: ReactNode; label: string; danger?: boolean }) {
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium dark:bg-neutral-800', danger ? 'text-red-500' : 'text-neutral-500 dark:text-neutral-400')}>
+    <span className={cn('inline-flex items-center gap-1 rounded-[5px] bg-neutral-100 px-1.5 py-px text-xs font-medium dark:bg-neutral-800', danger ? 'text-red-500' : 'text-neutral-500 dark:text-neutral-400')}>
       {icon}
       {label}
     </span>

@@ -31,8 +31,12 @@ test('Page presentation: formatted text, one row of numbers, no repeated list va
   await expect(row.getByText('Today',{exact:true})).toHaveCount(1);
   expect(await row.getByText('High',{exact:true}).count()).toBeLessThan(2);
   await health(page,'Page presentation',info);
-  // Editing reveals the markers, saves the exact text and hides them again.
-  await editor.focus();await expect(editor.locator('.md-mark').first()).toBeVisible();
+  // Like Notion, markers show only around the formatted text the caret is in.
+  const caretIn=sel=>editor.evaluate((el,sel)=>{const t=sel?el.querySelector(sel).lastChild.previousSibling:el.firstChild;const r=document.createRange();r.setStart(t.nodeType===3?t:t.firstChild,1);r.collapse(true);const s=getSelection();s.removeAllRanges();s.addRange(r);},sel);
+  await editor.focus();await caretIn(null);
+  await expect(editor.locator('.md-mark').first()).toBeHidden();
+  expect(await editor.evaluate(el=>el.innerText)).not.toContain('*');
+  await caretIn('strong');await expect(editor.locator('strong .md-mark').first()).toBeVisible();
   // End scrolls instead of moving the caret on macOS, so place it directly.
   await editor.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);});
   await editor.pressSequentially(' Then **rest**');await editor.press('Tab');

@@ -198,8 +198,11 @@ textarea {
 }
 
 /* Inline formatting in block text: markers show only while editing. */
-[contenteditable]:not(:focus) .md-mark {
+.md-mark {
   display: none;
+}
+[contenteditable]:focus [data-md-active] > .md-mark {
+  display: inline;
 }
 .md-mark {
   opacity: 0.6;
