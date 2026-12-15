@@ -246,7 +246,7 @@ export function UsersSection() {
                         {u.mustChangePassword && <StatusBadge tone="warn">Password change required</StatusBadge>}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                        <span>{u.email || 'No email set (cannot use Google sign-in)'}</span>
+                        <span>{u.email || 'No email set'}</span>
                         <span>Last sign-in: {fmtDateTime(u.lastLoginAt)}</span>
                         <span>{u.activeSessions} session{u.activeSessions === 1 ? '' : 's'}</span>
                         <span>{u.crmCapabilitiesCount} CRM cap{u.crmCapabilitiesCount === 1 ? '' : 's'}</span>
