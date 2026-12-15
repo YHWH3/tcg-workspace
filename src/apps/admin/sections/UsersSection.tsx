@@ -241,7 +241,7 @@ export function UsersSection() {
                         {isSelf && <StatusBadge tone="info">You</StatusBadge>}
                         <RoleBadge role={u.workspaceRole} />
                         <UserStatusBadge status={u.status} />
-                        {u.email && u.status === 'active' && !u.mfaEnabled && <StatusBadge tone="ok">Google sign-in</StatusBadge>}
+                        {u.email && /@(gmail|googlemail)\.com$/i.test(u.email) && u.status === 'active' && !u.mfaEnabled && <StatusBadge tone="ok">Google sign-in</StatusBadge>}
                         {u.mfaEnabled && <StatusBadge tone="ok">MFA</StatusBadge>}
                         {u.mustChangePassword && <StatusBadge tone="warn">Password change required</StatusBadge>}
                       </div>
@@ -691,7 +691,7 @@ function EditUserDialog({
         <Field label="Full name">
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
-        <Field label="Email (also their Google sign-in)" hint="Only this Google account can sign in as them. Changing it asks for your password.">
+        <Field label="Email (also their Google sign-in)" hint="Only this Google account can sign in as them: a Gmail address, or a Google Workspace one. Changing it asks for your password.">
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@gmail.com" />
         </Field>
         <Field label="Workspace role">

@@ -455,6 +455,13 @@ async function emailInUse(db: D1Database, email: string, exceptId: string | null
   return results.some((r) => r.id !== exceptId && googleKey(r.email) === key);
 }
 const EMAIL_TAKEN = 'This email is already used by another person. Each Google account can sign in to one person only.';
+/**
+ * A removed account keeps its row (and history), but not its address: the
+ * address is released in the same batch that gives it to someone, so a
+ * teammate who was removed can be added back with the same Gmail.
+ */
+const releaseRemovedEmail = (db: D1Database, email: string) =>
+  db.prepare(`UPDATE users SET email = NULL, email_verified_at = NULL WHERE deleted_at IS NOT NULL AND email = ? COLLATE NOCASE`).bind(email);
 
 
 adminCenterApi.get('/users', async (c) => {
@@ -570,6 +577,7 @@ adminCenterApi.post('/users', async (c) => {
          THEN 1 ELSE json_extract('{', '$') END`,
       )
       .bind(MAX_USERS),
+    ...(email ? [releaseRemovedEmail(c.env.DB, email)] : []),
     c.env.DB
       .prepare(
         `INSERT INTO users
@@ -707,6 +715,7 @@ adminCenterApi.patch('/users/:id', async (c) => {
       ),
     );
   }
+  if (nextEmail && nextEmail !== (target.email ?? '').toLowerCase()) stmts.push(releaseRemovedEmail(c.env.DB, nextEmail));
   stmts.push(
     c.env.DB
       .prepare(`UPDATE users SET name = ?, email = ?, role = ?, workspace_role = ? WHERE id = ? AND deleted_at IS NULL`)

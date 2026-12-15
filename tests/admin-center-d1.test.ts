@@ -412,5 +412,19 @@ describe('Google sign-in approval', () => {
     expect(full.status).toBe(409);
     expect(((await full.json()) as any).error).toMatch(/seat limit/i);
   });
-});
 
+  it('lets a removed person be added back with the same Google email', async () => {
+    await setup();
+    const { hashPassword, newSalt } = await import('../worker/password');
+    const salt = newSalt();
+    await fx!.db.prepare(`UPDATE users SET password_hash = ?, salt = ? WHERE id = 'admin1'`).bind(await hashPassword('AdminPass2026!!', Uint8Array.from(atob(salt), (c) => c.charCodeAt(0))), salt).run();
+    await fx!.db.prepare(`UPDATE users SET email = 'back@gmail.com', disabled_at = 1, deleted_at = 1 WHERE id = 'member1'`).run();
+    const again = await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: 'backagain', name: 'Back', email: 'Back@gmail.com', workspaceRole: 'member', signIn: 'google' } });
+    expect(again.status).toBe(201);
+    expect(await fx!.db.prepare(`SELECT email FROM users WHERE id = 'member1'`).first('email')).toBeNull();
+    // Editing someone onto a removed person's address works the same way.
+    await fx!.db.prepare(`UPDATE users SET email = 'old@gmail.com' WHERE id = 'member1'`).run();
+    expect((await reqAdmin('/reauth', { method: 'POST', actor: 'admin1', body: { password: 'AdminPass2026!!' } })).status).toBe(200);
+    expect((await reqAdmin('/users/admin1', { method: 'PATCH', actor: 'admin1', body: { email: 'old@gmail.com' } })).status).toBe(200);
+  });
+});
