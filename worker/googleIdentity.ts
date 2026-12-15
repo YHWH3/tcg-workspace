@@ -2,12 +2,14 @@ import type { Env } from './auth';
 
 /**
  * Google sign-in: configuration and ID-token verification (no I/O besides the
- * public signing keys). Off unless both values are configured.
+ * public signing keys). Off unless a client id is configured.
  *
- * GOOGLE_CLIENT_ID is public. GOOGLE_SIGNIN_ACCOUNTS is the complete allowlist,
- * `email=username` pairs separated by commas; it is stored as a Worker secret
- * only because it contains personal addresses. An unlisted Google account is
- * refused: Google sign-in never creates an account, role, seat or membership.
+ * GOOGLE_CLIENT_ID is public and switches Google sign-in on. Who may sign in
+ * is decided per attempt by `matchGoogleAccount` (googleAccess.ts): the account
+ * emails set in Admin Center, plus the optional legacy GOOGLE_SIGNIN_ACCOUNTS
+ * secret (`email=username` pairs, kept so existing sign-ins keep working). An
+ * unapproved Google account is refused: Google sign-in never creates an
+ * account, role, seat or membership.
  */
 const CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 const ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
@@ -27,7 +29,7 @@ export function googleConfig(env: Pick<Env, 'GOOGLE_CLIENT_ID' | 'GOOGLE_SIGNIN_
     if (accounts.has(email)) return null;
     accounts.set(email, username);
   }
-  return accounts.size ? { clientId, accounts } : null;
+  return { clientId, accounts };
 }
 
 interface Claims { iss?: unknown; aud?: unknown; azp?: unknown; exp?: unknown; iat?: unknown; nonce?: unknown; email?: unknown; email_verified?: unknown; hd?: unknown }

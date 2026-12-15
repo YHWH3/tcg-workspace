@@ -370,3 +370,47 @@ it('shows observed integration counts by live source and excludes resolved revie
   expect(rebirth.lastError).toBeNull();
   expect(integrations.find(item => item.id === 'razorpay')?.historicalCoverage).toContain('1 live payment attempts');
 });
+
+describe('Google sign-in approval', () => {
+  it('adds a Google-only person, refuses a second account for one address, and guards email changes', async () => {
+    await setup();
+    const created = await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: 'asha', name: 'Asha', email: 'Asha.N@gmail.com', workspaceRole: 'member', signIn: 'google' } });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as any;
+    expect(body.temporaryPassword).toBeNull();
+    expect(body.mustChangePassword).toBe(false);
+    expect(body.user.email).toBe('asha.n@gmail.com');
+
+    // Google-only needs the address.
+    expect((await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: 'nomail', name: 'No', workspaceRole: 'member', signIn: 'google' } })).status).toBe(400);
+    // One Google account, one person (Gmail dots ignored).
+    const dup = await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: 'asha2', name: 'Asha 2', email: 'ashan@gmail.com', workspaceRole: 'member', signIn: 'google' } });
+    expect(dup.status).toBe(409);
+    expect(((await dup.json()) as any).error).toMatch(/already used/);
+
+    // Changing who can sign in as someone needs a fresh password confirmation.
+    const change = await reqAdmin('/users/member1', { method: 'PATCH', actor: 'admin1', body: { email: 'member@gmail.com' } });
+    expect(change.status).toBe(403);
+    expect(await change.json()).toMatchObject({ error: 'reauth_required' });
+    // A name-only edit does not.
+    expect((await reqAdmin('/users/member1', { method: 'PATCH', actor: 'admin1', body: { name: 'Member One' } })).status).toBe(200);
+    // Taking another person's address is refused even after confirming.
+    const { hashPassword, newSalt } = await import('../worker/password');
+    const s = newSalt();
+    await fx!.db.prepare(`UPDATE users SET password_hash = ?, salt = ? WHERE id = 'admin1'`).bind(await hashPassword('AdminPass2026!!', Uint8Array.from(atob(s), (c) => c.charCodeAt(0))), s).run();
+    expect((await reqAdmin('/reauth', { method: 'POST', actor: 'admin1', body: { password: 'AdminPass2026!!' } })).status).toBe(200);
+    expect((await reqAdmin('/users/member1', { method: 'PATCH', actor: 'admin1', body: { email: 'asha.n@gmail.com' } })).status).toBe(409);
+    expect((await reqAdmin('/users/member1', { method: 'PATCH', actor: 'admin1', body: { email: 'member@gmail.com' } })).status).toBe(200);
+  });
+
+  it('still counts Google-only people against the seat limit', async () => {
+    await setup();
+    for (let i = 0; i < 4; i++) {
+      expect((await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: `person${i}`, name: `P${i}`, email: `person${i}@gmail.com`, workspaceRole: 'member', signIn: 'google' } })).status).toBe(201);
+    }
+    const full = await reqAdmin('/users', { method: 'POST', actor: 'admin1', body: { username: 'person9', name: 'P9', email: 'person9@gmail.com', workspaceRole: 'member', signIn: 'google' } });
+    expect(full.status).toBe(409);
+    expect(((await full.json()) as any).error).toMatch(/seat limit/i);
+  });
+});
+

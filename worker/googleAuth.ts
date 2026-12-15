@@ -3,7 +3,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createSession, deviceLabel, userByToken, type AuthUser, type Env } from './auth';
 import { esc, htmlRes, page } from './authPage';
 import { googleConfig, verifyGoogleIdToken } from './googleIdentity';
-import { randomToken, sha256Hex } from './password';
+import { matchGoogleAccount, type GoogleCandidate } from './googleAccess';
+import { hashPassword, newSalt, randomToken, sha256Hex } from './password';
 
 /**
  * Google sign-in over the OpenID Connect `id_token` + `form_post` flow: a
@@ -27,7 +28,7 @@ const host = { path: '/', secure: true, httpOnly: true, prefix: 'host' } as cons
 const MESSAGES: Record<string, string> = {
   cancelled: 'Google sign-in was cancelled.',
   expired: 'This sign-in took too long or was opened in another browser. Try again.',
-  not_allowed: 'This Google account does not have access to the workspace. Choose another account or ask an administrator.',
+  not_allowed: "This Google account isn't approved for this workspace. Ask an administrator to add your Google email in Admin Center, or choose another account.",
   mfa: 'This account uses two-factor verification. Sign in with your username, password and code.',
   failed: 'Google sign-in could not be completed. Try again.',
 };
@@ -85,17 +86,26 @@ googleAuthApi.post('/callback', async (c) => {
   if (form.get('error')) return fail(form.get('error') === 'access_denied' ? 'cancelled' : 'failed');
   const email = await verifyGoogleIdToken(String(form.get('id_token') ?? ''), config.clientId, flow.nonce);
   if (!email) return fail('failed');
-  const username = config.accounts.get(email);
-  const user = username ? await c.env.DB.prepare(`SELECT u.id,(SELECT enabled_at FROM user_mfa m WHERE m.user_id=u.id) AS mfa
-    FROM users u WHERE u.username=? AND u.disabled_at IS NULL AND u.deleted_at IS NULL`).bind(username).first<{ id: string; mfa: number | null }>() : null;
-  if (!user) return fail('not_allowed');
+  // At most seven active accounts, so reading them all is one small query.
+  const { results: active } = await c.env.DB.prepare(`SELECT u.id,u.username,u.email,(SELECT enabled_at FROM user_mfa m WHERE m.user_id=u.id) AS mfa
+    FROM users u WHERE u.disabled_at IS NULL AND u.deleted_at IS NULL`).all<GoogleCandidate>();
+  const user = matchGoogleAccount(email, config.accounts, active);
+  if (!user.ok) return fail('not_allowed');
   // Google must not become a way around an enrolled second factor.
   if (user.mfa) return fail('mfa');
 
   const now = Date.now();
-  const token = await createSession(c.env.DB, user.id, returnTo ? PROOF_LABEL : deviceLabel(c.req.header('user-agent')), returnTo ? PROOF_TTL_MS : undefined);
+  const token = await createSession(c.env.DB, user.userId, returnTo ? PROOF_LABEL : deviceLabel(c.req.header('user-agent')), returnTo ? PROOF_TTL_MS : undefined);
   if (!token) return fail('not_allowed');
-  await c.env.DB.prepare('UPDATE users SET last_login_at=? WHERE id=?').bind(now, user.id).run();
+  // Someone who signs in with Google never needs the temporary password an
+  // administrator issued: retire it (random hash) instead of asking them to
+  // change a password they were never told.
+  const retired = await hashPassword(randomToken(), Uint8Array.from(atob(newSalt()), (ch) => ch.charCodeAt(0)));
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET last_login_at=? WHERE id=?').bind(now, user.userId),
+    c.env.DB.prepare(`UPDATE users SET password_hash=?, must_change_password=0, temp_password_expires_at=NULL
+      WHERE id=? AND COALESCE(must_change_password,0)=1`).bind(retired, user.userId),
+  ]);
   if (returnTo) {
     setCookie(c, PROOF, token, { ...host, sameSite: 'Lax', maxAge: PROOF_TTL_MS / 1000 });
     return c.redirect(returnTo, 303);

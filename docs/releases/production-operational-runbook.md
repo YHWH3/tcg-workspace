@@ -76,9 +76,11 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
     ```bash
     security find-generic-password -a commongroundadmin -s workspace.teqlume-platform-ui.workers.dev -w
     ```
-- **Google sign-in:** `worker/googleAuth.ts`. Only addresses in the `GOOGLE_SIGNIN_ACCOUNTS` secret (`email=username`, comma separated) can sign in, and only to an account that already exists. It never creates users. No Google client secret is used.
-  - **Add a person:** create their Workspace account, rewrite the whole secret with every pair, and add their address under Google Auth Platform → Audience → Test users while the app is in Testing.
-  - **Remove a person:** rewrite the secret without them and disable the account or revoke its sessions. Changing the secret alone does not end existing sessions.
+- **Google sign-in:** `worker/googleAuth.ts` + `worker/googleAccess.ts`. A Google address can sign in only when exactly one active account carries it: the email set in Admin Center → Users (or confirmed by the person with a code), or the legacy `GOOGLE_SIGNIN_ACCOUNTS` secret (`email=username`, optional, kept so existing sign-ins keep working). Gmail dots are ignored. It never creates users, so the seven-seat limit still applies where accounts are added. No Google client secret is used.
+  - **Add a person:** Admin Center → Users → **Add person** → **Google** → their Google email. No password is issued. While the Google app is in Testing, also add the address under Google Auth Platform → Audience → Test users (or publish the app).
+  - **Existing person:** Edit → set their email (asks for your password). If they were given a temporary password, their first Google sign-in retires it.
+  - **Remove access:** clear the email, suspend or remove the account. Clearing the email stops new Google sign-ins; suspend or revoke sessions to end current ones.
+  - Anyone else sees: "This Google account isn't approved for this workspace yet…". Gmail or Google Workspace addresses only; one address belongs to one person (409 otherwise).
   - Accounts with two-factor enabled must use their password and code. Sensitive admin actions still ask for the password.
 - **Rotate password:** Sign in to Workspace → Settings → Change password (rotates PBKDF2-SHA256 hash, revokes other sessions and OAuth grants, then update Keychain entry).
 

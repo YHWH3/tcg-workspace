@@ -35,6 +35,7 @@ import { merchantWebhookConfigured } from './crm/merchantWebhooks';
 import { extBookingsEnabled } from './crm/externalBookings';
 import { isZohoProductionEnabled } from './crm/adapters/zohoMail';
 import { ingestConfigured } from './websiteIngest';
+import { googleKey } from './googleAccess';
 
 type AdminCtx = Context<{
   Bindings: Env;
@@ -442,6 +443,20 @@ adminCenterApi.get('/overview', async (c) => {
 
 /* ---------- 3. User Management ---------- */
 
+/**
+ * An account email is also its Google sign-in address, so one address may
+ * belong to one account only (Gmail dots ignored, as Gmail does).
+ */
+async function emailInUse(db: D1Database, email: string, exceptId: string | null): Promise<boolean> {
+  const { results } = await db
+    .prepare(`SELECT id, email FROM users WHERE deleted_at IS NULL AND email IS NOT NULL`)
+    .all<{ id: string; email: string }>();
+  const key = googleKey(email);
+  return results.some((r) => r.id !== exceptId && googleKey(r.email) === key);
+}
+const EMAIL_TAKEN = 'This email is already used by another person. Each Google account can sign in to one person only.';
+
+
 adminCenterApi.get('/users', async (c) => {
   const q = (c.req.query('q') ?? '').trim().toLowerCase();
   const roleFilter = (c.req.query('role') ?? '').trim().toLowerCase();
@@ -481,6 +496,8 @@ adminCenterApi.post('/users', async (c) => {
       temporaryPassword?: string;
       requirePasswordChange?: boolean;
       tempPasswordTtlHours?: number;
+      /** 'google': they sign in with Google only; no password is shown or required. */
+      signIn?: 'google' | 'password';
     }>()
     .catch(() => null);
   if (!body) return c.json({ error: 'Invalid request body' }, 400);
@@ -496,6 +513,9 @@ adminCenterApi.post('/users', async (c) => {
   }
   if (name.length > 80) return c.json({ error: 'Display name must be 80 characters or fewer' }, 400);
   if (email && !EMAIL_RE.test(email)) return c.json({ error: 'Enter a valid email address' }, 400);
+  const googleOnly = body.signIn === 'google';
+  if (googleOnly && !email) return c.json({ error: 'Enter the Google email this person will sign in with' }, 400);
+  if (email && (await emailInUse(c.env.DB, email, null))) return c.json({ error: EMAIL_TAKEN }, 409);
   if (!['owner', 'admin', 'member', 'guest'].includes(targetRole)) {
     return c.json({ error: 'Invalid workspace role' }, 400);
   }
@@ -524,11 +544,12 @@ adminCenterApi.post('/users', async (c) => {
   if (existing) return c.json({ error: 'Username is already in use' }, 409);
 
   const policy = await loadAuthPolicy(c.env.DB);
-  const tempPassword = body.temporaryPassword?.trim() || generateTemporaryPassword(Math.max(16, policy.minPasswordLength));
+  // Google-only accounts get a long random password nobody is told.
+  const tempPassword = (googleOnly ? '' : body.temporaryPassword?.trim()) || generateTemporaryPassword(Math.max(googleOnly ? 40 : 16, policy.minPasswordLength));
   const pwCheck = validatePasswordPolicy(tempPassword, policy);
   if (!pwCheck.ok) return c.json({ error: pwCheck.error }, 400);
 
-  const requireChange = body.requirePasswordChange !== false;
+  const requireChange = !googleOnly && body.requirePasswordChange !== false;
   const ttlHours = Math.max(1, Math.min(168, Number(body.tempPasswordTtlHours ?? policy.tempPasswordTtlHours) || 24));
   const now = Date.now();
   const tempExpiresAt = requireChange ? now + ttlHours * 3600_000 : null;
@@ -582,7 +603,7 @@ adminCenterApi.post('/users', async (c) => {
       'admin.user_create',
       id,
       {},
-      { username, workspaceRole: targetRole, requireChange, tempExpiresAt },
+      { username, workspaceRole: targetRole, requireChange, tempExpiresAt, signIn: googleOnly ? 'google' : 'password' },
       now,
     ),
   ]);
@@ -599,7 +620,7 @@ adminCenterApi.post('/users', async (c) => {
     {
       ok: true,
       user: createdRow ? mapUserSummary(createdRow) : null,
-      temporaryPassword: tempPassword,
+      temporaryPassword: googleOnly ? null : tempPassword,
       tempPasswordExpiresAt: tempExpiresAt,
       mustChangePassword: requireChange,
     },
@@ -659,6 +680,15 @@ adminCenterApi.patch('/users/:id', async (c) => {
     const cleaned = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (cleaned && !EMAIL_RE.test(cleaned)) return c.json({ error: 'Invalid email address' }, 400);
     nextEmail = cleaned || null;
+  }
+  if ((nextEmail ?? '') !== (target.email ?? '')) {
+    if (nextEmail && (await emailInUse(c.env.DB, nextEmail, targetId))) return c.json({ error: EMAIL_TAKEN }, 409);
+    // The email is a sign-in identity: a new address can sign in as this
+    // person, so it needs the same confirmation as a password reset.
+    if (nextRole === undefined) {
+      const blocked = await requireReauth(c);
+      if (blocked) return blocked;
+    }
   }
 
   const effectiveRole = nextRole ?? target.workspace_role;

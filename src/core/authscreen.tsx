@@ -10,7 +10,7 @@ type Mode = 'login' | 'join';
 const GOOGLE_ERRORS: Record<string, string> = {
   cancelled: 'Google sign-in was cancelled.',
   expired: 'This sign-in took too long or was opened in another browser. Try again.',
-  not_allowed: 'This Google account does not have access. Choose another account or ask an administrator.',
+  not_allowed: "This Google account isn't approved for this workspace yet. Ask an administrator to add your Google email in Admin Center, or choose another account.",
   mfa: 'This account uses two-factor verification. Sign in with your username, password and code.',
   failed: 'Google sign-in could not be completed. Try again.',
 };

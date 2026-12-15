@@ -59,9 +59,10 @@ afterEach(async () => { vi.unstubAllGlobals(); await fx.dispose(); });
 const sessions = () => fx.db.prepare('SELECT COUNT(*) AS n FROM sessions').first<number>('n');
 
 describe('configuration', () => {
-  it('stays off unless a client id and an unambiguous account list exist', async () => {
+  it('stays off without a client id, and refuses an ambiguous legacy list', async () => {
     expect(googleConfig({})).toBeNull();
-    expect(googleConfig({ GOOGLE_CLIENT_ID: CLIENT })).toBeNull();
+    // A client id alone is enough: Admin Center emails approve people.
+    expect(googleConfig({ GOOGLE_CLIENT_ID: CLIENT })).toMatchObject({ clientId: CLIENT });
     expect(googleConfig({ GOOGLE_CLIENT_ID: 'x', GOOGLE_SIGNIN_ACCOUNTS: 'a@gmail.com=a' })).toBeNull();
     expect(googleConfig({ GOOGLE_CLIENT_ID: CLIENT, GOOGLE_SIGNIN_ACCOUNTS: 'a@gmail.com=a,A@gmail.com=b' })).toBeNull();
     fx.env.GOOGLE_CLIENT_ID = undefined;
@@ -150,11 +151,43 @@ describe('AI connector sign-in', () => {
     expect((await b.form(AUTHORIZE, { handle: 'h1', decision: 'allow', google: '1' })).status).toBe(401);
     const c = new Browser(), google = new URL((await c.form(AUTHORIZE, { handle: 'h1', decision: 'google' })).headers.get('location')!);
     const refused = await c.back(google, { email: 'stranger@gmail.com' });
-    expect(refused.status).toBe(403); expect(await refused.text()).toContain('does not have access');
+    expect(refused.status).toBe(403); expect(await refused.text()).toContain('approved for this workspace');
     expect(c.jar.size).toBe(0);
   });
   it('makes Enter continue rather than cancel', async () => {
     const page = await (await new Browser().go(AUTHORIZE)).text(), form = page.slice(page.indexOf('id="p"'));
     expect(form.indexOf('value="allow"')).toBeLessThan(form.indexOf('value="deny"'));
+  });
+});
+
+describe('approval in Admin Center', () => {
+  const asBob = async (b: Browser, email: string) => (await b.back(await b.start(), { email })).headers.get('location');
+  it('lets an account email sign in, and only while it is set', async () => {
+    await fx.db.prepare("UPDATE users SET email='Team.Mate@gmail.com' WHERE id='bob'").run();
+    const b = new Browser();
+    expect(await asBob(b, 'teammate@gmail.com')).toBe('/?google=ok');
+    const body = await (await b.go('/api/auth/google/session', { method: 'POST' })).json() as { user: { id: string } };
+    expect(body.user.id).toBe('bob');
+    await fx.db.prepare("UPDATE users SET email=NULL WHERE id='bob'").run();
+    expect(await asBob(new Browser(), 'teammate@gmail.com')).toBe('/?google=not_allowed');
+  });
+  it('refuses an address two people share, and removed accounts', async () => {
+    // The database refuses identical emails; a dotted Gmail twin is still the same inbox.
+    await fx.db.prepare("UPDATE users SET email=CASE id WHEN 'alice' THEN 'sha.red@gmail.com' ELSE 'shared@gmail.com' END WHERE id IN ('alice','bob')").run();
+    expect(await asBob(new Browser(), 'shared@gmail.com')).toBe('/?google=not_allowed');
+    await fx.db.prepare("UPDATE users SET email=NULL, deleted_at=1 WHERE id='alice'").run();
+    expect(await asBob(new Browser(), 'shared@gmail.com')).toBe('/?google=ok');
+    await fx.db.prepare("UPDATE users SET deleted_at=1 WHERE id='bob'").run();
+    expect(await asBob(new Browser(), 'shared@gmail.com')).toBe('/?google=not_allowed');
+  });
+  it('retires an unused temporary password instead of demanding a change', async () => {
+    await fx.db.prepare("UPDATE users SET email='new@gmail.com', password_hash='temp', must_change_password=1, temp_password_expires_at=9 WHERE id='bob'").run();
+    const b = new Browser();
+    expect(await asBob(b, 'new@gmail.com')).toBe('/?google=ok');
+    const row = await fx.db.prepare("SELECT password_hash, must_change_password, temp_password_expires_at FROM users WHERE id='bob'").first<Record<string, unknown>>();
+    expect(row).toMatchObject({ must_change_password: 0, temp_password_expires_at: null });
+    expect(row!.password_hash).not.toBe('temp');
+    const done = await (await b.go('/api/auth/google/session', { method: 'POST' })).json() as { user: { mustChangePassword?: boolean } };
+    expect(done.user.mustChangePassword).toBeFalsy();
   });
 });
