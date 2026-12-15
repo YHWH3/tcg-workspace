@@ -19,6 +19,8 @@ export interface ChangesetCtx {
   requestId: string | null;
   undoes: string | null;
   items: AppliedChange[];
+  /** Set once every item was journaled in the same batch as its write. */
+  journaled?: boolean;
 }
 
 export function beginChangeset(init: { userId: string; clientName?: string | null; tool: string; summary?: string; source?: ChangesetCtx['source']; requestId?: string | null; undoes?: string | null }): ChangesetCtx {
@@ -37,15 +39,16 @@ export function beginChangeset(init: { userId: string; clientName?: string | nul
 
 /** No items → no row. Items are chunked at 100 per batch. */
 export async function commitChangeset(env: Env, cs: ChangesetCtx): Promise<string | null> {
+  if(cs.journaled) return cs.id;
   if(!cs.items.length) {
     const existing=await env.DB.prepare('SELECT id FROM changesets WHERE id=?').bind(cs.id).first();
     return existing?cs.id:null;
   }
   const now=Date.now();
-  for(let i=0;i<cs.items.length;i+=100) {
+  for(let i=0;i<cs.items.length;i+=500) {
     const statements:D1PreparedStatement[]=[env.DB.prepare('INSERT OR IGNORE INTO changesets (id,user_id,source,client_name,tool,summary,request_id,undoes,item_count,created_at) VALUES (?,?,?,?,?,?,?,?,0,?)')
       .bind(cs.id,cs.userId,cs.source,cs.clientName,cs.tool,cs.summary,cs.requestId,cs.undoes,now)];
-    for(const it of cs.items.slice(i,i+100)) statements.push(env.DB.prepare(`INSERT INTO changeset_items(changeset_id,idx,collection,record_id,created,before,after,field_ts)
+    for(const it of cs.items.slice(i,i+500)) statements.push(env.DB.prepare(`INSERT INTO changeset_items(changeset_id,idx,collection,record_id,created,before,after,field_ts)
       SELECT ?,(SELECT COALESCE(MAX(idx),-1)+1 FROM changeset_items WHERE changeset_id=?),?,?,?,?,?,?
       WHERE NOT EXISTS(SELECT 1 FROM changeset_items WHERE changeset_id=? AND record_id=? AND field_ts=?)`)
       .bind(cs.id,cs.id,it.collection,it.id,it.created?1:0,JSON.stringify(it.before),JSON.stringify(it.after),JSON.stringify(it.fieldTs),cs.id,it.id,JSON.stringify(it.fieldTs)));

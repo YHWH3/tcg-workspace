@@ -1,3 +1,4 @@
+import { ScrollRow } from '../../core/scrollRow';
 import { COLUMN_PALETTE } from '../../../shared/boardModel';
 import { fieldOptionStyle } from '../../core/fieldColors';
 import { useState } from 'react';
@@ -13,7 +14,10 @@ import { TaskCard } from './TaskCard';
 import { addColumn, columnIdFor, columnsOf, createTask, deleteColumn, moveColumn, recolorColumn, renameColumn, setTaskField, type BoardColumn, type BoardRow, type TaskRow } from './api';
 import { noteGatedMove } from './GateMove';
 
-export function Board({ board, tasks }: { board: BoardRow; tasks: TaskRow[] }) {
+/** Cards shown per column on a page before "Show more". */
+const EMBED_LIMIT = 5;
+
+export function Board({ board, tasks, embedded }: { board: BoardRow; tasks: TaskRow[]; /** On a page: narrower columns, long columns folded. */ embedded?: boolean }) {
   const cols = columnsOf(board);
   const [activeTask, setActiveTask] = useState<TaskRow | null>(null);
   const [addingCol, setAddingCol] = useState(false);
@@ -66,9 +70,9 @@ export function Board({ board, tasks }: { board: BoardRow; tasks: TaskRow[] }) {
 
   return (
     <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveTask(null)}>
-      <div className="flex h-full snap-x snap-mandatory items-start gap-3 overflow-x-auto p-4">
+      <ScrollRow className={cn('flex h-full snap-x snap-mandatory items-start gap-3 overflow-x-auto', embedded ? 'py-1' : 'p-4')}>
         {cols.map((col) => (
-          <Column key={col.id} board={board} col={col} tasks={sortedIn(col.id)} />
+          <Column key={col.id} board={board} col={col} tasks={sortedIn(col.id)} embedded={embedded} />
         ))}
         <div className="shrink-0">
           {addingCol ? (
@@ -87,7 +91,7 @@ export function Board({ board, tasks }: { board: BoardRow; tasks: TaskRow[] }) {
             </button>
           )}
         </div>
-      </div>
+      </ScrollRow>
       <DragOverlay>{activeTask ? <TaskCard task={activeTask} board={board} overlay /> : null}</DragOverlay>
     </DndContext>
   );
@@ -111,7 +115,9 @@ function NewColumnInput({ onDone }: { onDone: (name: string) => void }) {
   );
 }
 
-function Column({ board, col, tasks }: { board: BoardRow; col: BoardColumn; tasks: TaskRow[] }) {
+function Column({ board, col, tasks, embedded }: { board: BoardRow; col: BoardColumn; tasks: TaskRow[]; embedded?: boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = embedded && !all ? tasks.slice(0, EMBED_LIMIT) : tasks;
   const { setNodeRef, isOver } = useDroppable({ id: `col:${col.id}` });
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
@@ -130,16 +136,21 @@ function Column({ board, col, tasks }: { board: BoardRow; col: BoardColumn; task
       ref={setNodeRef}
       data-tour="board-column"
       aria-label={col.name}
-      className={cn('flex w-64 shrink-0 snap-start flex-col rounded-xl bg-neutral-50 p-2 transition-colors sm:w-72 dark:bg-neutral-900/60', isOver && 'ring-2 ring-blue-400/50')}
+      className={cn('flex shrink-0 snap-start flex-col rounded-xl bg-neutral-50 p-2 transition-colors dark:bg-neutral-900/60', embedded ? 'w-60' : 'w-64 sm:w-72', isOver && 'ring-2 ring-blue-400/50')}
     >
       <ColumnHeader board={board} col={col} count={tasks.length} />
-      <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext items={shown.map((t) => t.id)} strategy={verticalListSortingStrategy}>
         <div className="flex min-h-8 flex-col gap-1.5">
-          {tasks.map((t) => (
+          {shown.map((t) => (
             <SortableCard key={t.id} task={t} board={board} cols={columnsOf(board)} col={col} />
           ))}
         </div>
       </SortableContext>
+      {shown.length < tasks.length && (
+        <button onClick={() => setAll(true)} className="mt-1.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800">
+          Show {tasks.length - shown.length} more
+        </button>
+      )}
       {adding ? (
         <input
           autoFocus

@@ -5,6 +5,7 @@
 
 import { argsHash } from '../shared/stablejson';
 import type { Env } from './auth';
+import { d1CleanupDatabase, hasD1Budget } from './d1budget';
 
 const RUNNING_TTL_MS = 120_000;
 const RESULT_CAP_BYTES = 100 * 1024;
@@ -59,10 +60,12 @@ export async function withIdempotency(env: Env, userId: string, tool: string, re
     text = JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
   }
 
-  await env.DB.prepare('UPDATE mcp_requests SET status = ?, result = ? WHERE user_id = ? AND request_id = ?').bind(status, storeResult(text), userId, requestId).run();
+  // The writes above already landed, so record the outcome from the reserve:
+  // a spent budget must not report a finished save as failed.
+  await d1CleanupDatabase(env.DB).prepare('UPDATE mcp_requests SET status = ?, result = ? WHERE user_id = ? AND request_id = ?').bind(status, storeResult(text), userId, requestId).run();
 
   // Bounded cleanup, piggy-backed on writes (§5).
-  await env.DB.prepare('DELETE FROM mcp_requests WHERE created_at < ? LIMIT 100').bind(now - 7 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
+  if (hasD1Budget(env.DB, 4)) await env.DB.prepare('DELETE FROM mcp_requests WHERE created_at < ? LIMIT 100').bind(now - 7 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
 
   return { text, failed: status === 'failed' };
 }

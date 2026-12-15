@@ -123,7 +123,7 @@ function PropValue({ field, raw }: { field: FieldDef; raw: unknown }) {
   if (field.type === 'select') {
     const o = (field.options ?? []).find((x) => x.id === raw);
     return o ? (
-      <span className="inline-flex max-w-32 items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
+      <span className="inline-flex max-w-32 items-center truncate rounded-[5px] px-1.5 py-px text-xs font-medium" style={fieldOptionStyle(o.color)}>
         {o.name}
       </span>
     ) : null;
@@ -133,7 +133,7 @@ function PropValue({ field, raw }: { field: FieldDef; raw: unknown }) {
     return (
       <span className="inline-flex items-center gap-0.5">
         {opts.slice(0, 2).map((o) => (
-          <span key={o!.id} className="inline-flex max-w-28 truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o!.color)}>
+          <span key={o!.id} className="inline-flex max-w-28 truncate rounded-[5px] px-1.5 py-px text-xs font-medium" style={fieldOptionStyle(o!.color)}>
             {o!.name}
           </span>
         ))}

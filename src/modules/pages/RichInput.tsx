@@ -9,7 +9,8 @@ import { authStore } from '../../core/auth';
 import { Avatar } from '../../core/ui';
 import { resolveUser, useUsers } from '../../core/users';
 import { cn } from '../../core/utils';
-import { chipToken, parseText, type MentionKind } from '../../core/mentions';
+import { chipToken, type MentionKind } from '../../core/mentions';
+import { parseInline, type InlinePart } from '../../core/inlineFormat';
 import { mutate } from '../../core/sync/engine';
 import { createPage, type PageRow } from './api';
 
@@ -29,13 +30,38 @@ export interface RichHandle {
 const CHIP_CLS =
   'mx-px inline-block rounded-md bg-blue-50 px-1 py-px text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 select-none align-baseline';
 
+/** Pages read as links in the sentence; people and records stay as tags. */
+const PAGE_CHIP_CLS =
+  'mx-px cursor-pointer font-medium underline decoration-neutral-400/60 underline-offset-[3px] hover:decoration-current select-none';
+const chipCls = (kind: MentionKind) => (kind === 'page' ? PAGE_CHIP_CLS : CHIP_CLS);
+
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function chipHtml(kind: MentionKind, id: string, label: string): string {
   const label2 = label || (kind === 'user' ? 'someone' : kind === 'group' ? 'Unavailable Space' : 'Untitled');
-  return `<span class="mention ${CHIP_CLS}" contenteditable="false" data-mk="${kind}" data-mid="${id}">${kind === 'user' || kind === 'group' ? '@' : ''}${esc(label2)}</span>`;
+  return `<span class="mention ${chipCls(kind)}" contenteditable="false" data-mk="${kind}" data-mid="${id}">${kind === 'user' || kind === 'group' ? '@' : ''}${esc(label2)}</span>`;
+}
+
+const STYLE_TAG = { bold: 'strong', italic: 'em', code: 'code', link: 'a' } as const;
+
+/**
+ * Draw formatted text. Marker characters stay in the DOM inside `.md-mark`
+ * (hidden until the block is being edited), so serialization and caret offsets
+ * always see the exact stored text.
+ */
+function partsHtml(parts: InlinePart[], label: (kind: MentionKind, id: string) => string): string {
+  return parts
+    .map((p) => {
+      if (p.t === 'text') return esc(p.v).replace(/\n/g, '<br>');
+      if (p.t === 'chip') return chipHtml(p.kind, p.id, label(p.kind, p.id));
+      const mark = (s: string) => (s ? `<span class="md-mark">${esc(s)}</span>` : '');
+      const tag = STYLE_TAG[p.style];
+      const attrs = p.style === 'link' ? ` href="${esc(p.href ?? '')}" rel="noopener noreferrer"` : '';
+      return `<${tag} class="md-${p.style}"${attrs}>${mark(p.open)}${partsHtml(p.children, label)}${mark(p.close)}</${tag}>`;
+    })
+    .join('');
 }
 
 /** Serialize a DOM node tree back to token text. Chips → tokens, <br> → \n. */
@@ -119,6 +145,8 @@ export const RichInput = forwardRef<
     placeholder?: string;
     'data-block'?: boolean;
     disabled?: boolean;
+    /** Show the text exactly as typed (code blocks). */
+    plain?: boolean;
   }
 >(function RichInput(props, ref) {
   const edRef = useRef<HTMLDivElement>(null);
@@ -144,22 +172,39 @@ export const RichInput = forwardRef<
         return t ? String(t.title ?? '') || 'Untitled' : undefined;
       }
       const p = pages.find((x) => x.id === id) as PageRow | undefined;
-      return p ? String(p.title ?? '') || 'Untitled' : undefined;
+      return p ? `${p.icon ? `${String(p.icon)} ` : ''}${String(p.title ?? '') || 'Untitled'}` : undefined;
     },
     [users, me, pages, recs, spaces],
   );
 
   const buildHtml = useCallback(
     (value: string) =>
-      parseText(value)
-        .map((n) => (n.t === 'text' ? esc(n.v).replace(/\n/g, '<br>') : chipHtml(n.kind, n.id, resolve(n.kind, n.id) ?? '')))
-        .join(''),
-    [resolve],
+      partsHtml(props.plain ? [{ t: 'text', v: value }] : parseInline(value), (kind, id) => resolve(kind, id) ?? ''),
+    [resolve, props.plain],
   );
 
   // Fill DOM when the text changes (mount, remote edits, type changes like
   // the markdown shortcuts resetting to ''). While composing (IME) the DOM
   // is the source of truth and must not be rebuilt.
+  // Like Notion: formatting marks (**, `, [..](..)) appear only around the
+  // formatted text the caret is in, never across the whole block.
+  useEffect(() => {
+    const onSel = () => {
+      const root = edRef.current;
+      if (!root) return;
+      const sel = window.getSelection();
+      const at = sel && sel.rangeCount > 0 && root.contains(sel.anchorNode) ? sel.anchorNode : null;
+      const keep = new Set<Element>();
+      for (let n: Node | null = at; n && n !== root; n = n.parentNode) {
+        if (n instanceof Element && n.querySelector(':scope > .md-mark')) keep.add(n);
+      }
+      root.querySelectorAll('[data-md-active]').forEach((el) => { if (!keep.has(el)) el.removeAttribute('data-md-active'); });
+      keep.forEach((el) => el.setAttribute('data-md-active', ''));
+    };
+    document.addEventListener('selectionchange', onSel);
+    return () => document.removeEventListener('selectionchange', onSel);
+  }, []);
+
   useEffect(() => {
     const el = edRef.current;
     if (!el) return;
@@ -170,6 +215,26 @@ export const RichInput = forwardRef<
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.value]);
+
+  // Formatting is redrawn when editing ends, never under a moving caret.
+  const redraw = useCallback(() => {
+    const el = edRef.current;
+    if (!el || composing.current || document.activeElement === el) return;
+    const html = buildHtml(serializeDom(el));
+    const next = document.createElement('div');
+    next.innerHTML = html;
+    if (next.innerHTML !== el.innerHTML) el.innerHTML = html;
+  }, [buildHtml]);
+  useEffect(() => {
+    redraw();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.plain]);
+
+  const openLink = (a: HTMLAnchorElement) => {
+    const url = new URL(a.href, location.href);
+    if (url.origin === location.origin) nav(url.pathname + url.search + url.hash);
+    else window.open(url.href, '_blank', 'noopener,noreferrer');
+  };
 
   // Chip labels resolve live: renames propagate without touching the text.
   useEffect(() => {
@@ -246,7 +311,7 @@ export const RichInput = forwardRef<
         range.setEnd(endP.node, endP.off);
         range.deleteContents();
         const chip = document.createElement('span');
-        chip.className = `mention ${CHIP_CLS}`;
+        chip.className = `mention ${chipCls(kind)}`;
         chip.contentEditable = 'false';
         chip.dataset.mk = kind;
         chip.dataset.mid = id;
@@ -336,6 +401,16 @@ export const RichInput = forwardRef<
         }
       }
     }
+    // Keyboard way to follow a link while the caret is inside it.
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      const at = window.getSelection()?.anchorNode;
+      const link = (at instanceof Element ? at : at?.parentElement)?.closest<HTMLAnchorElement>('a.md-link');
+      if (link && edRef.current?.contains(link)) {
+        e.preventDefault();
+        openLink(link);
+        return;
+      }
+    }
     props.onKeyDown?.(e);
   };
 
@@ -368,7 +443,18 @@ export const RichInput = forwardRef<
           emitChange();
         }}
         onKeyDown={handleKey}
+        onMouseDown={(e) => {
+          // Following a link or page chip should not start editing (which would reveal the
+          // markers and shift the text under the pointer).
+          if (e.button === 0 && document.activeElement !== edRef.current && (e.target as HTMLElement).closest?.('a.md-link, .mention[data-mk=page]')) e.preventDefault();
+        }}
         onClick={(e) => {
+          const link = (e.target as HTMLElement).closest?.('a.md-link') as HTMLAnchorElement | null;
+          if (link) {
+            e.preventDefault();
+            if (document.activeElement !== edRef.current || e.metaKey || e.ctrlKey) openLink(link);
+            return;
+          }
           // Page chips navigate; user chips are inert.
           const chip = (e.target as HTMLElement).closest?.('.mention') as HTMLElement | null;
           if (chip?.dataset.mk === 'page' && chip.dataset.mid) {
@@ -379,6 +465,7 @@ export const RichInput = forwardRef<
         onFocus={props.onFocus}
         onBlur={() => {
           closeMention();
+          redraw();
           props.onBlur?.();
         }}
         onPaste={(e) => {

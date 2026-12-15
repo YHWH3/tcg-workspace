@@ -56,7 +56,7 @@ export function PagesTree() {
               'group flex items-center gap-0.5 rounded-lg py-1 pr-1 text-sm transition-colors cursor-pointer',
               p.id === pageId ? 'bg-neutral-200/70 font-medium text-neutral-900 dark:bg-neutral-800 dark:text-white' : 'text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800/60 dark:hover:text-neutral-200',
             )}
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
+            style={{ paddingLeft: `${8 + depth * 18}px` }}
             onClick={() => navigate(`/pages/${p.id}`)}
           >
             <button
@@ -121,7 +121,13 @@ export function PagesTree() {
               </IconButton>
             </span>
           </div>
-          {!isCollapsed && kids.length > 0 && renderLevel(p.id, depth + 1)}
+          {!isCollapsed && kids.length > 0 && (
+            // A faint guide line shows which pages sit inside this one.
+            <div className="relative">
+              <span aria-hidden className="absolute bottom-1 top-0 w-px bg-neutral-200 dark:bg-neutral-800" style={{ left: `${8 + depth * 18 + 12}px` }} />
+              {renderLevel(p.id, depth + 1)}
+            </div>
+          )}
         </div>
       );
     });

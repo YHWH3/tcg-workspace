@@ -6,6 +6,7 @@ import { fieldOptionStyle } from '../../core/fieldColors';
 import { Popover } from '../../core/ui';
 import { resolveUser, useUsers } from '../../core/users';
 import { authStore } from '../../core/auth';
+import { formatDate } from '../../core/utils';
 import { fieldsOf, formatFieldValue, propKey, type FieldDef } from './model';
 import type { BoardRow, TaskRow } from './api';
 
@@ -24,7 +25,7 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
     const o = (field.options ?? []).find((x) => x.id === raw);
     if (!o) return null;
     return (
-      <span className="inline-flex max-w-[120px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
+      <span className="inline-flex max-w-[120px] items-center truncate rounded-[5px] px-1.5 py-px text-xs font-medium" style={fieldOptionStyle(o.color)}>
         {o.name}
       </span>
     );
@@ -35,7 +36,7 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
     return (
       <>
         {opts.slice(0, 2).map((o) => (
-          <span key={o!.id} className="inline-flex max-w-[100px] items-center truncate rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o!.color)}>
+          <span key={o!.id} className="inline-flex max-w-[100px] items-center truncate rounded-[5px] px-1.5 py-px text-xs font-medium" style={fieldOptionStyle(o!.color)}>
             {o!.name}
           </span>
         ))}
@@ -43,14 +44,18 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
       </>
     );
   }
-  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"><Check size={10} /> {field.name}</span>;
+  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1 rounded-[5px] bg-neutral-100 px-1.5 py-px text-xs font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"><Check size={10} /> {field.name}</span>;
   if (field.type === 'person') {
     const u = resolveUser(typeof raw === 'string' ? raw : null, users, me);
     if (!u) return null;
-    return <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">{u.name}</span>;
+    return <span className="inline-flex items-center gap-1 rounded-[5px] bg-neutral-100 px-1.5 py-px text-xs font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">{u.name}</span>;
   }
   const disp = formatFieldValue(field, raw,{workspaceCurrency:workspaceCurrency()});
   if (!disp) return null;
+  // Dates read as plain text at the card's right edge ("12 Dec"), not as a tag.
+  if (field.type === 'date' && typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    return <span className="shrink-0 text-xs tabular-nums text-neutral-500 dark:text-neutral-400" title={`${field.name}: ${raw.slice(0, 10)}`}>{formatDate(raw.slice(0, 10))}</span>;
+  }
   if (field.type === 'number' && field.format === 'percent' && typeof raw === 'number' && raw >= 0 && raw <= 1) {
     return (
       <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-600 dark:text-neutral-300">
@@ -59,12 +64,12 @@ export function FieldChip({ field, task }: { field: FieldDef; task: TaskRow }) {
       </span>
     );
   }
-  return <span className="inline-flex max-w-[130px] items-center truncate rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400" title={`${field.name}: ${disp}`}>{disp}</span>;
+  return <span className="inline-flex max-w-[130px] items-center truncate rounded-[5px] bg-neutral-100 px-1.5 py-px text-xs font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400" title={`${field.name}: ${disp}`}>{disp}</span>;
 }
 
 /** showOnCard fields as card chips — at most ~3 visible. */
-export function FieldChips({ board, task }: { board: BoardRow | undefined; task: TaskRow }) {
-  const fields = fieldsOf(board).filter((f) => f.showOnCard);
+export function FieldChips({ board, task, dates = false }: { board: BoardRow | undefined; task: TaskRow; /** Only date fields (true) or only the rest (false). */ dates?: boolean }) {
+  const fields = fieldsOf(board).filter((f) => f.showOnCard && (f.type === 'date') === dates);
   if (!fields.length) return null;
   return (
     <>
@@ -134,7 +139,7 @@ function MultiPicker({ field, task, values }: { field: FieldDef; task: TaskRow; 
             const o = opts.find((x) => x.id === id);
             if (!o) return null;
             return (
-              <span key={id} className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium" style={fieldOptionStyle(o.color)}>
+              <span key={id} className="inline-flex items-center gap-0.5 rounded-[5px] px-1.5 py-px text-xs font-medium" style={fieldOptionStyle(o.color)}>
                 {o.name}
                 <X
                   size={10}

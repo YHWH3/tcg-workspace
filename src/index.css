@@ -197,6 +197,53 @@ textarea {
   animation: pulse-soft 1.6s ease-in-out infinite;
 }
 
+/* Inline formatting in block text: markers show only while editing. */
+.md-mark {
+  display: none;
+}
+[contenteditable]:focus [data-md-active] > .md-mark {
+  display: inline;
+}
+.md-mark {
+  opacity: 0.6;
+  font-weight: 400;
+}
+.md-bold {
+  font-weight: 600;
+}
+.md-code {
+  border-radius: 5px;
+  background: rgb(115 115 115 / 0.14);
+  padding: 0.1em 0.35em;
+  font-size: 0.9em;
+}
+.md-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgb(115 115 115 / 0.6);
+  text-underline-offset: 3px;
+}
+.md-link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Per-block tools stay out of the way until the block is pointed at or used.
+   Touch screens have no hover, so widgets keep theirs visible there. */
+.block-tools {
+  transition: opacity 0.12s;
+}
+@media (hover: hover) {
+  .group:not(:hover, :focus-within) > .block-tools:not(:has([aria-expanded='true'])),
+  .group:not(:hover, :focus-within) .widget-tools:not(:has([aria-expanded='true'])) {
+    opacity: 0;
+  }
+}
+@media (hover: none) {
+  .group:not(:focus-within) > .block-tools-text {
+    opacity: 0;
+  }
+}
+
 /* horizontal column snap on touch */
 .snap-x-cols {
   scroll-snap-type: x mandatory;

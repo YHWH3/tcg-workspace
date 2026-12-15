@@ -168,7 +168,7 @@ export function UsersSection() {
               <Plus size={14} /> New invite code
             </Button>
             <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-              <UserPlus size={14} /> Create user
+              <UserPlus size={14} /> Add person
             </Button>
           </>
         }
@@ -241,6 +241,7 @@ export function UsersSection() {
                         {isSelf && <StatusBadge tone="info">You</StatusBadge>}
                         <RoleBadge role={u.workspaceRole} />
                         <UserStatusBadge status={u.status} />
+                        {u.email && /@(gmail|googlemail)\.com$/i.test(u.email) && u.status === 'active' && !u.mfaEnabled && <StatusBadge tone="ok">Google sign-in</StatusBadge>}
                         {u.mfaEnabled && <StatusBadge tone="ok">MFA</StatusBadge>}
                         {u.mustChangePassword && <StatusBadge tone="warn">Password change required</StatusBadge>}
                       </div>
@@ -352,6 +353,11 @@ export function UsersSection() {
           onCreated={(res) => {
             setCreateOpen(false);
             setCopiedTemp(false);
+            if (res.temporaryPassword === null) {
+              toast(`${res.user.name} can now sign in with Google using ${res.user.email}`);
+              void load();
+              return;
+            }
             setTempCreds({
               username: res.user.username,
               temporaryPassword: res.temporaryPassword,
@@ -515,8 +521,15 @@ function CreateUserDialog({
   const [workspaceRole, setWorkspaceRole] = useState<WorkspaceCanonicalRole>('member');
   const [requirePasswordChange, setRequirePasswordChange] = useState(true);
   const [ttlHours, setTtlHours] = useState(24);
+  const [signIn, setSignIn] = useState<'google' | 'password'>('google');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const google = signIn === 'google';
+  // Suggest a username from the email until one is typed.
+  const [usernameTouched, setUsernameTouched] = useState(false);
+  const suggested = email.trim().toLowerCase().split('@')[0].replace(/[^a-z0-9_.-]/g, '').slice(0, 32);
+  const effectiveUsername = usernameTouched ? username : username || suggested;
+  const notGoogleMail = google && /@/.test(email) && !/@(gmail|googlemail)\.com\s*$/i.test(email);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -525,12 +538,13 @@ function CreateUserDialog({
     try {
       const res = await runProtected(() =>
         adminApi.createUser({
-          username: username.trim().toLowerCase(),
+          username: effectiveUsername.trim().toLowerCase(),
           name: name.trim(),
           email: email.trim() || null,
           workspaceRole,
           requirePasswordChange,
           tempPasswordTtlHours: ttlHours,
+          signIn,
         }),
       );
       if (res) onCreated(res);
@@ -542,16 +556,46 @@ function CreateUserDialog({
   };
 
   return (
-    <Dialog title="Create user account" onClose={onClose}>
+    <Dialog title="Add a person" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
+        <fieldset className="grid grid-cols-2 gap-2" aria-label="How they sign in">
+          {([['google', 'Google', 'Recommended. No password to share.'], ['password', 'Password', 'You hand over a temporary password.']] as const).map(([value, label, hint]) => (
+            <label
+              key={value}
+              className={`flex min-h-11 cursor-pointer flex-col gap-0.5 rounded-lg border p-2.5 text-xs transition-colors ${signIn === value ? 'border-neutral-900 bg-neutral-50 dark:border-white dark:bg-neutral-800' : 'border-neutral-200 dark:border-neutral-700'}`}
+            >
+              <span className="flex items-center gap-2 text-sm font-medium text-neutral-900 dark:text-white">
+                <input type="radio" name="sign-in" value={value} checked={signIn === value} onChange={() => setSignIn(value)} />
+                {label}
+              </span>
+              <span className="text-neutral-500 dark:text-neutral-400">{hint}</span>
+            </label>
+          ))}
+        </fieldset>
         <Field label="Full name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Asha Menon" required autoFocus />
         </Field>
-        <Field label="Username" hint="2–32 lowercase letters, digits, underscores, or hyphens.">
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="asha" required />
+        <Field
+          label={google ? 'Google email' : 'Email (optional)'}
+          hint={google ? 'They press “Continue with Google” and choose this account. Only this address can sign in as them.' : 'Adding an email also lets them use Google sign-in later.'}
+        >
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="asha@gmail.com" required={google} autoComplete="off" />
         </Field>
-        <Field label="Email (optional)">
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="asha@thecommonground.living" />
+        {notGoogleMail && (
+          <p role="note" className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+            This is not a Gmail address. It works only if it is a Google Workspace account. If unsure, use their Gmail.
+          </p>
+        )}
+        <Field label="Username" hint="Shown as @name in the workspace. 3–32 lowercase letters, digits, dots, underscores or hyphens.">
+          <Input
+            value={effectiveUsername}
+            onChange={(e) => {
+              setUsernameTouched(true);
+              setUsername(e.target.value);
+            }}
+            placeholder="asha"
+            required
+          />
         </Field>
         <Field label="Workspace role" hint="Administrators do not automatically receive finance or restricted CRM capabilities.">
           <select
@@ -565,7 +609,7 @@ function CreateUserDialog({
             <option value="guest">Guest</option>
           </select>
         </Field>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-xs dark:border-neutral-800">
+        {!google && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-xs dark:border-neutral-800">
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -585,14 +629,14 @@ function CreateUserDialog({
               className="w-16 rounded border border-neutral-200 px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
             />
           </label>
-        </div>
-        {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+        </div>}
+        {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" size="sm" disabled={busy}>
-            {busy ? 'Creating…' : 'Create & generate password'}
+            {busy ? 'Adding…' : google ? 'Add and allow Google sign-in' : 'Add & generate password'}
           </Button>
         </div>
       </form>
@@ -647,8 +691,8 @@ function EditUserDialog({
         <Field label="Full name">
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
-        <Field label="Email">
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field label="Email (also their Google sign-in)" hint="Only this Google account can sign in as them: a Gmail address, or a Google Workspace one. Changing it asks for your password.">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@gmail.com" />
         </Field>
         <Field label="Workspace role">
           <select

@@ -12,7 +12,7 @@
 
 | Service | Cloudflare Account | Live URL | Active Version ID | Git Commit | Cron Triggers |
 |---|---|---|---|---|---|
-| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `3781c178-aa30-43bc-911e-c93e57248dc4` at 100% on 12 December 2026. Previous version `4a26f441-96bf-4254-b67d-09e97b918817`, pre-release version `5c7ffb08-8a92-48ac-9a44-ec2ac939607f`. Preserve production variables on every deployment. | `YHWH3/tcg-workspace` main @ `de1397f` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
+| **Workspace, CRM & Admin Center (`workspace`)** | `2790614780a00e88176289295e27a3a0` (`paulsameasow@gmail.com`) | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` Admin Center) | `79b9f4ce-48e8-438c-b736-9e6e45d07567` (Admin Center approves Google sign-in by email, source `590d80a`) at 100% on 15 December 2026. Previous: `8f73cbd2-8092-469a-a714-61d689b03a9d` (page and task presentation, calendar header, source `a4d9758`), before that `1f776ec5-7580-4af4-8819-a93a194b99c8` (page presentation, source `e6c3010`), before that `a827f92f-578b-4f89-8b2d-be14cbebdf5a` (connector adds save directly, plain approval screen, source `974734b`), before that `253956c6-5974-435c-b30a-046751b28819` (connector `create_records` batching, source `8d19516`), before that `6b73c162-8b74-423b-be4c-21dcfca1baa4` (Google sign-in, source `8bb43e1`). Previous version `3781c178-aa30-43bc-911e-c93e57248dc4`, before that `4a26f441-96bf-4254-b67d-09e97b918817`, pre-release version `5c7ffb08-8a92-48ac-9a44-ec2ac939607f`. Preserve production variables on every deployment. | `YHWH3/tcg-workspace` main @ `de1397f` | `*/15 * * * *` (Zoho Mail sync + CRM maintenance) |
 | **Rebirth Bookings (`tcg-booking-live`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://bookings.thecommonground.living` | `fb56132a-b83d-43e7-a5da-9c7253aad288` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (payment, untouched) · `1-59/2 * * * *` (Workspace sync) |
 | **Website Form Relay & Patrons (`tcg-form-relay`)** | `fb7a0c9c2a3a9e4eebb2bfc2b0707545` (The Common Ground) | `https://tcg-form-relay.thecommongroundindia.workers.dev` | `703ba52b-8416-4f9c-acd9-c66a13e182b8` | `YHWH3/the-common-ground` (`65d3d99`) | `* * * * *` (durable delivery retry sweep) |
 
@@ -27,9 +27,9 @@
 ### Production Environment Configuration (`workspace`)
 
 - **Non-secret production vars (injected only via temporary deploy config, never committed to `wrangler.jsonc`):**
-  `FILE_STORAGE=d1`, `FILE_QUOTA_MB=450`, `CRM_ENABLED=true`, `EXT_BOOKINGS_ENABLED=true`, `WEBSITE_INGEST_ENABLED=true`, `WEBSITE_PATRON_PAYMENT_ENVIRONMENT=live`, `CRM_MERCHANT_EVIDENCE_MODE=live`, `CRM_MERCHANT_EVIDENCE_FROM=2026-11-26`, `CRM_MERCHANT_WEBHOOK_ACCOUNT_ID=acc_U5IAPwIw2cJdKE`, `CRM_ZOHO_MAIL_ENABLED=true`, `AI_PROVIDER=none`.
+  `FILE_STORAGE=d1`, `FILE_QUOTA_MB=450`, `CRM_ENABLED=true`, `EXT_BOOKINGS_ENABLED=true`, `WEBSITE_INGEST_ENABLED=true`, `WEBSITE_PATRON_PAYMENT_ENVIRONMENT=live`, `CRM_MERCHANT_EVIDENCE_MODE=live`, `CRM_MERCHANT_EVIDENCE_FROM=2026-11-26`, `CRM_MERCHANT_WEBHOOK_ACCOUNT_ID=acc_U5IAPwIw2cJdKE`, `CRM_ZOHO_MAIL_ENABLED=true`, `AI_PROVIDER=none`, `GOOGLE_CLIENT_ID` (public client id, Google Cloud project `tcg-workspace-517708`).
 - **Bound Worker secrets (names only — never stored in Git, D1, or logs):**
-  `CRM_MERCHANT_WEBHOOK_SECRET`, `CRM_ZOHO_MAIL_OAUTH`, `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN`, `WEBSITE_INGEST_SECRET`.
+  `CRM_MERCHANT_WEBHOOK_SECRET`, `CRM_ZOHO_MAIL_OAUTH`, `EXT_BOOKINGS_REBIRTH_LIVE_TOKEN`, `WEBSITE_INGEST_SECRET`, `GOOGLE_SIGNIN_ACCOUNTS`.
 - **Intentionally absent / disabled:**
   `CRM_PAYMENT_TRANSPORT` (unset — native live payment creation OFF under O-32), `CRM_MERCHANT_EVIDENCE_KEYS` (unset — Basic Live Mode Razorpay API keys refused by design), `GATHERING_CHECKOUT=off` on `tcg-form-relay` (Patron checkout OFF).
 
@@ -76,6 +76,12 @@ Check these live surfaces in the CRM UI (or D1 read-only queries) during routine
     ```bash
     security find-generic-password -a commongroundadmin -s workspace.teqlume-platform-ui.workers.dev -w
     ```
+- **Google sign-in:** `worker/googleAuth.ts` + `worker/googleAccess.ts`. A Google address can sign in only when exactly one active account carries it: the email set in Admin Center → Users (or confirmed by the person with a code), or the legacy `GOOGLE_SIGNIN_ACCOUNTS` secret (`email=username`, optional, kept so existing sign-ins keep working). Gmail dots are ignored. It never creates users, so the seven-seat limit still applies where accounts are added. No Google client secret is used.
+  - **Add a person:** Admin Center → Users → **Add person** → **Google** → their Google email. No password is issued. While the Google app is in Testing, also add the address under Google Auth Platform → Audience → Test users (or publish the app).
+  - **Existing person:** Edit → set their email (asks for your password). If they were given a temporary password, their first Google sign-in retires it.
+  - **Remove access:** clear the email, suspend or remove the account. Clearing the email stops new Google sign-ins; suspend or revoke sessions to end current ones.
+  - Anyone else sees: "This Google account isn't approved for this workspace yet…". Gmail or Google Workspace addresses only; one address belongs to one person (409 otherwise).
+  - Accounts with two-factor enabled must use their password and code. Sensitive admin actions still ask for the password.
 - **Rotate password:** Sign in to Workspace → Settings → Change password (rotates PBKDF2-SHA256 hash, revokes other sessions and OAuth grants, then update Keychain entry).
 
 ### Database Backups & Point-in-Time Recovery

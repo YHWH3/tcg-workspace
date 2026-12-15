@@ -46,11 +46,11 @@ export interface TaskRow extends LocalRow {
 }
 
 export const PRIORITIES: { id: NonNullable<TaskRow['priority']>; label: string; cls: string }[] = [
-  { id: 'none', label: 'None', cls: 'text-neutral-400' },
-  { id: 'low', label: 'Low', cls: 'text-neutral-400' },
-  { id: 'medium', label: 'Medium', cls: 'text-amber-500' },
-  { id: 'high', label: 'High', cls: 'text-orange-500' },
-  { id: 'urgent', label: 'Urgent', cls: 'text-red-500' },
+  { id: 'none', label: 'None', cls: 'text-neutral-600 dark:text-neutral-400' },
+  { id: 'low', label: 'Low', cls: 'text-neutral-600 dark:text-neutral-400' },
+  { id: 'medium', label: 'Medium', cls: 'text-amber-700 dark:text-amber-400' },
+  { id: 'high', label: 'High', cls: 'text-orange-700 dark:text-orange-400' },
+  { id: 'urgent', label: 'Urgent', cls: 'text-red-600 dark:text-red-400' },
 ];
 
 /* ---------- queries ---------- */

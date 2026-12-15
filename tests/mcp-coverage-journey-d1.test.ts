@@ -27,7 +27,7 @@ vi.mock('agents/mcp/server', () => ({ createMcpHandler: vi.fn() }));
 vi.mock('../worker/events', async (original) => ({ ...(await original<typeof import('../worker/events')>()), scheduleOutbox: vi.fn() }));
 
 import { createWorkspaceServer } from '../worker/mcp';
-import { withD1Budget } from '../worker/d1budget';
+import { withD1Budget, d1BudgetRemaining } from '../worker/d1budget';
 
 let fixture: AuditFixture;
 const toMarkdown = vi.fn(async (doc: { name: string; blob: Blob }) => ({
@@ -175,12 +175,13 @@ describe('MCP coverage journey', () => {
     expect(kochi.fields.Suppliers).toEqual(['Northwind Paper']);
   });
 
-  it('routes a large import through a frozen preview and human approval', async () => {
+  it('adds a large import directly and replays the same request without duplicates', async () => {
     const records = Array.from({ length: 30 }, (_, i) => ({ title: `Imported supplier ${i + 1}`, stage: 'Prospect' }));
-    const pending = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' });
-    expect(pending.data).toMatchObject({ humanApprovalRequired: true });
-    const done = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' }, { human: true });
+    const done = await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' });
     ok(done);
+    expect(done.data.humanApprovalRequired).toBeUndefined();
+    expect(done.data.created).toHaveLength(30);
+    ok(await tool('create_records', { databaseId: suppliersDb, records, requestId: 'bulk-suppliers' }));
     const n = await fixture.db.prepare("SELECT COUNT(*) n FROM records WHERE collection='tasks' AND json_extract(data,'$.boardId')=? AND json_extract(data,'$.title') LIKE 'Imported supplier %'").bind(suppliersDb).first<{ n: number }>();
     expect(n?.n).toBe(30);
   });
@@ -285,5 +286,61 @@ describe('MCP coverage journey', () => {
     } finally {
       await fixture.db.prepare('UPDATE access_state SET enabled=0 WHERE id=1').run();
     }
+  });
+
+  it('creates 48 linked records with bodies inside one request budget and honours their stage', async () => {
+    const made = await tool('create_database', {
+      name: 'Load projects', kind: 'records', stages: [{ name: 'Idea' }, { name: 'Active' }], fields: [{ name: 'Objective', type: 'text' }],
+    });
+    ok(made);
+    const projectsDb = String(made.data.id ?? made.data.databaseId);
+    const tasksMade = await tool('create_database', {
+      name: 'Load tasks', kind: 'tasks', stages: [{ name: 'To do' }, { name: 'Doing' }],
+      fields: [{ name: 'Project', type: 'relation', target: projectsDb }],
+    });
+    ok(tasksMade);
+    const tasksDb = String(tasksMade.data.id ?? tasksMade.data.databaseId);
+
+    const projects = await tool('create_records', { databaseId: projectsDb, records: [{ title: 'Gathering', stage: 'Active' }, { title: 'Upkeep' }] });
+    ok(projects);
+    const gathering = projects.data.created[0].id as string;
+    const stageOf = async (id: string) => JSON.parse((await fixture.db.prepare('SELECT data FROM records WHERE id=?').bind(id).first<string>('data'))!).status as string;
+    const columns = JSON.parse((await fixture.db.prepare('SELECT data FROM records WHERE id=?').bind(projectsDb).first<string>('data'))!).columns as { id: string; name: string }[];
+    expect(await stageOf(gathering)).toBe(columns.find((c) => c.name === 'Active')!.id);
+    expect(await stageOf(projects.data.created[1].id)).toBe(columns[0].id);
+
+    // A real connector adds authority checks, and the request spends calls before
+    // the tool starts; a small direct save must fit in what is left.
+    await fixture.db.prepare("INSERT INTO ai_connections(id,user_id,client_id,spaces_json,created_at,expires_at) VALUES('load-connector','alice','fixture','[\"space-core\"]',1,?)").bind(Date.now() + 1_000_000).run();
+    const metered = withD1Budget(fixture.env as Env, 45), before = d1BudgetRemaining(metered.DB);
+    ok(await tool('create_records', { databaseId: tasksDb, requestId: 'load-4-direct', records: Array.from({ length: 4 }, (_, i) => ({
+      title: `Direct ${i}`, stage: 'Doing', relations: { Project: [projects.data.created[i % 2].id] }, body: 'One\n\nTwo',
+    })) }, { env: { ...metered, CONNECTOR: { id: 'load-connector', version: 1 } } }));
+    expect(before - d1BudgetRemaining(metered.DB)).toBeLessThanOrEqual(33);
+
+    // By id, by title, a title shared with a task in the same call, and one unknown.
+    const records = Array.from({ length: 48 }, (_, i) => ({
+      title: i === 0 ? 'Upkeep' : `Load task ${i}`, stage: 'Doing',
+      relations: { Project: [i % 2 ? gathering : 'Upkeep', ...(i === 3 ? ['No such project'] : [])] },
+      ...(i === 5 ? { blockedBy: ['Load task 4'] } : {}),
+      body: `Reason ${i}\n\n- [ ] One\n- [ ] Two\n- [ ] Three`,
+    }));
+    const input = { databaseId: tasksDb, records, requestId: 'load-48-linked' };
+    // New cards save straight from the chat, inside one real connector request.
+    await fixture.db.prepare("UPDATE access_state SET enabled=1 WHERE id=1").run();
+    const loadEnv = withD1Budget(fixture.env as Env, 45), loadBefore = d1BudgetRemaining(loadEnv.DB);
+    const done = await tool('create_records', input, { env: { ...loadEnv, CONNECTOR: { id: 'load-connector', version: 1 } } });
+    await fixture.db.prepare("UPDATE access_state SET enabled=0 WHERE id=1").run();
+    ok(done);
+    expect(done.data.humanApprovalRequired).toBeUndefined();
+    expect(done.data.created).toHaveLength(48);
+    const spent = loadBefore - d1BudgetRemaining(loadEnv.DB);
+    expect(spent, `spent ${spent}`).toBeLessThanOrEqual(35);
+    const links = (await fixture.db.prepare("SELECT json_extract(data,'$.kind') kind, json_extract(data,'$.toId') toId FROM records WHERE collection='links' AND (json_extract(data,'$.toId') IN (?,?) OR json_extract(data,'$.kind')='blocks')")
+      .bind(gathering, projects.data.created[1].id).all<{ kind: string; toId: string }>()).results;
+    expect(links.filter((l) => l.toId === gathering)).toHaveLength(26);
+    expect(links.filter((l) => l.toId === projects.data.created[1].id)).toHaveLength(26);
+    expect(links.filter((l) => l.kind === 'blocks')).toHaveLength(1);
+    await fixture.db.prepare("DELETE FROM ai_connections WHERE id='load-connector'").run();
   });
 });

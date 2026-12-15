@@ -160,6 +160,12 @@ export async function signIn(input: { username: string; password: string; totpCo
   await finishLogin(res.token, res.user);
 }
 
+/** Finish a Google redirect: the session is waiting in a one-minute HttpOnly cookie. */
+export async function finishGoogleSignIn() {
+  const res = await api<{ token: string; user: PublicUser }>('/api/auth/google/session', { method: 'POST' });
+  await finishLogin(res.token, res.user);
+}
+
 export async function signOut() {
   const token = getToken(), uid = localStorage.getItem('ws_uid');
   await clearDevicePush(token).catch(()=>console.warn('Device push cleanup could not finish'));

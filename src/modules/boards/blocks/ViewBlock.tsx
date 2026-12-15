@@ -35,12 +35,12 @@ function renderBlockView(board: BoardRow, view: ViewRow, records: TaskRow[]) {
   if (type === 'board') {
     const groupBy = view.config?.groupBy;
     if (!groupBy || groupBy === 'status') {
-      if (!cols.length) return <ListView board={board} view={{ ...view, type: 'list' }} records={records} />;
-      return <Board board={board} tasks={records} />;
+      if (!cols.length) return <ListView embedded board={board} view={{ ...view, type: 'list' }} records={records} />;
+      return <Board embedded board={board} tasks={records} />;
     }
-    return <GroupBoard board={board} view={view} records={records} />;
+    return <GroupBoard embedded board={board} view={view} records={records} />;
   }
-  if (type === 'list') return <ListView board={board} view={view} records={records} />;
+  if (type === 'list') return <ListView embedded board={board} view={view} records={records} />;
   if (type === 'feed') return <FeedView key={view.id} board={board} view={view} records={records} />;
   if (type === 'gallery') return <GalleryView board={board} view={view} records={records} />;
   if (type === 'calendar') return <CalendarView board={board} view={view} records={records} />;
@@ -80,7 +80,7 @@ function ViewBlockInner({ block }: { block: LocalRow }) {
   const rows = applyView(baseRows, view.config, ctx).rows;
   const sliced = limit ? rows.slice(0, limit) : rows;
 
-  return <div className="dashboard-view -mx-1">
+  return <div className="dashboard-view">
     {view.type === 'chart'
       ? <ChartView board={board} view={view} records={sliced} context={ctx} />
       : view.type === 'dashboard'
@@ -99,6 +99,7 @@ function ViewBlock({ block }: MediaBlockProps) {
       block={block}
       icon={LayoutGrid}
       label="View"
+      frame="plain"
       config={
         <>
           <HeadingField value={str(block.heading)} onChange={(v) => saveBlockCfg(block, { heading: v ?? null })} />

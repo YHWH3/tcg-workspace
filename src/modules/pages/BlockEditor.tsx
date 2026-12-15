@@ -81,7 +81,7 @@ interface FocusReq {
   pos: number;
 }
 
-export function BlockEditor({ pageId }: { pageId: string }) {
+export function BlockEditor({ pageId, compact }: { pageId: string; /** Inside a panel: no tall empty area below. */ compact?: boolean }) {
   const raw = useLiveQuery(() => db.blocks.where('pageId').equals(pageId).toArray(), [pageId], []);
   const blocks = useMemo(() => ((raw ?? []) as BlockRow[]).filter((b) => !b.deleted).sort(byOrder), [raw]);
   const refs = useRef(new Map<string, RichHandle>());
@@ -230,37 +230,7 @@ export function BlockEditor({ pageId }: { pageId: string }) {
     }
   };
 
-  return (
-    <div
-      className="min-h-40 pb-24"
-      onClick={(e) => {
-        // Click in the empty area below the blocks → focus/create last block.
-        if (e.target === e.currentTarget) void focusLastOrCreate();
-      }}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
-      onDrop={(e) => {
-        if (e.dataTransfer.files.length) {
-          e.preventDefault();
-          e.stopPropagation();
-          void insertFiles(blocks.length - 1, e.dataTransfer.files);
-        }
-      }}
-    >
-      {blocks.length === 0 && (
-        <button
-          className="block w-full cursor-text rounded-md px-1 py-0.5 text-left text-[15px] leading-7 text-neutral-600 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-900/50"
-          onClick={() => void focusLastOrCreate()}
-          data-placeholder-block
-        >
-          Type &apos;/&apos; for commands
-        </button>
-      )}
-      {blocks.map((block, i) => {
+  const renderBlock = (block: BlockRow, i: number) => {
         let number = 0;
         if (block.type === 'numbered') {
           for (let k = i; k >= 0; k--) {
@@ -319,7 +289,55 @@ export function BlockEditor({ pageId }: { pageId: string }) {
             onToggleChecked={(checked) => void mutate('blocks', block.id, { checked })}
           />
         );
-      })}
+      };
+
+  // Numbers placed one after another read as one row, not a stack of wide cards.
+  const runs: { block: BlockRow; i: number }[][] = [];
+  blocks.forEach((block, i) => {
+    const prev = runs[runs.length - 1];
+    if (block.type === 'metric' && prev?.[0].block.type === 'metric') prev.push({ block, i });
+    else runs.push([{ block, i }]);
+  });
+
+  return (
+    <div
+      className={compact ? 'min-h-12 pb-4' : 'min-h-40 pb-24'}
+      onClick={(e) => {
+        // Click in the empty area below the blocks → focus/create last block.
+        if (e.target === e.currentTarget) void focusLastOrCreate();
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          void insertFiles(blocks.length - 1, e.dataTransfer.files);
+        }
+      }}
+    >
+      {blocks.length === 0 && (
+        <button
+          className="block w-full cursor-text rounded-md px-1 py-0.5 text-left text-[15px] leading-7 text-neutral-600 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-900/50"
+          onClick={() => void focusLastOrCreate()}
+          data-placeholder-block
+        >
+          Type &apos;/&apos; for commands
+        </button>
+      )}
+      {runs.map((run) =>
+        run.length > 1 ? (
+          <div key={`row-${run[0].block.id}`} className="my-2 grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-2" data-metric-row>
+            {run.map(({ block, i }) => renderBlock(block, i))}
+          </div>
+        ) : (
+          renderBlock(run[0].block, run[0].i)
+        ),
+      )}
     </div>
   );
 }
@@ -440,7 +458,7 @@ function BlockItem(props: BlockItemProps) {
     const dashboard=DASHBOARD_BLOCK_TYPES.has(type);
     return (
       <div
-        className={cn('group relative flex items-start gap-0.5 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-blue-300', props.dragOver && 'border-t-2 border-blue-400')}
+        className={cn('group relative flex items-start gap-0.5 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-blue-300', dashboard && type !== 'metric' && 'my-3', props.dragOver && 'border-t-2 border-blue-400')}
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
@@ -461,9 +479,17 @@ function BlockItem(props: BlockItemProps) {
         <Handle {...props} />
         <div className="relative min-w-0 flex-1">
           <Media block={block} onNewBelow={props.onNewBelow} onDelete={props.onDelete} />
-          <Slot modules={modules} kind="commentBadge" props={{ targetType: 'block', targetId: block.id, overlay: !dashboard, alwaysVisible:dashboard }} />
+          {!dashboard && <Slot modules={modules} kind="commentBadge" props={{ targetType: 'block', targetId: block.id, overlay: true }} />}
         </div>
-        <BlockMenu {...props} />
+        {dashboard ? (
+          // Sits beside the widget's own settings button (see DashBlock).
+          <span className="absolute top-2 right-2 z-10 flex items-center">
+            <Slot modules={modules} kind="commentBadge" props={{ targetType: 'block', targetId: block.id, widget: true }} />
+            <BlockMenu {...props} widget />
+          </span>
+        ) : (
+          <BlockMenu {...props} />
+        )}
       </div>
     );
   }
@@ -471,7 +497,7 @@ function BlockItem(props: BlockItemProps) {
   return (
     <div
       data-block-id={block.id}
-      className={cn('group relative flex items-start gap-0.5 rounded-md', props.dragOver && 'border-t-2 border-blue-400')}
+      className={cn('group relative flex items-start gap-0.5 rounded-md py-0.5', props.dragOver && 'border-t-2 border-blue-400')}
       onDragOver={(e) => {
         e.preventDefault();
         props.onDragOver();
@@ -479,12 +505,12 @@ function BlockItem(props: BlockItemProps) {
       onDrop={props.onDrop}
     >
       <Handle {...props} />
-      {type === 'bullet' && <span className="mt-[13px] w-5 shrink-0 text-center text-neutral-400 select-none">•</span>}
-      {type === 'numbered' && <span className="mt-[7px] w-5 shrink-0 text-right text-[15px] text-neutral-400 select-none">{props.number}.</span>}
+      {type === 'bullet' && <span className="w-5 shrink-0 text-center leading-7 text-neutral-400 select-none">•</span>}
+      {type === 'numbered' && <span className="w-5 shrink-0 text-right text-[15px] leading-7 text-neutral-400 select-none">{props.number}.</span>}
       {type === 'todo' && (
         <button
           className={cn(
-            'mt-[9px] mr-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border transition-colors',
+            'mt-[5px] mr-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border transition-colors',
             block.checked ? 'border-blue-500 bg-blue-500 text-white' : 'border-neutral-300 hover:border-neutral-400 dark:border-neutral-600',
           )}
           style={{ width: 18, height: 18 }}
@@ -502,6 +528,7 @@ function BlockItem(props: BlockItemProps) {
         <RichInput
           ref={setRef}
           value={val}
+          plain={type === 'code'}
           data-block
           placeholder={type === 'p' ? (focused || props.onlyBlock ? "Type '/' for commands" : undefined) : BLOCK_TYPES.find((t) => t.id === type)?.label}
           className={cn(
@@ -580,7 +607,7 @@ function Handle({ onDragStart }: BlockItemProps) {
     <span
       draggable
       onDragStart={onDragStart}
-      className="mt-1.5 hidden h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded text-neutral-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-neutral-100 hover:text-neutral-500 sm:flex dark:text-neutral-600 dark:hover:bg-neutral-800"
+      className="absolute top-1.5 -left-4 hidden h-5 w-4 cursor-grab items-center justify-center rounded text-neutral-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-neutral-100 hover:text-neutral-500 sm:flex dark:text-neutral-600 dark:hover:bg-neutral-800"
       title="Drag to reorder"
     >
       <GripVertical size={14} />
@@ -588,9 +615,9 @@ function Handle({ onDragStart }: BlockItemProps) {
   );
 }
 
-function BlockMenu(props: BlockItemProps) {
+function BlockMenu({ widget, ...props }: BlockItemProps & { widget?: boolean }) {
   return (
-    <span className="mt-0.5">
+    <span className={widget ? 'widget-tools' : cn('block-tools -my-0.5 shrink-0', !blockRenderer(props.block.type ?? 'p') && 'block-tools-text')}>
       <Popover
         align="right"
         trigger={

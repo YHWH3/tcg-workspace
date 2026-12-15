@@ -74,11 +74,13 @@ export const adminApi = {
     workspaceRole: WorkspaceCanonicalRole;
     requirePasswordChange?: boolean;
     tempPasswordTtlHours?: number;
+    signIn?: 'google' | 'password';
   }) =>
     api<{
       ok: true;
       user: AdminUserSummary;
-      temporaryPassword: string;
+      /** Null for Google-only accounts: there is no password to hand over. */
+      temporaryPassword: string | null;
       tempPasswordExpiresAt: number | null;
       mustChangePassword: boolean;
     }>('/api/admin-center/users', { method: 'POST', body: input }),

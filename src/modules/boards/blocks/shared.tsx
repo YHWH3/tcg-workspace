@@ -49,6 +49,7 @@ export function DashBlock({
   icon: Icon,
   label,
   config,
+  frame = 'card',
   children,
 }: {
   block: LocalRow;
@@ -57,16 +58,27 @@ export function DashBlock({
   label: string;
   /** Configure-popover form contents (Selects/Inputs per type). */
   config: ReactNode;
+  /** `plain`: the content brings its own edges. `tile`: one compact figure. */
+  frame?: 'card' | 'plain' | 'tile';
   children: (compact: boolean) => ReactNode;
 }) {
   const { ref, compact } = useContainerWidth<HTMLDivElement>();
   const heading = str(block.heading);
   return (
-    <div ref={ref} className="rounded-xl border border-neutral-200/80 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900/40">
-      <div className="flex items-center gap-1.5">
-        <Icon size={13} className="shrink-0 text-neutral-300 dark:text-neutral-600" aria-hidden />
-        {heading && <h3 className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight">{heading}</h3>}
+    <div
+      ref={ref}
+      className={cn(
+        'relative',
+        frame === 'card' && 'rounded-xl border border-neutral-200/80 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900/40',
+        frame === 'tile' && 'h-full rounded-xl bg-neutral-100/70 p-3 dark:bg-neutral-900',
+      )}
+    >
+      {/* Right padding leaves room for the block's comment and menu buttons. */}
+      <div className={cn('flex min-h-8 items-center gap-1.5 pr-16', frame === 'plain' && 'mb-1 pt-2', frame === 'tile' && !heading && 'absolute top-2 right-2 z-10')}>
+        {frame === 'card' && <Icon size={13} className="shrink-0 text-neutral-300 dark:text-neutral-600" aria-hidden />}
+        {heading && <h3 className={cn('min-w-0 flex-1 break-words font-semibold tracking-tight', frame === 'plain' ? 'text-lg' : 'text-sm')}>{heading}</h3>}
         {!heading && <span className="flex-1" />}
+        <span className="widget-tools">
         <Popover
           adaptive
           align="right"
@@ -78,6 +90,7 @@ export function DashBlock({
         >
           {() => <div className="flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-2.5 p-3 text-xs">{config}</div>}
         </Popover>
+        </span>
       </div>
       {children(compact)}
     </div>

@@ -482,11 +482,11 @@ export function AdaptiveDialog({ children, onClose, title, guard, fullHeight = f
   );
 }
 
-export function Sheet({ children, onClose, side = 'right', label, guard }: { children: ReactNode; onClose: () => void; side?: 'right' | 'left' | 'bottom' | 'full'; label?: string; guard?: () => boolean }) {
+export function Sheet({ children, onClose, side = 'right', wide, label, guard }: { children: ReactNode; onClose: () => void; side?: 'right' | 'left' | 'bottom' | 'full'; /** Right side only: room to read and write, not just settings. */ wide?: boolean; label?: string; guard?: () => boolean }) {
   const anim = side === 'right' ? 'anim-slide-right' : side === 'left' ? 'anim-slide-left' : 'anim-slide-bottom';
   const pos =
     side === 'right'
-      ? 'ml-auto h-full w-full sm:w-[420px] sm:max-w-[92vw] border-l pr-safe'
+      ? cn('ml-auto h-full w-full sm:max-w-[92vw] border-l pr-safe', wide ? 'sm:w-[640px]' : 'sm:w-[420px]')
       : side === 'left'
         ? 'mr-auto h-full w-[280px] max-w-[85vw] border-r pl-safe'
         : side === 'full'

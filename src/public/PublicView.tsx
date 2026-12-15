@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Spinner } from '../core/ui';
 import { cn } from '../core/utils';
+import { parseInline, type InlinePart } from '../core/inlineFormat';
 
 interface PubNode {
   id: string;
@@ -35,44 +36,40 @@ interface PubTask {
   coverFileId?: string | null;
 }
 
-const MENTION_RE = /@\[(page|user):([A-Za-z0-9_-]+)\]/g;
-
 function fileUrl(token: string, fileId: string | null | undefined): string {
   return `/api/public/${token}/files/${fileId}`;
 }
 
-/** Render block text with mention chips resolved (links only inside the tree). */
+/** Render formatted block text with mention chips resolved (links only inside the tree). */
 function RichText({ text, mentions, token }: { text: string; mentions: PubMention[]; token: string }) {
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  let i = 0;
   const byToken = new Map(mentions.map((m) => [`@[${m.kind}:${m.id}]`, m]));
-  for (const m of text.matchAll(MENTION_RE)) {
-    out.push(text.slice(last, m.index));
-    const men = byToken.get(m[0]);
-    const label = men?.label ?? 'mention';
-    if (men?.kind === 'page' && men.inTree) {
-      out.push(
+  const draw = (parts: InlinePart[]): React.ReactNode[] =>
+    parts.map((p, i) => {
+      if (p.t === 'text') return p.v;
+      if (p.t === 'style') {
+        const children = draw(p.children);
+        if (p.style === 'bold') return <strong key={i} className="md-bold">{children}</strong>;
+        if (p.style === 'italic') return <em key={i}>{children}</em>;
+        if (p.style === 'code') return <code key={i} className="md-code">{children}</code>;
+        return <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" className="md-link">{children}</a>;
+      }
+      const men = byToken.get(`@[${p.kind}:${p.id}]`);
+      const label = men?.label ?? 'mention';
+      return men?.kind === 'page' && men.inTree ? (
         <Link key={i} to={`/s/${token}/${men.id}`} className="rounded bg-blue-50 px-1 py-0.5 font-medium text-blue-700 hover:underline dark:bg-blue-950 dark:text-blue-300">
           {label}
-        </Link>,
-      );
-    } else {
-      out.push(
+        </Link>
+      ) : (
         <span key={i} className={cn('rounded px-1 py-0.5 font-medium', men?.kind === 'user' ? 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300' : 'bg-neutral-100 dark:bg-neutral-800')}>
           {label}
-        </span>,
+        </span>
       );
-    }
-    last = (m.index ?? 0) + m[0].length;
-    i += 1;
-  }
-  out.push(text.slice(last));
-  return <>{out}</>;
+    });
+  return <>{draw(parseInline(text))}</>;
 }
 
 function Block({ block, token, taskBlocks }: { block: PubBlock; token: string; taskBlocks: Record<string, PubTask[]> }) {
-  const text = <RichText text={String(block.text ?? '')} mentions={block.mentions ?? []} token={token} />;
+  const text = block.type === 'code' ? String(block.text ?? '') : <RichText text={String(block.text ?? '')} mentions={block.mentions ?? []} token={token} />;
   switch (block.type) {
     case 'h1':
       return <h1 className="mt-6 mb-1 text-3xl font-bold tracking-tight">{text}</h1>;
