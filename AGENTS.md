@@ -2,6 +2,8 @@
 
 Local-first mini-Notion: Vite + React + TS client, Hono Worker API, D1, Dexie outbox + per-field LWW sync.
 
+**New session? Read `docs/HANDOFF.md` first** for the current production version, what just shipped, open items and how releases are done.
+
 ## Commands
 
 - `npm run dev` — vite dev server (client + Worker + local D1 via @cloudflare/vite-plugin) on http://localhost:5173
