@@ -1,4 +1,4 @@
-# Handoff — current state (16 Dec 2026)
+# Handoff — current state (19 Dec 2026)
 
 Read this first when picking up the Workspace in a new agent session (Codex,
 Claude Code or anything else). `AGENTS.md` stays the rulebook; this page is
@@ -10,12 +10,20 @@ email addresses, phone numbers, plans, credentials or other personal data.
 | What | Value |
 |---|---|
 | App | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` = Admin Center) |
-| Worker | `workspace`, active version `79b9f4ce-48e8-438c-b736-9e6e45d07567` |
-| Source | `main` (merge `ce49e98`, PR #27); `main` = production |
+| Worker | `workspace`, active version `8a613799-37f2-4af6-ad69-f91433ccd6bf` |
+| Source | Workspace source `a3c498d` · Rebirth booking service `638dc84` |
 | Runbook | `docs/releases/production-operational-runbook.md` (line 15 = active version) |
 
-`main` and production matched on 16 Dec 2026. If they ever differ, find out
+`main` and production matched on 19 Dec 2026. If they ever differ, find out
 why before deploying: a deploy built from a stale `main` silently reverts work.
+
+## Rebirth update · 19 Dec 2026
+
+The identity review count excludes expired and cancelled bookings. Financial
+and quarantine warnings still apply. In the CRM, open a booking and check
+Participants for the ticket type. Staff can now specify `own_tent` for a
+manual booking or an added guest. Amounts alone never select a ticket type.
+The sync uses the existing contract and preserves the original currency.
 
 ## What the last stretch of work delivered (all live)
 
