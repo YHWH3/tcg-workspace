@@ -52,10 +52,10 @@ const bookings = [
     external_id: 'RG-UXP5A001', kind: 'shared_ground', event: 'rebirth-2026-27', status: 'confirmed', overdue: false, currency: 'USD', exponent: 2,
     plan: 'advance', method: 'online', catalogue_version: 'ux-fixture', lead: { name: 'Lena Fictional', email: 'lena.p5a@commons-demo.example.org' },
     attendees: [
-      { id: 'RG-UXP5A001-P1', position: 1, name: 'Lena Fictional', rate: 'high', rate_label: 'Solidarity Ticket', amount_minor: 20500, status: 'active' },
-      { id: 'RG-UXP5A001-P2', position: 2, name: 'Jo Fictional', rate: 'low', rate_label: 'Shared Ground', amount_minor: 9000, status: 'active' },
+      { id: 'RG-UXP5A001-P1', position: 1, name: 'Lena Fictional', rate: 'high', rate_label: 'Participation Fee', amount_minor: 18500, status: 'active' },
+      { id: 'RG-UXP5A001-P2', position: 2, name: 'Jo Fictional', rate: 'low', rate_label: 'Pitch your own tent', amount_minor: 6400, status: 'active' },
     ],
-    money: { amounts: amounts(29500, 14750, 14750), payments: [{ ref: 'pay_UXP5A001', kind: 'online', amount_minor: 14750, currency: 'USD', captured_at: T0, fee_inr_paise: 26000, tax_inr_paise: 4680, base_inr_paise: 1230000 }], refunds: [], transfers: [] },
+    money: { amounts: amounts(24900, 12400, 12500), payments: [{ ref: 'pay_UXP5A001', kind: 'online', amount_minor: 12400, currency: 'USD', captured_at: T0, fee_inr_paise: 26000, tax_inr_paise: 4680, base_inr_paise: 1230000 }], refunds: [], transfers: [] },
     exceptions: [], created_at: T0, confirmed_at: T0,
   },
   {
@@ -147,6 +147,9 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Participants' })).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByText('Jo Fictional')).toBeVisible();
+  await expect(dialog.getByText(/Pitch your own tent/)).toBeVisible();
+  await expect(dialog.getByText(/64\.00/).first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath('tent-participants.png') });
   await expect(dialog.getByRole('link', { name: /open in Rebirth admin/ })).toHaveAttribute('href', 'https://bookings.thecommonground.living/admin/booking/RG-UXP5A001');
   await dialog.getByLabel('Arrival').selectOption('expected');
   await dialog.getByLabel('Team note').fill('Meet at the gate on arrival');
@@ -185,6 +188,10 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(page.getByRole('heading', { name: /Registrations · managed in Rebirth/ })).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('heading', { name: 'Team follow-ups' })).toBeVisible();
   // P5A-R: the panel says how fresh the source is and why its figures are partial (an untracked legacy balance).
+  const guidance = page.getByText(/ticket under Participants/);
+  await expect(guidance).toBeVisible();
+  await guidance.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('event-registrations.png') });
   await expect(page.getByTestId('ext-event-freshness')).toContainText(/Last update from the source/);
   await expect(page.getByTestId('ext-event-coverage')).toContainText('Some balances are not tracked by the source');
   await expect(page.getByText(/Collection paused in Rebirth/).filter({ visible: true }).first()).toBeVisible();

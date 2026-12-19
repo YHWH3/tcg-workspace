@@ -125,7 +125,10 @@ try {
     group = await createHold(env, {
       version: CATALOGUE.version, currency: 'USD', plan: 'advance', terms: true,
       lead: { name: 'Lena Fictional', email: 'lena@example.com', phone: '+1 202 555 0100' },
-      attendees: [{ name: 'Lena Fictional', rate: 'high' }, { name: 'Jo Fictional', rate: 'low' }, { name: 'Kid', rate: 'low', age: 'child' }],
+      attendees: [
+        { name: 'Lena Fictional', rate: 'high' }, { name: 'Jo Fictional', rate: 'low' },
+        { name: 'Guest', rate: 'own_tent' }, { name: 'Kid', rate: 'own_tent', age: 'child' },
+      ],
     }, { now: T0 });
     const v = await bookingView(env.PATRON_DB, group.id);
     await handleSharedGroundEvent(env, pay(v.requests[0].provider_link_id), T0 + 1000);
@@ -140,7 +143,14 @@ try {
     assert.equal(list.bookings.length, 4);
     const byId = Object.fromEntries(list.bookings.map((b) => [b.externalId, b]));
     assert.equal(byId[group.id].status, 'confirmed');
-    assert.equal(byId[group.id].places, 3);
+    assert.equal(byId[group.id].places, 4);
+    const detail = await read(`/read/external-booking/rebirth-booking/test/${group.id}`);
+    assert.deepEqual(detail.attendees.map((a) => [a.rate, a.rateLabel, a.amountMinor]), [
+      ['high', 'Participation Fee', 18500], ['low', 'Accessible rate', 8100],
+      ['low', 'Pitch your own tent', 6400], ['low', 'Pitch your own tent', 3200],
+    ]);
+    const { agreedMinor, capturedMinor, owedMinor } = detail.booking.money;
+    assert.deepEqual([agreedMinor, capturedMinor, owedMinor], [36200, 18100, 18100]);
     assert.equal(byId[group.id].money.amountsAvailable, true);
     assert.equal(byId['hosted:pay_HOSTADV'].money.balanceState, 'untracked');
     // Released rule (website a388245): a refund alone never releases a legacy place; owed becomes untracked.
@@ -159,15 +169,27 @@ try {
     await sync(); // no bump from a direct insert: the drift pass notices
     const b = (await read('/read/external-booking/rebirth-booking/test/hosted:pay_HOSTFULL')).booking;
     assert.equal(b.status, 'cancelled');
+    assert.ok(!b.indicators.includes('identity_review'));
     assert.equal(b.money.refundedMinor, 750000);
   });
 
   await test('balance payment advances the source revision and reaches Workspace', async () => {
     const v = await bookingView(env.PATRON_DB, group.id);
+    const advance = sender.prepare('SELECT revision, payload FROM booking_sync_outbox WHERE booking_id = ?').get(group.id);
     const balance = v.requests.find((r) => r.kind === 'balance');
-    await handleSharedGroundEvent(env, pay(balance.provider_link_id), T0 + 2000);
+    const capture = pay(balance.provider_link_id);
+    await handleSharedGroundEvent(env, capture, T0 + 2000);
+    await handleSharedGroundEvent(env, capture, T0 + 2001);
     await sync();
+    // A delayed retry of the advance must not reopen the paid balance.
+    const replay = await realFetch(workspaceUrl, {
+      method: 'PUT', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json',
+        'Idempotency-Key': `${group.id}:${advance.revision}` },
+      body: advance.payload, signal: AbortSignal.timeout(8000),
+    });
+    assert.equal((await replay.json()).outcome, 'duplicate');
     const detail = await read(`/read/external-booking/rebirth-booking/test/${group.id}`);
+    assert.equal(detail.booking.money.capturedMinor, 36200);
     assert.equal(detail.booking.money.owedMinor, 0);
     assert.equal(detail.payments.length, 2);
     assert.ok(detail.payments.every((p) => p.settledInrPaise === null));
@@ -184,11 +206,15 @@ try {
 
   await test('an unexplained Dashboard refund pauses collection in Rebirth and shows as paused, not chased, in Workspace', async () => {
     const payment = sender.prepare('SELECT * FROM booking_payments WHERE booking_id = ? ORDER BY recorded_at, payment_id LIMIT 1').get(group.id);
-    await handleRefundEvent(env, 'refund.processed', { id: 'rfnd_DASHE2E1', payment_id: payment.payment_id, currency: payment.currency, amount: 1000, status: 'processed' }, payment, (clock += 1000));
+    const refund = { id: 'rfnd_DASHE2E1', payment_id: payment.payment_id, currency: payment.currency, amount: 1000, status: 'processed' };
+    await handleRefundEvent(env, 'refund.processed', refund, payment, (clock += 1000));
+    await handleRefundEvent(env, 'refund.processed', refund, payment, (clock += 1000));
     const open = sender.prepare(`SELECT kind FROM booking_reconciliation WHERE booking_id = ? AND status = 'open'`).all(group.id).map((r) => r.kind);
     assert.ok(open.some((k) => HOLD_KINDS.includes(k)), 'source opened a collection hold: ' + open.join(','));
     await sync();
     const b = (await read(`/read/external-booking/rebirth-booking/test/${group.id}`)).booking;
+    assert.equal(b.money.refundedMinor, 1000);
+    assert.equal(b.money.owedMinor, 1000);
     assert.ok(b.indicators.includes('collection_paused'), b.indicators.join(','));
     assert.ok(!b.indicators.includes('refund_with_balance'));
     const r = await read('/read/external-bookings/report?source=rebirth-booking&environment=test&event=rebirth-2026-27');
@@ -253,7 +279,7 @@ try {
     const booking = await createHold(env, {
       version: CATALOGUE.version, currency: 'INR', plan: 'full', terms: true,
       lead: { name: 'Retained Funds Fixture', email: 'demo-retained@example.org', phone: '+91 90000 00001' },
-      attendees: [{ name: 'Retained Funds Fixture', rate: 'low' }],
+      attendees: [{ name: 'Retained Funds Fixture', rate: 'own_tent' }],
     }, { now });
     const before = await bookingView(env.PATRON_DB, booking.id);
     await handleSharedGroundEvent(env, pay(before.requests[0].provider_link_id), now + 1);
@@ -263,21 +289,50 @@ try {
     const cancellation = sender.prepare(`SELECT * FROM booking_refund_requests WHERE id = 'fixture-cancel'`).get();
     await approveRequest(env, cancellation, { actor: 'reviewer@example.org', now: now + 3 });
     await requestRetainedFundsDecision(env.PATRON_DB, booking.id, {
-      kind: 'retain', amount: 750000, reason: 'Synthetic approved cancellation terms', actor: 'maker@example.org', now: now + 4,
+      kind: 'retain', amount: 590000, reason: 'Synthetic approved cancellation terms', actor: 'maker@example.org', now: now + 4,
     });
     const retention = sender.prepare(`SELECT id FROM booking_retained_funds_decisions WHERE booking_id = ? AND status = 'requested'`).get(booking.id);
     await decideRetainedFunds(env.PATRON_DB, retention.id, { approve: true, actor: 'reviewer@example.org', now: now + 5 });
     await sync(5);
     const detail = (await read(`/read/external-booking/rebirth-booking/test/${booking.id}`)).booking;
     assert.equal(detail.status, 'cancelled');
-    assert.equal(detail.money.retainedMinor, 750000);
-    assert.equal(detail.money.capturedMinor, 750000);
+    assert.equal(detail.money.retainedMinor, 590000);
+    assert.equal(detail.money.capturedMinor, 590000);
     assert.equal(detail.money.refundedMinor, 0);
     assert.equal(detail.money.owedMinor, 0);
     const { report, completeness } = await read(`/read/external-bookings/report?environment=test&event=${EVENT.id}`);
-    assert.deepEqual(report.retainedByCurrency, [{ currency: 'INR', retainedMinor: { minor: 750000, counted: 1, missing: 1 } }]);
+    assert.deepEqual(report.retainedByCurrency, [{ currency: 'INR', retainedMinor: { minor: 590000, counted: 1, missing: 1 } }]);
     assert.ok(completeness.reasons.includes('retained_unavailable'), 'the cancelled legacy booking has no retained-funds figure');
     assert.equal((await sql('SELECT COUNT(*) n FROM crm_ledger_entries'))[0].n, 0);
+  });
+
+  await test('own-tent full payments keep the source currency, scale and participant label without creating native records', async () => {
+    for (const [currency, entry] of Object.entries(CATALOGUE.currencies)) {
+      const { id } = await createHold(env, {
+        version: CATALOGUE.version, currency, plan: 'full', terms: true,
+        lead: { name: 'Tent Fixture', email: `tent-${currency}@example.org`, phone: '+1 202 555 0110' },
+        attendees: [{ rate: 'own_tent' }],
+      }, { now: ++clock });
+      const view = await bookingView(env.PATRON_DB, id);
+      const capture = pay(view.requests[0].provider_link_id);
+      await handleSharedGroundEvent(env, capture, ++clock);
+      await handleSharedGroundEvent(env, capture, ++clock);
+      await sync(1);
+      const { booking, payments, attendees } = await read(`/read/external-booking/rebirth-booking/test/${id}`);
+      const amount = entry.rates.own_tent.amount_minor;
+      assert.equal(booking.status, 'confirmed', currency);
+      assert.deepEqual([booking.money.currency, booking.money.exponent, booking.money.owedMinor], [currency, entry.exponent, 0]);
+      assert.deepEqual(payments.map((p) => [p.currency, p.amountMinor]), [[currency, amount]]);
+      assert.deepEqual(attendees.map((a) => [a.rate, a.rateLabel, a.amountMinor]), [['low', 'Pitch your own tent', amount]]);
+    }
+    const { report } = await read(`/read/external-bookings/report?environment=test&event=${EVENT.id}`);
+    assert.deepEqual(report.byCurrency.map((c) => c.currency).sort(), Object.keys(CATALOGUE.currencies).sort());
+    assert.equal(sender.prepare('SELECT COUNT(*) n FROM booking_sync_outbox WHERE revision > synced_revision').get().n, 0);
+    assert.equal((await sql('SELECT COUNT(*) n FROM crm_ext_quarantine'))[0].n, 0);
+    for (const table of ['crm_bookings', 'crm_allocations', 'crm_ledger_entries', 'crm_payment_requests']) {
+      assert.equal((await sql(`SELECT COUNT(*) n FROM ${table}`))[0].n, 0, table);
+    }
+    assert.equal((await sql('SELECT COUNT(*) n FROM records'))[0].n, recordsBefore);
   });
 
   writeFileSync(join(out, 'report.json'), JSON.stringify({ when: new Date().toISOString(), website: site, results }, null, 2));
