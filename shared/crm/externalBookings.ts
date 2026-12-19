@@ -499,7 +499,10 @@ export function deriveIndicators(b: IndicatorInput): ExtIndicator[] {
     if (!paused && b.status === 'confirmed' && (b.money.refundedMinor ?? 0) > 0 && (b.money.owedMinor ?? 0) > 0) out.push('refund_with_balance');
     if (b.money.balanceState === 'untracked' && b.status === 'confirmed') out.push('balance_untracked');
   }
-  if (b.matchState === 'ambiguous' || b.matchState === 'unmatched') out.push('identity_review');
+  // Match the identity queue in readExternalReviews. Closed bookings can still have financial issues.
+  if (b.status !== 'expired' && b.status !== 'cancelled' && (b.matchState === 'ambiguous' || b.matchState === 'unmatched')) {
+    out.push('identity_review');
+  }
   if (!b.eventMapped) out.push('unmapped_event');
   if (b.quarantinedRevision !== null) out.push('quarantined_update');
   if (b.transfers.some((t) => t.received_currency && t.received_currency !== t.currency)) out.push('transfer_other_currency');

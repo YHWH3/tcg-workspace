@@ -36,6 +36,22 @@ describe('P5A sync body parsing', () => {
 });
 
 describe('P5A indicators and reporting', () => {
+  it.each(['unmatched', 'ambiguous'] as const)('keeps %s identity reviews in step with the active review queue', (matchState) => {
+    const base: IndicatorInput = {
+      kind: 'shared_ground', status: 'confirmed', matchState, overdue: false, eventMapped: true,
+      quarantinedRevision: null, sourceExceptions: [], money: null, transfers: [], duplicateCoverage: false,
+    };
+    for (const status of ['held', 'confirmed', 'exception'] as const) {
+      expect(deriveIndicators({ ...base, status })).toContain('identity_review');
+    }
+    for (const status of ['cancelled', 'expired'] as const) {
+      expect(deriveIndicators({ ...base, status })).toEqual([]);
+      expect(deriveIndicators({ ...base, status, quarantinedRevision: 3,
+        sourceExceptions: [{ kind: 'refund_pending', status: 'open' }],
+      })).toEqual(['collection_paused', 'quarantined_update']);
+    }
+  });
+
   it('derives review indicators without inventing figures', () => {
     const i = deriveIndicators({
       kind: 'hosted_payment_page', status: 'confirmed', overdue: false, matchState: 'unmatched', eventMapped: false,

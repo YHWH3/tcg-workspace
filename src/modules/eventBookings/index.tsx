@@ -122,6 +122,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
       </div>
       <p className={sub}>
         Bookings, places and payments come from the {EXT_SOURCES[SOURCE].label} booking system and cannot be edited here.
+        {' '}Open a booking in the CRM to see each guest’s ticket under Participants.
         {data.environment === 'test' ? ' Test data.' : ''}
       </p>
       <p className={sub} data-testid="ext-event-freshness">
@@ -150,7 +151,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
         <div className={box}>
           <dt className={sub}>Needs action</dt>
           <dd className="text-2xl font-semibold tabular-nums">{actions.length}</dd>
-          <dd className={sub}>{due} follow-up{due === 1 ? '' : 's'} due · accommodation not provided by the booking system</dd>
+          <dd className={sub}>{due} follow-up{due === 1 ? '' : 's'} due</dd>
         </div>
       </dl>
       {(data.withheld > 0 || data.truncated || report.completeness.state === 'partial') && (
