@@ -1,4 +1,4 @@
-# Handoff — current state (19 Dec 2026)
+# Handoff — current state (27 Dec 2026)
 
 Read this first when picking up the Workspace in a new agent session (Codex,
 Claude Code or anything else). `AGENTS.md` stays the rulebook; this page is
@@ -10,12 +10,20 @@ email addresses, phone numbers, plans, credentials or other personal data.
 | What | Value |
 |---|---|
 | App | `https://workspace.teqlume-platform-ui.workers.dev` (`/admin` = Admin Center) |
-| Worker | `workspace`, active version `8a613799-37f2-4af6-ad69-f91433ccd6bf` |
-| Source | Workspace source `a3c498d` · Rebirth booking service `638dc84` |
+| Worker | `workspace`, active version `5de3e0ea-8f9f-46a0-bdc2-abe25da90181` |
+| Source | Workspace branch `claude/own-tent-tracking`, merged to `main` · Rebirth booking service `73eb2c0` with schedules from `f85cd21` |
 | Runbook | `docs/releases/production-operational-runbook.md` (line 15 = active version) |
 
-`main` and production matched on 19 Dec 2026. If they ever differ, find out
+`main` and production matched on 27 Dec 2026. If they ever differ, find out
 why before deploying: a deploy built from a stale `main` silently reverts work.
+
+## Own-tent tracking · 27 Dec 2026
+
+CRM → Bookings → Rebirth has an "Own tent" figure and filter (`?filter=own_tent`) that lists who brings a tent; the
+Event page and `crm_external_bookings_report` carry the count. The ticket label is the only marker
+(`EXT_OWN_TENT_LABEL`). The assistant report counts only bookings linked to a Person, so it can be lower than the screen.
+Two tests fail on `main` before this change: a fixed-date case in `crm-p2-hardening-d1` and an output-buffer limit in
+`phase5-migration-d1`.
 
 ## Rebirth update · 19 Dec 2026
 
