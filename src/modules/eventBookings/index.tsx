@@ -14,6 +14,7 @@ import { useStore } from '../../core/store';
 import { onlineStore } from '../../core/sync/engine';
 import {
   EXT_ARRIVAL_LABELS,
+  ownTentSummary,
   EXT_COMPLETENESS_LABELS,
   EXT_INDICATOR_LABELS,
   EXT_SOURCES,
@@ -81,6 +82,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
     .sort((a, b) => (a.personTitle ?? a.leadName ?? '').localeCompare(b.personTitle ?? b.leadName ?? ''));
   const actions = bookings.filter((b) => b.indicators.length > 0);
   const ev = report.event;
+  const tent = report.report.ownTent;
   const nameOf = (id: string | null) => (id ? (users.find((u) => u.id === id)?.name || users.find((u) => u.id === id)?.username || 'Someone') : null);
   const followUps = bookings
     .filter((b) => b.coordination.followUpOn || b.coordination.assigneeId)
@@ -132,7 +134,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
             ? `Last update from the source ${new Date(report.freshness.lastReceivedAt).toLocaleString()}.`
             : 'No update received from the source yet.'}
       </p>
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className={box}>
           <dt className={sub}>Registrations</dt>
           <dd className="text-2xl font-semibold tabular-nums">{report.report.bookingsByStatus.confirmed + report.report.bookingsByStatus.exception}</dd>
@@ -142,6 +144,15 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
           <dt className={sub}>Places</dt>
           <dd className="text-2xl font-semibold tabular-nums">{ev?.capacity != null ? `${ev.used ?? '—'} / ${ev.capacity}` : '—'}</dd>
           <dd className={sub}>{ev?.remaining != null ? `${ev.remaining} left` : 'Not reported'}</dd>
+        </div>
+        <div className={box}>
+          <dt className={sub}>Own tent</dt>
+          <dd className="text-2xl font-semibold tabular-nums">{tent.placesByStatus.confirmed + tent.placesByStatus.exception}</dd>
+          <dd className={sub}>
+            <Link className="inline-flex min-h-11 items-center underline underline-offset-2" to={`/crm/bookings/external?event=${encodeURIComponent(data.sourceEventId)}&environment=${data.environment}&filter=own_tent`}>
+              Who is bringing a tent
+            </Link>
+          </dd>
         </div>
         <div className={box}>
           <dt className={sub}>Arrived</dt>
@@ -219,7 +230,7 @@ export function EventBookingsPanel({ taskId }: { taskId: string }) {
                 <span className="min-w-0">
                   <span className="font-medium">{b.personTitle ?? b.leadName ?? 'No name'}</span>
                   <span className={`ml-2 ${sub}`}>
-                    {b.places} {b.places === 1 ? 'place' : 'places'} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
+                    {b.places} {b.places === 1 ? 'place' : 'places'}{b.ownTentGuests.length ? ` · ${ownTentSummary(b)}` : ''} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
                     {nameOf(b.coordination.assigneeId) ? ` · ${nameOf(b.coordination.assigneeId)}` : ''}
                   </span>
                 </span>

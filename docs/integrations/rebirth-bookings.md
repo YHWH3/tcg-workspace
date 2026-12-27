@@ -142,6 +142,7 @@ credentials are as for booking bodies.
     "attendees": [
       { "id": "RG-27EVRTRQ-P1", "position": 1, "name": "…", "rate": "high",   // low | high | legacy_fixed
         "rate_label": "Solidarity Ticket", "amount_minor": 20500, "status": "active" }  // active | cancelled | transferred
+      // An own-tent guest is `rate: "low"` with exactly `rate_label: "Pitch your own tent"` (see Own tent below).
     ],
     "money": {
       "total": "$205.00", "paid": "$102.50", "balance": "$102.50", "read_only": true,   // v1 display strings, display only
@@ -246,6 +247,10 @@ credentials are as for booking bodies.
   outstanding totals keep the paused part separate (`owedCollectionPausedMinor`, `collectionPausedBookings`). "Partly
   refunded; a balance is still owed" marks a confirmed booking with a refund and a collectible balance (the "reduce"
   intent) for awareness only.
+- **Own tent.** `rate_label: "Pitch your own tent"` is the only marker of an own-tent ticket; the rate and the amount
+  never decide it. Workspace counts active guests with that exact label: an "Own tent" figure, filter and guest names
+  in CRM Bookings, a figure on the mapped Event, and counts only in the assistant report. Changing the label in Rebirth
+  is a contract change: update `EXT_OWN_TENT_LABEL` in Workspace first.
 - **Reports** say whether they are complete (`completeness.state`, with reasons: rows over a limit, restricted
   bookings left out, amounts unavailable or from an earlier update, untracked balances, held updates) and how fresh
   the source information is (`freshness`: source paused or receiving, last update, when the places snapshot was
