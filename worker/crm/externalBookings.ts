@@ -21,6 +21,7 @@ import type { AnyCommandDefinition, CommandDefinition } from './commands';
 import {
   EXT_ENVIRONMENTS,
   EXT_MAX_BODY_BYTES,
+  EXT_OWN_TENT_LABEL,
   EXT_SOURCES,
   DEFAULT_EXT_SOURCE,
   EXT_ARRIVAL_LABELS,
@@ -1258,6 +1259,7 @@ interface BookingRow {
   m_missing_refs: number;
   dup_coverage: number;
   transfers_json: string | null;
+  own_tent_json: string | null;
 }
 
 const BOOKING_LINKS = `
@@ -1289,7 +1291,10 @@ const BOOKING_SELECT = `
       AND b.status IN ('held', 'confirmed', 'exception') THEN 1 ELSE 0 END AS dup_coverage,
     (SELECT json_group_array(json_object('currency', t.currency, 'received_currency', t.received_currency, 'verified', t.verified))
        FROM crm_ext_transfers t WHERE t.source_system = b.source_system AND t.environment = b.environment
-       AND t.external_id = b.external_id) AS transfers_json
+       AND t.external_id = b.external_id) AS transfers_json,
+    (SELECT json_group_array(a.name) FROM (SELECT name FROM crm_ext_attendees
+       WHERE source_system = b.source_system AND environment = b.environment AND external_id = b.external_id
+       AND status = 'active' AND rate_label = '${EXT_OWN_TENT_LABEL}' ORDER BY position, attendee_id) a) AS own_tent_json
   ${BOOKING_LINKS}
   LEFT JOIN crm_ext_booking_money m ON m.source_system = b.source_system AND m.environment = b.environment
     AND m.external_id = b.external_id`;
@@ -1354,6 +1359,7 @@ function toBookingDto(r: BookingRow, finance: boolean, titles: Map<string, strin
     plan: r.plan,
     method: r.method,
     places: r.places,
+    ownTentGuests: parseJsonArray<string | null>(r.own_tent_json),
     leadName: r.lead_name,
     leadEmail: r.lead_email,
     personId,
@@ -2014,6 +2020,7 @@ export async function readExternalEventReport(
     kind: d.kind,
     status: d.status,
     places: d.places,
+    ownTentPlaces: d.ownTentGuests.length,
     money: d.money
       ? {
           currency: d.money.currency,

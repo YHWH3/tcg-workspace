@@ -54,6 +54,9 @@ async function setup() {
       ('rebirth-booking','live','external-1','INR',2,1,10000,10000,0,9000,500,600,1200,'tracked')`),
     fx.db.prepare(`INSERT INTO crm_ext_payments(source_system,environment,external_id,payment_ref,kind,currency,amount_minor,captured_at,fee_inr_paise) VALUES
       ('rebirth-booking','live','external-1','pay_rebirth_private','online','INR',9000,1,45)`),
+    fx.db.prepare(`INSERT INTO crm_ext_attendees(source_system,environment,external_id,attendee_id,position,name,rate,rate_label,status) VALUES
+      ('rebirth-booking','live','external-1','a1',1,'HIDDEN_LEAD','low','Pitch your own tent','active'),
+      ('rebirth-booking','live','external-2','a2',1,'UNMATCHED_LEAD','low','Pitch your own tent','active')`),
   ]);
 }
 
@@ -99,6 +102,7 @@ it('reports only canonically linked Rebirth data with caller-specific finance an
     expect(report.ok).toBe(true);
     expect(report.json).toMatchObject({ finance: true, environment: 'live', eventRecordId: 'rebirth-event',
       bookingsByStatus: { confirmed: 1 }, placesByStatus: { confirmed: 1 }, completeness: { state: 'partial' },
+      ownTent: { bookingsByStatus: { confirmed: 1 }, placesByStatus: { confirmed: 1 } }, // the withheld booking's tent is not counted
       money: {
         obligationsByCurrency: [{ currency: 'INR', agreedMinor: 10000, capturedMinor: 9000, refundedMinor: 500, creditMinor: 600, owedTrackedMinor: 1200 }],
         cashMovementsByCurrency: [{ currency: 'INR', onlineCapturedMinor: 9000 }],

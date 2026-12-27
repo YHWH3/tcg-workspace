@@ -303,7 +303,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
   server.registerTool(
     'crm_external_bookings_report',
     {
-      description: 'Read aggregate Rebirth booking and arrival counts for a mapped Event. A finance holder also receives original-currency obligations, captures, refunds, credits, fees and source-recorded settlements. Keep the source separate from CRM-native payments. Read-only.',
+      description: 'Read aggregate Rebirth booking and arrival counts for a mapped Event, including how many bookings and places bring their own tent. A finance holder also receives original-currency obligations, captures, refunds, credits, fees and source-recorded settlements. Keep the source separate from CRM-native payments. Read-only.',
       inputSchema: z.object({
         event: z.string().trim().min(1).max(80).describe('Rebirth source event key, shown in the CRM Rebirth reports.'),
         environment: z.enum(EXT_ENVIRONMENTS).optional(),
@@ -324,6 +324,7 @@ export function registerCrmMcpTools(server: McpServer, ctx: CrmMcpCtx): void {
         eventRecordId: outcome.body.event?.eventRecordId,
         bookingsByStatus: report.bookingsByStatus,
         placesByStatus: report.placesByStatus,
+        ownTent: report.ownTent,
         bookingSources: report.coverage,
         arrivals,
         exceptions: Object.fromEntries(indicators.filter(key => report.exceptions[key] > 0).map(key => [key, report.exceptions[key]])),

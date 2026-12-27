@@ -59,6 +59,24 @@ export const EXT_BOOKING_STATUSES = ['held', 'confirmed', 'expired', 'cancelled'
 export type ExtBookingStatus = (typeof EXT_BOOKING_STATUSES)[number];
 export const EXT_ATTENDEE_STATUSES = ['active', 'cancelled', 'transferred'] as const;
 export const EXT_RATES = ['low', 'high', 'legacy_fixed'] as const;
+/**
+ * Rebirth sends an own-tent guest on its ordinary `low` rate with this label (contract §attendees). The label is the
+ * only marker: never infer the ticket from an amount or from the rate, which shared-stay guests also have.
+ */
+export const EXT_OWN_TENT_LABEL = 'Pitch your own tent';
+/** Statuses that hold a place at the gathering, as in Registrations and arrivals. */
+export function extHoldsPlaces(status: ExtBookingStatus): boolean {
+  return status === 'confirmed' || status === 'exception';
+}
+/** A booking that holds places and has at least one active guest bringing their own tent. */
+export function isOwnTentBooking(b: { status: ExtBookingStatus; ownTentGuests: readonly unknown[] }): boolean {
+  return extHoldsPlaces(b.status) && b.ownTentGuests.length > 0;
+}
+/** "Own tent" when every place brings one, otherwise "Own tent · 2 of 3 places". */
+export function ownTentSummary(b: { places: number; ownTentGuests: readonly unknown[] }): string {
+  const n = b.ownTentGuests.length;
+  return n >= b.places ? 'Own tent' : `Own tent · ${n} of ${b.places} places`;
+}
 export const EXT_MATCH_STATES = ['matched', 'ambiguous', 'unmatched', 'manual', 'manual_unlinked'] as const;
 export type ExtMatchState = (typeof EXT_MATCH_STATES)[number];
 /**
@@ -409,6 +427,8 @@ export interface ExtBookingDto {
   plan: string | null;
   method: string | null;
   places: number;
+  /** One entry per active guest with an own-tent ticket: their name, or null when not given. */
+  ownTentGuests: (string | null)[];
   leadName: string | null;
   leadEmail: string | null;
   personId: string | null;
@@ -532,6 +552,8 @@ export interface ReportBookingInput {
   kind: ExtBookingKind;
   status: ExtBookingStatus;
   places: number;
+  /** Active places with an own-tent ticket (part of `places`). */
+  ownTentPlaces?: number;
   money: {
     currency: string;
     amountsAvailable: boolean;
@@ -604,6 +626,8 @@ export interface CashReport {
 export interface ExtEventReport {
   bookingsByStatus: Record<ExtBookingStatus, number>;
   placesByStatus: Record<ExtBookingStatus, number>;
+  /** Own-tent tickets only: bookings with at least one, and the places they cover (part of placesByStatus). */
+  ownTent: { bookingsByStatus: Record<ExtBookingStatus, number>; placesByStatus: Record<ExtBookingStatus, number> };
   coverage: { shared_ground: number; hosted_payment_page: number };
   byCurrency: CurrencyReport[];
   cashByCurrency: CashReport[];
@@ -639,6 +663,7 @@ const zeroStatus = (): Record<ExtBookingStatus, number> => ({ held: 0, confirmed
 export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEventReport {
   const bookingsByStatus = zeroStatus();
   const placesByStatus = zeroStatus();
+  const ownTent = { bookingsByStatus: zeroStatus(), placesByStatus: zeroStatus() };
   const coverage = { shared_ground: 0, hosted_payment_page: 0 };
   const byCurrency = new Map<string, CurrencyReport>();
   const retainedByCurrency = new Map<string, { currency: string; retainedMinor: PartialSum }>();
@@ -672,6 +697,10 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
   for (const r of rows) {
     bookingsByStatus[r.status] += 1;
     placesByStatus[r.status] += r.places;
+    if (r.ownTentPlaces) {
+      ownTent.bookingsByStatus[r.status] += 1;
+      ownTent.placesByStatus[r.status] += r.ownTentPlaces;
+    }
     coverage[r.kind] += 1;
     for (const i of r.indicators) exceptions[i] += 1;
     // Money counts only for bookings that hold or held places: confirmed and exception (as the source's own report).
@@ -757,6 +786,7 @@ export function buildExtEventReport(rows: readonly ReportBookingInput[]): ExtEve
   return {
     bookingsByStatus,
     placesByStatus,
+    ownTent,
     coverage,
     byCurrency: [...byCurrency.values()].sort(sortCur),
     cashByCurrency: [...cash.values()].sort(sortCur),

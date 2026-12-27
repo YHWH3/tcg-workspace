@@ -3,7 +3,7 @@
 // Consequential actions (refunds, transfers, balance links, capacity) stay in the source admin, linked from here.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useSearchParams } from 'react-router';
-import { AlertTriangle, CheckCircle2, CloudOff, ExternalLink, Link2, PauseCircle, PlayCircle, RefreshCw, Ticket, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CloudOff, ExternalLink, Link2, PauseCircle, PlayCircle, RefreshCw, Tent, Ticket, Users } from 'lucide-react';
 import type { CrmStatus } from '../../../../shared/crm/contracts';
 import { currencyMinorExponent } from '../../../../shared/crm/operations';
 import {
@@ -13,6 +13,8 @@ import {
   EXT_SOURCES,
   EXT_STATUS_LABELS,
   formatExtMinor,
+  isOwnTentBooking,
+  ownTentSummary,
   rebirthBookingPath,
   type ExtArrivalState,
   type ExtBookingDetailResponse,
@@ -119,6 +121,20 @@ function Indicators({ items }: { items: ExtIndicator[] }) {
   );
 }
 
+/** Marks a booking with own-tent guests; `names` lists who is bringing one. */
+function OwnTent({ booking, names = false }: { booking: ExtBookingDto; names?: boolean }) {
+  if (!booking.ownTentGuests.length) return null;
+  return (
+    <span className="mt-1 flex flex-col items-start gap-1 text-xs">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--crm-border)] px-2 py-0.5 font-medium">
+        <Tent size={12} aria-hidden="true" />
+        {ownTentSummary(booking)}
+      </span>
+      {names && <span className={muted}>Bringing a tent: {booking.ownTentGuests.map((n) => n ?? 'Name not given').join(', ')}</span>}
+    </span>
+  );
+}
+
 function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
   return (
     <div className={card}>
@@ -129,11 +145,12 @@ function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: 
   );
 }
 
-type Filter = 'all' | 'action' | 'unlinked' | 'confirmed' | 'held' | 'closed';
+type Filter = 'all' | 'action' | 'own_tent' | 'unlinked' | 'confirmed' | 'held' | 'closed';
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'action', label: 'Needs action' },
   { id: 'confirmed', label: 'Confirmed' },
+  { id: 'own_tent', label: 'Own tent' },
   { id: 'unlinked', label: 'Confirmed without a person' },
   { id: 'held', label: 'Held' },
   { id: 'closed', label: 'Cancelled or expired' },
@@ -204,6 +221,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
       .filter((b) => {
         if (filter === 'action') return b.indicators.length > 0;
         if (filter === 'confirmed') return b.status === 'confirmed';
+        if (filter === 'own_tent') return isOwnTentBooking(b);
         if (filter === 'unlinked') return b.status === 'confirmed' && !b.personId
           && (b.matchState === 'unmatched' || b.matchState === 'ambiguous');
         if (filter === 'held') return b.status === 'held' || b.status === 'exception';
@@ -213,9 +231,21 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
       .filter((b) => !q || [b.externalId, b.leadName, b.leadEmail, b.personTitle].some((v) => v?.toLowerCase().includes(q)));
   }, [list, eventId, filter, query]);
 
+  const chooseFilter = (id: Filter) => {
+    const next = new URLSearchParams(params);
+    if (id === 'all') next.delete('filter');
+    else next.set('filter', id);
+    setParams(next, { replace: true });
+  };
+  const listHeading = useRef<HTMLHeadingElement>(null);
+
   const sourceStatus = list?.sources.find((s) => s.environment === environment) ?? null;
   const event = list?.events.find((e) => e.sourceEventId === eventId) ?? null;
   const actionCount = (list?.bookings ?? []).filter((b) => b.indicators.length > 0 && b.sourceEventId === eventId).length;
+
+  const tent = report?.report.ownTent;
+  const tentPlaces = tent ? tent.placesByStatus.confirmed + tent.placesByStatus.exception : 0;
+  const tentBookings = tent ? tent.bookingsByStatus.confirmed + tent.bookingsByStatus.exception : 0;
 
   if (!enabled) {
     return (
@@ -323,7 +353,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
       )}
 
       {report && (
-        <dl aria-label="Event overview" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl aria-label="Event overview" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Stat
             label="Registrations"
             value={report.report.bookingsByStatus.confirmed + report.report.bookingsByStatus.exception}
@@ -333,6 +363,28 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
             label="Places (from the source)"
             value={event?.capacity != null ? `${event.used ?? '—'} / ${event.capacity}` : 'Not reported'}
             hint={event?.remaining != null ? `${event.remaining} left · observed ${fmtTime(event.observedAt)}` : 'Capacity arrives with v2 updates'}
+          />
+          <Stat
+            label="Own tent"
+            value={`${tentPlaces} ${tentPlaces === 1 ? 'place' : 'places'}`}
+            hint={
+              <>
+                {tentBookings} {tentBookings === 1 ? 'booking' : 'bookings'}
+                {report.report.ownTent.placesByStatus.held > 0 && ` · ${report.report.ownTent.placesByStatus.held} held`}
+                {tentBookings > 0 && (
+                  <button
+                    type="button"
+                    className="flex min-h-11 items-center font-medium text-[var(--crm-primary)] underline underline-offset-2"
+                    onClick={() => {
+                      chooseFilter('own_tent');
+                      listHeading.current?.focus();
+                    }}
+                  >
+                    Show own-tent bookings
+                  </button>
+                )}
+              </>
+            }
           />
           <Stat
             label="Arrivals"
@@ -352,7 +404,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
 
       <section aria-labelledby="ext-list" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 id="ext-list" className="text-base font-semibold">Bookings</h2>
+          <h2 id="ext-list" ref={listHeading} tabIndex={-1} className="scroll-mt-20 text-base font-semibold outline-none">Bookings</h2>
           <label className="flex min-w-0 flex-1 items-center gap-2 text-sm sm:max-w-xs">
             <span className="sr-only">Search bookings</span>
             <input className="crm-input w-full" placeholder="Search name, email or reference" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -364,12 +416,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                if (f.id === 'all') next.delete('filter');
-                else next.set('filter', f.id);
-                setParams(next, { replace: true });
-              }}
+              onClick={() => chooseFilter(f.id)}
               className={`min-h-11 rounded-lg border px-3 text-sm ${
                 filter === f.id ? 'border-[var(--crm-primary)] bg-[var(--crm-primary-soft)] text-[var(--crm-primary)]' : 'border-[var(--crm-border)]'
               }`}
@@ -386,6 +433,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
         )}
         {!list && loading && <p role="status" className={muted}>Loading…</p>}
         {filter === 'unlinked' && <p className={`text-xs ${muted}`}>Showing confirmed bookings across all events that need an identity review. Open a booking to check the lead and link a person.</p>}
+        {filter === 'own_tent' && <p className={`text-xs ${muted}`}>Confirmed bookings with at least one “Pitch your own tent” ticket. These guests bring their own tent and bedding.</p>}
         {list && bookings.length === 0 && <p className={muted}>No bookings match.</p>}
         <ul className="flex flex-col gap-2 md:hidden">
           {bookings.map((b) => (
@@ -402,6 +450,7 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
                 <span className={`text-xs ${muted}`}>
                   {b.externalId} · {b.places} {b.places === 1 ? 'place' : 'places'} · {EXT_ARRIVAL_LABELS[b.coordination.arrival]}
                 </span>
+                <OwnTent booking={b} names={filter === 'own_tent'} />
                 <Indicators items={b.indicators} />
               </button>
             </li>
@@ -431,7 +480,10 @@ function ExternalBookingsPage({ status, isOffline }: { status: CrmStatus; isOffl
                   </td>
                   <td className="px-3 py-2 font-mono text-xs">{b.externalId}</td>
                   <td className="px-3 py-2"><StatusBadge status={b.status} /></td>
-                  <td className="px-3 py-2 tabular-nums">{b.places}</td>
+                  <td className="px-3 py-2 tabular-nums">
+                    {b.places}
+                    <OwnTent booking={b} names={filter === 'own_tent'} />
+                  </td>
                   <td className="px-3 py-2">{EXT_ARRIVAL_LABELS[b.coordination.arrival]}</td>
                   {list?.finance && (
                     <td className="px-3 py-2 tabular-nums">

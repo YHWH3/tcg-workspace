@@ -384,6 +384,29 @@ describe('P5A external bookings: secure, idempotent receiving endpoint', () => {
     expect(await count(`SELECT COUNT(*) AS n FROM crm_ext_payments WHERE payment_ref = 'pay_LEGACY01'`)).toBe(1);
   });
 
+  it('tracks own-tent guests by ticket label only: mixed, cancelled, unlabelled, same-price and expired bookings', async () => {
+    await setup();
+    const guest = (ref: string, n: number, over: Over) => ({ id: `${ref}-P${n}`, position: n, name: `Guest ${n}`, rate: 'low', rate_label: 'Pitch your own tent', amount_minor: 590000, status: 'active', ...over });
+    const send = async (ref: string, attendees: unknown[], over: Over = {}, rev = 1) =>
+      expect((await put(body(rev, {}, { external_id: ref, lead: { name: ref, email: `${ref.toLowerCase()}@example.org` }, attendees, ...over }, { payments: [] }))).status).toBe(200);
+    await send('RG-MIXED001', [
+      guest('RG-MIXED001', 1, { rate_label: 'Participation Fee' }), // shared stay at the same price
+      guest('RG-MIXED001', 2, {}),
+      guest('RG-MIXED001', 3, { name: null }),
+      guest('RG-MIXED001', 4, { status: 'cancelled' }),
+      guest('RG-MIXED001', 5, { rate_label: null }),
+    ]);
+    await send('RG-EXPIRED1', [guest('RG-EXPIRED1', 1, {})], { status: 'expired' });
+    const list = await crm('/read/external-bookings', 'coord1');
+    const own = (ref: string) => list.json.bookings.find((b: any) => b.externalId === ref);
+    expect(own('RG-MIXED001')).toMatchObject({ places: 4, ownTentGuests: ['Guest 2', null] });
+    const report = async () => (await crm('/read/external-bookings/report?event=rebirth-2026-27', 'coord1')).json.report.ownTent;
+    expect(await report()).toMatchObject({ bookingsByStatus: { confirmed: 1, expired: 1 }, placesByStatus: { confirmed: 2, expired: 1 } });
+    // A later revision that moves a guest to a shared stay is followed.
+    await send('RG-MIXED001', [guest('RG-MIXED001', 1, { rate_label: 'Participation Fee' }), guest('RG-MIXED001', 2, {})], {}, 2);
+    expect(await report()).toMatchObject({ placesByStatus: { confirmed: 1 } });
+  });
+
   it('reports per currency without mixed-currency arithmetic and keeps money away from non-finance users', async () => {
     await setup();
     await put(body(1));

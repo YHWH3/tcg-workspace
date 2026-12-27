@@ -1,6 +1,6 @@
 // P5A pure contract helpers: schema bounds, cross-field rules, indicators and currency-safe reporting.
 import { describe, expect, it } from 'vitest';
-import { buildExtEventReport, deriveIndicators, extAdminUrl, parseExtSyncBody, REBIRTH_COLLECTION_HOLD_KINDS, type IndicatorInput, type ReportBookingInput } from '../shared/crm/externalBookings';
+import { buildExtEventReport, deriveIndicators, extAdminUrl, isOwnTentBooking, ownTentSummary, parseExtSyncBody, REBIRTH_COLLECTION_HOLD_KINDS, type IndicatorInput, type ReportBookingInput } from '../shared/crm/externalBookings';
 
 const base = {
   v: 2, revision: 1, source: { system: 'rebirth-booking', environment: 'live' },
@@ -181,3 +181,19 @@ describe('P5A-R corrected Rebirth semantics', () => {
   });
 });
 
+
+describe('own-tent tickets', () => {
+  it('counts places by status and never counts a released booking as one that holds a place', () => {
+    const row = (status: ReportBookingInput['status'], places: number, ownTentPlaces: number): ReportBookingInput => ({
+      kind: 'shared_ground', status, places, ownTentPlaces, money: null, payments: [], transfers: [], indicators: [],
+    });
+    const { ownTent } = buildExtEventReport([row('confirmed', 3, 2), row('confirmed', 1, 0), row('exception', 1, 1), row('expired', 3, 3), row('held', 1, 1)]);
+    expect(ownTent.bookingsByStatus).toEqual({ held: 1, confirmed: 1, expired: 1, cancelled: 0, exception: 1 });
+    expect(ownTent.placesByStatus).toEqual({ held: 1, confirmed: 2, expired: 3, cancelled: 0, exception: 1 });
+    expect(isOwnTentBooking({ status: 'confirmed', ownTentGuests: [null] })).toBe(true);
+    expect(isOwnTentBooking({ status: 'confirmed', ownTentGuests: [] })).toBe(false);
+    expect(isOwnTentBooking({ status: 'expired', ownTentGuests: ['A'] })).toBe(false);
+    expect(ownTentSummary({ places: 3, ownTentGuests: ['A', null] })).toBe('Own tent · 2 of 3 places');
+    expect(ownTentSummary({ places: 1, ownTentGuests: ['A'] })).toBe('Own tent');
+  });
+});

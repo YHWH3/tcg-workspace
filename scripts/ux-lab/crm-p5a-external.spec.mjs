@@ -142,6 +142,18 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   // 2. Filter, then open a booking: participants, read-only money, coordination save and person link.
   await page.getByRole('button', { name: 'Needs action' }).click();
   await expect(page.getByRole('button', { name: /Asha Fictional/ }).first()).toBeVisible();
+  const overview = page.getByLabel('Event overview');
+  await expect(overview.getByText('Own tent', { exact: true })).toBeVisible();
+  await expect(overview.getByText('1 place', { exact: true })).toBeVisible();
+  await overview.getByRole('button', { name: 'Show own-tent bookings' }).click();
+  await expect(page).toHaveURL(/filter=own_tent/);
+  await expect(page.getByRole('heading', { name: 'Bookings', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Own tent', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Own tent · 1 of 2 places').filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText('Bringing a tent: Jo Fictional').filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Mira Fictional/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('own-tent-filter.png'), fullPage: true });
+  await health(page, 'crm-p5a-own-tent', info);
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await page.getByRole('button', { name: /Lena Fictional/ }).first().click();
   const dialog = page.getByRole('dialog');
@@ -188,6 +200,7 @@ test('P5A Rebirth bookings: CRM view, coordination, person link, Workspace event
   await expect(page.getByRole('heading', { name: /Registrations · managed in Rebirth/ })).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('heading', { name: 'Team follow-ups' })).toBeVisible();
   // P5A-R: the panel says how fresh the source is and why its figures are partial (an untracked legacy balance).
+  await expect(page.getByRole('link', { name: 'Who is bringing a tent' })).toHaveAttribute('href', /filter=own_tent/);
   const guidance = page.getByText(/ticket under Participants/);
   await expect(guidance).toBeVisible();
   await guidance.scrollIntoViewIfNeeded();
